@@ -6,6 +6,8 @@ import { Card, CardHeader } from '../components/Card'
 import { EmptyState, ProgressBar } from '../components/Display'
 import { CheckIcon, CheckSquareIcon, ClockIcon, MonitorIcon, MoonIcon, PaletteIcon, PlusIcon, SparkIcon, SunIcon, TargetIcon, TimerIcon } from '../components/icons'
 import { WEEKDAY_SHORT, SUBJECT_COLOR_HEX, SESSION_TYPE_LABELS } from '../services/domain'
+import { computeProductivityAnalytics } from '../services/analytics'
+import { ActivityHeatmapSvg, SparklineSvg } from '../components/AnalyticsCharts'
 import { formatMinutes, formatTime, todayKey } from '../services/date'
 import { useI18n } from '../i18n/useI18n'
 import { sessionsForDate } from '../services/selectors'
@@ -71,6 +73,7 @@ export function HomePage() {
   const done = data.tasks.filter((task) => task.completed && task.completedAt?.slice(0,10) === date).length
   const dailyGoal = data.profile.motto.trim() || t('dailyGoalDefault')
   const total = todaysTasks.length + done
+  const analytics = useMemo(() => computeProductivityAnalytics(data, date), [data, date])
   const weeklyMinutes = Array(7).fill(0) as number[]
   for (const session of data.focusSessions) {
     const weekday = new Date(`${session.date}T12:00:00`).getDay()
@@ -107,10 +110,100 @@ export function HomePage() {
             <Link to="/tasks"><Button variant="primary" leadingIcon={<PlusIcon size={17} />}>{t('taskNew')}</Button></Link>
             <Link to="/focus"><Button variant="secondary" leadingIcon={<TimerIcon size={17} />}>{t('focusTitle')}</Button></Link>
             <Link to="/tools"><Button variant="secondary" leadingIcon={<SparkIcon size={17} />}>{t('toolsNav')}</Button></Link>
+            {isCs && <Link to="/progress"><Button variant="secondary">{t('progress')} →</Button></Link>}
           </div>
         </div>
         {isCs ? <TechHero /> : <SketchHero />}
       </section>
+
+      {isCs && (
+        <>
+          <section className="pro-kpi-grid" aria-label={t('analyticsExecutiveTitle')}>
+            <div className="pro-kpi-card">
+              <div className="pro-kpi-head">
+                <span className="pro-kpi-label">{t('analyticsExecutionScore')}</span>
+                <span className={`pro-kpi-delta ${analytics.executionScore >= 60 ? 'pro-kpi-delta--up' : 'pro-kpi-delta--flat'}`}>
+                  {analytics.executionScore >= 75 ? 'PRO' : analytics.executionScore >= 40 ? 'ACTIVE' : 'START'}
+                </span>
+              </div>
+              <div className="pro-kpi-body">
+                <div>
+                  <div className="pro-kpi-val" dir="ltr" style={{ textAlign: 'start' }}>{formatNumber(analytics.executionScore)}<span style={{ fontSize: 14, color: 'var(--ink-3)' }}> / {formatNumber(100)}</span></div>
+                  <div className="pro-kpi-sub">{language === 'en' ? 'Composite score' : 'مؤشر الإنجاز الكلي'}</div>
+                </div>
+                <SparklineSvg values={[analytics.scoreBreakdown.tasks, analytics.scoreBreakdown.focus, analytics.scoreBreakdown.habits, analytics.scoreBreakdown.consistency]} />
+              </div>
+            </div>
+
+            <div className="pro-kpi-card">
+              <div className="pro-kpi-head">
+                <span className="pro-kpi-label">{t('analyticsFocus7d')}</span>
+                {analytics.focus.deltaPercent !== null && (
+                  <span className={`pro-kpi-delta ${analytics.focus.deltaPercent >= 0 ? 'pro-kpi-delta--up' : 'pro-kpi-delta--down'}`}>
+                    {analytics.focus.deltaPercent >= 0 ? `+${analytics.focus.deltaPercent}%` : `${analytics.focus.deltaPercent}%`}
+                  </span>
+                )}
+              </div>
+              <div className="pro-kpi-body">
+                <div>
+                  <div className="pro-kpi-val">{formatMinutes(analytics.focus.last7Minutes, language === 'en' ? 'en-US' : 'ar-EG')}</div>
+                  <div className="pro-kpi-sub">{language === 'en' ? `Avg ${analytics.focus.dailyAvg7d}m/day` : `متوسط ${formatNumber(analytics.focus.dailyAvg7d)} د/يوم`}</div>
+                </div>
+                <SparklineSvg values={analytics.focus.sparkline7d} color="var(--clay)" />
+              </div>
+            </div>
+
+            <div className="pro-kpi-card">
+              <div className="pro-kpi-head">
+                <span className="pro-kpi-label">{t('analyticsTasks7d')}</span>
+                {analytics.tasks.overdue > 0 ? (
+                  <span className="pro-kpi-delta pro-kpi-delta--down">
+                    {formatNumber(analytics.tasks.overdue)} {language === 'en' ? 'overdue' : 'متأخرة'}
+                  </span>
+                ) : (
+                  <span className="pro-kpi-delta pro-kpi-delta--up">
+                    {formatNumber(analytics.tasks.completedLast7)} {language === 'en' ? '7d' : 'آخر 7أ'}
+                  </span>
+                )}
+              </div>
+              <div className="pro-kpi-body">
+                <div>
+                  <div className="pro-kpi-val">{formatNumber(analytics.tasks.completionRate)}%</div>
+                  <div className="pro-kpi-sub">{formatNumber(analytics.tasks.completed)} / {formatNumber(analytics.tasks.total)} {t('tasks')}</div>
+                </div>
+                <SparklineSvg values={analytics.tasks.sparkline7d} color="var(--success)" />
+              </div>
+            </div>
+
+            <div className="pro-kpi-card">
+              <div className="pro-kpi-head">
+                <span className="pro-kpi-label">{t('analyticsStreak')}</span>
+                <span className="pro-kpi-delta pro-kpi-delta--up">🔥 {formatNumber(analytics.focus.streakDays)}d</span>
+              </div>
+              <div className="pro-kpi-body">
+                <div>
+                  <div className="pro-kpi-val">{formatNumber(analytics.habits.doneToday)}/{formatNumber(analytics.habits.total)}</div>
+                  <div className="pro-kpi-sub">
+                    {language === 'en'
+                      ? `Habits today · ${analytics.flashcards.dueToday} cards due`
+                      : `عادات اليوم · ${formatNumber(analytics.flashcards.dueToday)} بطاقة`}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {analytics.insights.length > 0 && (
+            <section className="pro-insights-grid" aria-label={t('analyticsInsightsTitle')}>
+              {analytics.insights.slice(0, 3).map((ins) => (
+                <div key={ins.id} className={`pro-insight-pill pro-insight-pill--${ins.tone}`}>
+                  {language === 'en' ? ins.en : ins.ar}
+                </div>
+              ))}
+            </section>
+          )}
+        </>
+      )}
 
       <div className="dashboard-grid">
         <div className="dashboard-column">
@@ -161,9 +254,50 @@ export function HomePage() {
         </div>
 
         <div className="dashboard-column">
+          {isCs && (
+            <>
+              <Card>
+                <CardHeader
+                  title={t('analyticsHeatmapTitle')}
+                  subtitle={t('analyticsHeatmapSub')}
+                  action={<Link className="text-link" to="/progress">{t('progress')} →</Link>}
+                />
+                <ActivityHeatmapSvg cells={analytics.heatmap84d} />
+              </Card>
+
+              <Card>
+                <CardHeader
+                  title={t('analyticsDeadlines')}
+                  subtitle={language === 'en' ? 'Exams & high-priority tasks' : 'الامتحانات والمهام العاجلة'}
+                  action={<Link className="text-link" to="/exams">{t('exams')} →</Link>}
+                />
+                {analytics.upcomingDeadlines.length ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {analytics.upcomingDeadlines.slice(0, 4).map((dl) => (
+                      <div key={`${dl.kind}-${dl.id}`} className="pro-deadline-item">
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: 'var(--t-sm)' }}>{dl.title}</div>
+                          <div className="t-xs t-muted">{dl.date} · {dl.kind === 'exam' ? t('exams') : t('tasks')}</div>
+                        </div>
+                        <span className={`pro-kpi-delta ${dl.daysLeft <= 2 ? 'pro-kpi-delta--down' : 'pro-kpi-delta--flat'}`}>
+                          {dl.daysLeft < 0
+                            ? (language === 'en' ? `${Math.abs(dl.daysLeft)}d late` : `متأخر ${formatNumber(Math.abs(dl.daysLeft))}ي`)
+                            : dl.daysLeft === 0
+                              ? t('today')
+                              : (language === 'en' ? `in ${dl.daysLeft}d` : `خلال ${formatNumber(dl.daysLeft)}ي`)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="t-sm t-muted">{t('analyticsNoDeadlines')}</p>
+                )}
+              </Card>
+            </>
+          )}
           <Card>
             <CardHeader title={t('focusWeek')} subtitle={t('completedFocusOnly')} icon={<TimerIcon size={19} />} />
-            {data.focusSessions.length ? <><div className="week-strip">{WEEKDAY_SHORT.map((day,index) => <div className="week-day" key={day}><span className="week-day__label">{language === 'en' ? ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][index] : day}</span><span className="week-day__bar"><span className="week-day__fill" style={{height:`${Math.max(4,weeklyMinutes[index]/max*100)}%`}} /></span></div>)}</div><p className="t-xs t-muted" style={{marginTop:12}}>كل جلسة مكتملة بتظهر هنا — دي بيانات رحلتك الفعلية.</p></> : <EmptyState compact icon={<BookIconSafe />} title={t('startJourney')} message={t('firstFocus')} />}
+            {data.focusSessions.length ? <><div className="week-strip">{WEEKDAY_SHORT.map((day,index) => <div className="week-day" key={day}><span className="week-day__label">{language === 'en' ? ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][index] : day}</span><span className="week-day__bar"><span className="week-day__fill" style={{height:`${Math.max(4,weeklyMinutes[index]/max*100)}%`}} /></span></div>)}</div><p className="t-xs t-muted" style={{marginTop:12}}>{language === 'en' ? 'Every completed focus block appears here — real data only.' : 'كل جلسة مكتملة بتظهر هنا — دي بيانات رحلتك الفعلية.'}</p></> : <EmptyState compact icon={<BookIconSafe />} title={t('startJourney')} message={t('firstFocus')} />}
           </Card>
           <div className="encouragement">{t('encouragement')}</div>
           <Card className="dream-card"><div className="dream-card__mark"><PaletteIcon size={21}/></div><p className="dream-card__eyebrow">{t('studio')}</p><h3>{t('dreamStudioIntro')}</h3><p className="t-sm t-muted">{t('dreamStudioBody')}</p><Link to="/studio" className="text-link">{t('enterStudio')} →</Link></Card>

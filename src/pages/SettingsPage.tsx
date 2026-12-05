@@ -5,6 +5,7 @@ import { Field, TextInput, Toggle } from '../components/Field'
 import { DownloadIcon, UploadIcon } from '../components/icons'
 import { importBackup, downloadBackup } from '../services/export/backupService'
 import { resetAllData, updateProfile, updateSettings, useProfile, useSettings } from '../services/store'
+import type { CsAccentPreset } from '../types'
 import { PageFrame, PageHeading } from './PageFrame'
 import { useToast } from '../components/toastContext'
 import { ConfirmDialog } from '../components/Modal'
@@ -176,6 +177,40 @@ export function SettingsPage() {
                 ))}
               </div>
             </div>
+
+            {workspace === 'cs' && (
+              <div style={{ marginTop: 16 }}>
+                <p className="t-sm" style={{ fontWeight: 700, marginBottom: 4 }}>{t('csAccentTitle')}</p>
+                <div className="cs-accent-row" role="radiogroup" aria-label={t('csAccentTitle')}>
+                  {([
+                    { id: 'blue', label: t('csAccentBlue'), swatch: '#2563eb' },
+                    { id: 'emerald', label: t('csAccentEmerald'), swatch: '#10b981' },
+                    { id: 'cyan', label: t('csAccentCyan'), swatch: '#06b6d4' },
+                    { id: 'violet', label: t('csAccentViolet'), swatch: '#8b5cf6' },
+                    { id: 'amber', label: t('csAccentAmber'), swatch: '#f59e0b' },
+                  ] as Array<{ id: CsAccentPreset; label: string; swatch: string }>).map((preset) => {
+                    const active = (settings.csAccent ?? 'blue') === preset.id
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={`cs-accent-btn ${active ? 'cs-accent-btn--active' : ''}`}
+                        onClick={() => {
+                          void updateSettings({ csAccent: preset.id })
+                            .then(() => notify(preset.label, 'success'))
+                            .catch((error) => notify(error instanceof Error ? error.message : t('retry'), 'danger'))
+                        }}
+                      >
+                        <span className="cs-accent-dot" style={{ background: preset.swatch }} aria-hidden="true" />
+                        <span>{preset.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
           </Card>
 
           <Card className="settings-card">

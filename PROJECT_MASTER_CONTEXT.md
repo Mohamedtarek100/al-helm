@@ -8,7 +8,7 @@
 > the whole document.** This is the single source of truth for every future
 > developer and coding agent.
 
-**Last updated:** 2026-12-05 (1.6.0 CS & Tech theme, AI Agent, Tools Hub, alarms/notifications & admin release)
+**Last updated:** 2026-12-05 (1.7.0 Executive CS Pro telemetry & SVG charts, upgraded AI NLU/CS knowledge/voice, Command Palette, 9-tool Pro Hub)
 
 ---
 
@@ -21,7 +21,7 @@
 | Distribution repository | `Mohamedtarek100/al-helm-app` (public artifacts only — never source) |
 | Main development branch | `master` |
 | Android application ID | `com.alhelm.studyplanner` |
-| Current version | **1.6.0** (versionCode **17**) — see §7 for the release state |
+| Current version | **1.7.0** (versionCode **18**) — see §7 for the release state |
 | Production Supabase project ref | `warepmhybetvjzgvpuqf` |
 | Production Supabase URL | `https://warepmhybetvjzgvpuqf.supabase.co` |
 | Firebase project | `ulife-e4b04` — **Android FCM only** (see §3.8) |
@@ -320,3 +320,12 @@ Baseline established by the previous agent. Known defects: silent alarms, unreli
 - **Admin Control Center:** Fixed user pagination, `24h` recency bucket, and language sync; added direct single-user notifications, owner self-test, broadcast templates, and live release status.
 
 - **2026-12-05** — 1.6.0 (versionCode 17). Verified via 962 unit/integration tests, TypeScript (app + edge), oxlint, i18n parity (344 keys), migration check, secret scan (0 findings), production build, and live browser QA (desktop 1440×900 + mobile 412×915). Web Push VAPID secrets configured on production Supabase and `admin` Edge Function redeployed.
+
+### 7.3 1.7.0 — versionCode 18 (Executive CS Pro analytics, upgraded AI Agent, Command Palette, 9-tool Pro Hub)
+
+- **CS & Tech Pro elevation + 5 accent presets:** Added customizable `csAccent` presets (`blue`, `emerald`, `cyan`, `violet`, `amber`), glassmorphic topbar & executive telemetry cards, and global `Ctrl+K` / `⌘K` Command Palette (`CommandPalette.tsx`) with inline math (`=expr`) and direct AI dispatch.
+- **Real-data BI & SVG analytics engine (`analytics.ts` + `AnalyticsCharts.tsx`):** Zero-fabrication Executive Execution Score (0–100) ring, KPI telemetry cards with 7d trend deltas & sparklines, 14-day dual-metric Focus+Tasks chart, 12-week (84-day) interactive GitHub-style activity heatmap, Open Tasks Priority donut, 24h Peak Productivity chart, Upcoming Deadlines radar, and bilingual Smart Insights across CS Home & `/progress`.
+- **Upgraded AI Agent (`aiNlu.ts`, `aiKnowledge.ts`, `aiTools.ts`, `aiAgent.ts`, `AiAgentDrawer.tsx`):** Added Arabic normalization + natural date/time parsing + compound multi-command splitting, bilingual CS/Engineering/Study Knowledge Base, 8 new autonomous tools (`analyze_productivity`, `plan_my_day`, `reschedule_overdue_tasks`, `batch_create_tasks`, `create_flashcard`, `add_expense`, `set_budget`, `lookup_cs_knowledge`), 10-step LLM tool loop, persistent chat history (`alhelm.device.aiHistory.v1`), and Web Speech API voice input.
+- **Expanded 9-tool Pro Hub (`/tools` + `devUtils.ts` + `csReferenceData.ts`):** Added Dev Utilities Toolkit (JSON, Base64/URL, JWT payload inspector, Regex tester, UUID/Password generator), SM-2 Spaced-Repetition Flashcards, Personal Budget & Expense Tracker with donut chart, searchable CS Cheat Sheet, plus bitwise/ASCII inspector, note pinning/editing, 30-day habit %, and Target GPA Simulator.
+
+- **2026-12-05** — 1.7.0 (versionCode 18). Verified via 971 unit/integration tests (68 files), TypeScript (app + edge), oxlint (0 errors), i18n parity (402 keys), migration check (15 migrations), secret scan (0 findings), production build, and live browser QA.

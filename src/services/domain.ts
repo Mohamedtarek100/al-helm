@@ -8,7 +8,10 @@
 
 import type {
   AppData,
+  CsAccentPreset,
   DrawingChallenge,
+  ExpenseItem,
+  FlashcardItem,
   HabitItem,
   QuickNote,
   ReminderTone,
@@ -104,6 +107,7 @@ export const WEEKDAY_SHORT = ['أحد', 'اثنين', 'ثلاثاء', 'أربع�
 export const defaultSettings: Settings = {
   theme: 'light',
   workspaceTheme: 'dream',
+  csAccent: 'blue',
   language: 'en',
   focusMinutes: 25,
   shortBreakMinutes: 5,
@@ -120,6 +124,9 @@ export const defaultSettings: Settings = {
   ],
   quickNotes: [],
   habits: [],
+  flashcards: [],
+  expenses: [],
+  monthlyBudget: 0,
   notificationsOptIn: false,
   storage: 'local',
 }
@@ -288,6 +295,50 @@ function hydrateWorkspaceTheme(value: unknown): WorkspaceTheme {
   return value === 'cs' ? 'cs' : 'dream'
 }
 
+function hydrateCsAccent(value: unknown): CsAccentPreset {
+  return value === 'emerald' || value === 'cyan' || value === 'violet' || value === 'amber' ? value : 'blue'
+}
+
+function hydrateFlashcards(stored: unknown): FlashcardItem[] {
+  if (!Array.isArray(stored)) return []
+  return stored
+    .filter((item): item is FlashcardItem => Boolean(item) && typeof item === 'object'
+      && typeof (item as FlashcardItem).id === 'string'
+      && typeof (item as FlashcardItem).front === 'string'
+      && Boolean((item as FlashcardItem).front.trim()))
+    .map((item) => ({
+      id: item.id,
+      deck: typeof item.deck === 'string' && item.deck.trim() ? item.deck.trim().slice(0, 48) : 'CS Core',
+      front: item.front.trim().slice(0, 400),
+      back: typeof item.back === 'string' ? item.back.trim().slice(0, 1200) : '',
+      ease: Number.isFinite(Number(item.ease)) ? Math.max(1.3, Math.min(3.0, Number(item.ease))) : 2.5,
+      intervalDays: Number.isFinite(Number(item.intervalDays)) ? Math.max(0, Math.round(Number(item.intervalDays))) : 0,
+      nextReviewDate: typeof item.nextReviewDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.nextReviewDate)
+        ? item.nextReviewDate
+        : nowIso().slice(0, 10),
+      reviews: Number.isFinite(Number(item.reviews)) ? Math.max(0, Math.round(Number(item.reviews))) : 0,
+      createdAt: typeof item.createdAt === 'string' ? item.createdAt : nowIso(),
+    }))
+}
+
+function hydrateExpenses(stored: unknown): ExpenseItem[] {
+  if (!Array.isArray(stored)) return []
+  return stored
+    .filter((item): item is ExpenseItem => Boolean(item) && typeof item === 'object'
+      && typeof (item as ExpenseItem).id === 'string'
+      && Number.isFinite(Number((item as ExpenseItem).amount))
+      && Number((item as ExpenseItem).amount) > 0)
+    .map((item) => ({
+      id: item.id,
+      kind: item.kind === 'income' ? 'income' : 'expense',
+      amount: Math.round(Number(item.amount) * 100) / 100,
+      category: typeof item.category === 'string' && item.category.trim() ? item.category.trim().slice(0, 40) : 'general',
+      note: typeof item.note === 'string' ? item.note.trim().slice(0, 140) : '',
+      date: typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : nowIso().slice(0, 10),
+      createdAt: typeof item.createdAt === 'string' ? item.createdAt : nowIso(),
+    }))
+}
+
 /** Defaults for a task field that older records (or partial cloud rows) lack. */
 export function hydrateTask<T extends { priority?: unknown; category?: unknown; estimatedMinutes?: unknown; dueTime?: unknown }>(task: T): T {
   // A null/garbage entry from a corrupted snapshot must never crash startup:
@@ -359,10 +410,16 @@ export function hydrateData(stored: Partial<AppData> | null): AppData {
       language: stored.settings?.language === 'ar' ? 'ar' : 'en',
       theme: stored.settings?.theme === 'dark' || stored.settings?.theme === 'system' ? stored.settings.theme : 'light',
       workspaceTheme: hydrateWorkspaceTheme(stored.settings?.workspaceTheme),
+      csAccent: hydrateCsAccent(stored.settings?.csAccent),
       notificationsOptIn: stored.settings?.notificationsOptIn === true,
       reminders: hydrateReminders(stored.settings?.reminders),
       quickNotes: hydrateQuickNotes(stored.settings?.quickNotes),
       habits: hydrateHabits(stored.settings?.habits),
+      flashcards: hydrateFlashcards(stored.settings?.flashcards),
+      expenses: hydrateExpenses(stored.settings?.expenses),
+      monthlyBudget: Number.isFinite(Number(stored.settings?.monthlyBudget)) && Number(stored.settings?.monthlyBudget) >= 0
+        ? Number(stored.settings?.monthlyBudget)
+        : 0,
     },
     subjects: (stored.subjects ?? base.subjects).map((subject) => {
       // `name_key` is derived and owned by the database. It is stripped here so

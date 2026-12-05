@@ -222,3 +222,58 @@
 
   --grain-opacity: 0.06;
 }
+
+/* =====================================================================
+   CS & Tech Pro — Customizable Accent Presets (v1.7)
+   ===================================================================== */
+[data-workspace='cs'][data-accent='emerald'] {
+  --clay: #059669;
+  --clay-strong: #047857;
+  --clay-soft: #d1fae5;
+  --focus-ring: rgba(5, 150, 105, 0.36);
+}
+[data-workspace='cs'][data-theme='dark'][data-accent='emerald'] {
+  --clay: #10b981;
+  --clay-strong: #34d399;
+  --clay-soft: #064e3b;
+  --focus-ring: rgba(16, 185, 129, 0.45);
+}
+
+[data-workspace='cs'][data-accent='cyan'] {
+  --clay: #0891b2;
+  --clay-strong: #0e7490;
+  --clay-soft: #cffafe;
+  --focus-ring: rgba(8, 145, 178, 0.36);
+}
+[data-workspace='cs'][data-theme='dark'][data-accent='cyan'] {
+  --clay: #06b6d4;
+  --clay-strong: #22d3ee;
+  --clay-soft: #164e63;
+  --focus-ring: rgba(6, 182, 212, 0.45);
+}
+
+[data-workspace='cs'][data-accent='violet'] {
+  --clay: #7c3aed;
+  --clay-strong: #6d28d9;
+  --clay-soft: #ede9fe;
+  --focus-ring: rgba(124, 58, 237, 0.36);
+}
+[data-workspace='cs'][data-theme='dark'][data-accent='violet'] {
+  --clay: #8b5cf6;
+  --clay-strong: #a78bfa;
+  --clay-soft: #2e1065;
+  --focus-ring: rgba(139, 92, 246, 0.45);
+}
+
+[data-workspace='cs'][data-accent='amber'] {
+  --clay: #d97706;
+  --clay-strong: #b45309;
+  --clay-soft: #fef3c7;
+  --focus-ring: rgba(217, 119, 6, 0.36);
+}
+[data-workspace='cs'][data-theme='dark'][data-accent='amber'] {
+  --clay: #f59e0b;
+  --clay-strong: #fbbf24;
+  --clay-soft: #451a03;
+  --focus-ring: rgba(245, 158, 11, 0.45);
+}

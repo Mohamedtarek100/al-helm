@@ -5,6 +5,31 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
+## 1.7.0 — versionCode 18
+
+### New features
+- **Executive CS & Tech Pro Elevation + 5 Custom Accents:** Choose from 5 CS Pro accent colorways (`Cobalt Blue`, `Matrix Emerald`, `Cyber Cyan`, `Synth Violet`, `Terminal Amber`) in Settings or via AI/Command Palette, paired with glassmorphic depth and an executive telemetry command center on Home.
+- **Real-Data BI Indicators & Interactive SVG Analytics (`/progress` & CS Home):**
+  - Composite **Execution Score (0–100)** gauge with 4-dimension breakdown (Tasks, Weekly Focus, Habits, 7-day Consistency).
+  - Live **KPI Telemetry Cards** with 7-day vs previous 7-day trend deltas and inline SVG sparklines.
+  - Interactive **14-Day Focus & Task Velocity** dual-metric area + bar chart with day inspector.
+  - **12-Week (84-Day) GitHub-Style Activity Heatmap** with intensity levels and exact per-day detail inspection.
+  - **Open Tasks by Priority Donut**, **24-Hour Peak Productivity Distribution**, **Subject Weekly Targets**, **Upcoming Deadlines Radar**, and deterministic **Smart Performance Insights** — computed strictly from real user records.
+- **Global Command Palette (`Ctrl+K` / `⌘K`):** Jump to any screen, run instant actions (switch theme/accent/dark mode, start 25m focus sprint), evaluate inline math (`=2^10`), or dispatch prompts directly to the AI Agent.
+- **Upgraded AI Agent (Compound NLU, Built-in CS Knowledge, Autonomous Planning, Memory & Voice):**
+  - Upgraded bilingual Arabic (Egyptian + MSA) & English NLU with Arabic normalization, natural dates (`بكرة`, `بعد بكرة`, weekdays), natural times (`الساعة 8 ونص بالليل`, prayer anchors, `in 2 hours`), and **compound multi-action command splitting** in a single prompt.
+  - Built-in bilingual **CS, Software Engineering & Study Knowledge Base** (Big-O, BFS/DFS, Dijkstra, DP, Sorting, OS/Deadlock, DBMS/ACID/Normalization, TCP/UDP/HTTP, SOLID/OOP, System Design, Active Recall/SM-2).
+  - 8 new autonomous tools: `analyze_productivity`, `plan_my_day`, `reschedule_overdue_tasks`, `batch_create_tasks`, `create_flashcard`, `add_expense`, `set_budget`, and `lookup_cs_knowledge`, plus expanded 10-step LLM tool loops.
+  - Persistent device-local chat history across reloads and **Web Speech API voice input** (`ar-EG` / `en-US`).
+- **Expanded 9-Tool Pro Hub (`/tools`):**
+  - **Dev Utilities Toolkit:** JSON Formatter/Minifier, UTF-8 Base64 & URL Encoder/Decoder, client-side JWT Payload Inspector, live Regex Tester, UUID v4 & Crypto Password Generator.
+  - **SM-2 Spaced-Repetition Flashcards:** Interactive flip study mode (`Again / Good / Easy`), deck filtering, due-today counter, synced in preferences.
+  - **Personal Budget & Expense Tracker:** Monthly budget progress bar, income/expense log, category donut chart, synced in preferences & controllable by AI.
+  - **Interactive CS & Engineering Cheat Sheet:** Searchable Big-O, Algorithms, SQL, HTTP, Git, and Linux reference cards with 1-click copy.
+  - **Existing tools upgraded:** Bitwise ops (`AND/OR/XOR/SHL/SHR/NOT`) + ASCII inspector in Calculator, Pin & Edit in Quick Notes, 30-day completion % in Habits, and Cumulative Target GPA Simulator.
+
+---
+
 ## 1.6.0 — versionCode 17
 
 ### New features

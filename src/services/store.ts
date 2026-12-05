@@ -19,7 +19,10 @@ import type {
   ArtisticGoal,
   Artwork,
   CollectionKey,
+  CsAccentPreset,
   DrawingChallenge,
+  ExpenseItem,
+  FlashcardItem,
   FocusSession,
   FutureLetter,
   ExamDate,
@@ -41,7 +44,7 @@ import { cloudAdapter, supabase } from './persistence/supabase'
 import { PersistenceCoordinator } from './persistence/coordinator'
 import { pendingQueue } from './persistence/pendingQueue'
 import { createId, nowIso } from './persistence/repository'
-import { toValidDate } from './date'
+import { todayKey, toValidDate } from './date'
 import { endGuestSession, isGuestSession } from './guestMode'
 import { createInitialData, hydrateData } from './domain'
 import { markSynced, markSyncFailed, markSyncing, reconcileWithStore } from './syncStatus'
@@ -471,7 +474,7 @@ export async function initStore(force = false): Promise<void> {
     state=hydrateData(null)
     state.settings.storage='local'
   }
-  applyTheme(state.settings.theme, state.settings.workspaceTheme)
+  applyTheme(state.settings.theme, state.settings.workspaceTheme, state.settings.csAccent)
   emit()
 }
 
@@ -510,7 +513,7 @@ export async function authenticateCloudUser(userId: string): Promise<void> {
   // Entering or switching to a cloud account starts from a clean cloud state:
   // a pending error from a *different* account must never be shown here.
   if (next.mode === 'cloud') pendingCloudError = null
-  applyTheme(state.settings.theme, state.settings.workspaceTheme)
+  applyTheme(state.settings.theme, state.settings.workspaceTheme, state.settings.csAccent)
   emit()
 }
 
@@ -538,7 +541,7 @@ export async function logoutCloudUser(): Promise<void> {
   // Nothing is pending against an account we are no longer signed in to.
   pendingCloudError = null
   pendingAnnouncementDismissalError = null
-  applyTheme(state.settings.theme, state.settings.workspaceTheme)
+  applyTheme(state.settings.theme, state.settings.workspaceTheme, state.settings.csAccent)
   emit()
 }
 
@@ -620,10 +623,11 @@ export async function updateProfile(patch: Partial<Profile>): Promise<void> {
 }
 
 let systemThemeQuery: MediaQueryList | null = null
-function applyTheme(theme: Settings['theme'], workspaceTheme?: WorkspaceTheme): void {
+function applyTheme(theme: Settings['theme'], workspaceTheme?: WorkspaceTheme, csAccent?: CsAccentPreset): void {
   if (typeof document === 'undefined') return
   const workspace: WorkspaceTheme = workspaceTheme === 'cs' ? 'cs' : 'dream'
   document.documentElement.dataset.workspace = workspace
+  document.documentElement.dataset.accent = csAccent ?? 'blue'
   // Some webviews and test environments expose no matchMedia; without it the
   // 'system' preference simply has nothing to follow, so skip quietly rather
   // than throwing during startup.
@@ -667,12 +671,12 @@ export async function updateSettings(patch: Partial<Settings>): Promise<void> {
   // milliseconds after the toggle was pressed. Theme is a pure CSS-variable
   // swap on `document.documentElement`, so it costs nothing and must lead.
   // The write still happens; it simply no longer gates the repaint.
-  if (patch.theme !== undefined || patch.workspaceTheme !== undefined) {
-    applyTheme(next.theme, next.workspaceTheme)
+  if (patch.theme !== undefined || patch.workspaceTheme !== undefined || patch.csAccent !== undefined) {
+    applyTheme(next.theme, next.workspaceTheme, next.csAccent)
   }
   await commitAndPersist({ ...state, settings:next })
-  if (patch.theme === undefined && patch.workspaceTheme === undefined) {
-    applyTheme(next.theme, next.workspaceTheme)
+  if (patch.theme === undefined && patch.workspaceTheme === undefined && patch.csAccent === undefined) {
+    applyTheme(next.theme, next.workspaceTheme, next.csAccent)
   }
 }
 
@@ -752,6 +756,106 @@ export async function deleteHabit(id: string): Promise<void> {
   const habits = list.filter((item) => item.id !== id)
   if (habits.length === list.length) return
   await commitAndPersist({ ...state, settings: { ...state.settings, habits } })
+}
+
+/* ------------------------------------------------------------------ */
+/* Flashcards (SM-2 Spaced Repetition) & Personal Expenses/Budget      */
+/* ------------------------------------------------------------------ */
+
+function addDaysIso(anchor: string, days: number): string {
+  const d = new Date(`${anchor}T12:00:00`)
+  d.setDate(d.getDate() + Math.max(0, Math.round(days)))
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+export async function createFlashcard(input: { deck?: string; front: string; back: string }): Promise<FlashcardItem> {
+  const front = input.front.trim().slice(0, 600)
+  const back = input.back.trim().slice(0, 1200)
+  if (!front || !back) throw new Error('Flashcard front and back are required.')
+  const card: FlashcardItem = {
+    id: createId('flc'),
+    deck: (input.deck ?? 'General').trim().slice(0, 48) || 'General',
+    front,
+    back,
+    ease: 2.5,
+    intervalDays: 0,
+    nextReviewDate: todayKey(),
+    reviews: 0,
+    createdAt: nowIso(),
+  }
+  const flashcards = [card, ...(state.settings.flashcards ?? [])]
+  await commitAndPersist({ ...state, settings: { ...state.settings, flashcards } })
+  return card
+}
+
+export async function reviewFlashcard(id: string, rating: 'again' | 'good' | 'easy'): Promise<FlashcardItem | null> {
+  const list = state.settings.flashcards ?? []
+  const target = list.find((item) => item.id === id)
+  if (!target) return null
+  const today = todayKey()
+  let nextEase = target.ease
+  let nextInterval = target.intervalDays
+  if (rating === 'again') {
+    nextEase = Math.max(1.3, Number((target.ease - 0.2).toFixed(2)))
+    nextInterval = 1
+  } else if (rating === 'good') {
+    nextInterval = target.reviews === 0 ? 1 : target.reviews === 1 ? 3 : Math.max(1, Math.round(target.intervalDays * target.ease))
+  } else {
+    nextEase = Math.min(3.5, Number((target.ease + 0.15).toFixed(2)))
+    nextInterval = target.reviews === 0 ? 3 : Math.max(2, Math.round(target.intervalDays * nextEase * 1.3))
+  }
+  const updated: FlashcardItem = {
+    ...target,
+    ease: nextEase,
+    intervalDays: nextInterval,
+    nextReviewDate: addDaysIso(today, nextInterval),
+    reviews: target.reviews + 1,
+  }
+  const flashcards = list.map((item) => (item.id === id ? updated : item))
+  await commitAndPersist({ ...state, settings: { ...state.settings, flashcards } })
+  return updated
+}
+
+export async function deleteFlashcard(id: string): Promise<void> {
+  const list = state.settings.flashcards ?? []
+  const flashcards = list.filter((item) => item.id !== id)
+  if (flashcards.length === list.length) return
+  await commitAndPersist({ ...state, settings: { ...state.settings, flashcards } })
+}
+
+export async function createExpense(input: {
+  kind: 'expense' | 'income'
+  amount: number
+  category: string
+  note?: string
+  date?: string
+}): Promise<ExpenseItem> {
+  const amount = Number(input.amount)
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('Amount must be greater than zero.')
+  const item: ExpenseItem = {
+    id: createId('exp'),
+    kind: input.kind === 'income' ? 'income' : 'expense',
+    amount: Math.round(amount * 100) / 100,
+    category: (input.category || 'General').trim().slice(0, 40) || 'General',
+    note: (input.note ?? '').trim().slice(0, 140),
+    date: input.date && /^\d{4}-\d{2}-\d{2}$/.test(input.date) ? input.date : todayKey(),
+    createdAt: nowIso(),
+  }
+  const expenses = [item, ...(state.settings.expenses ?? [])]
+  await commitAndPersist({ ...state, settings: { ...state.settings, expenses } })
+  return item
+}
+
+export async function deleteExpense(id: string): Promise<void> {
+  const list = state.settings.expenses ?? []
+  const expenses = list.filter((item) => item.id !== id)
+  if (expenses.length === list.length) return
+  await commitAndPersist({ ...state, settings: { ...state.settings, expenses } })
+}
+
+export async function setMonthlyBudget(amount: number): Promise<void> {
+  const clean = Number.isFinite(amount) && amount >= 0 ? Math.round(amount * 100) / 100 : 0
+  await commitAndPersist({ ...state, settings: { ...state.settings, monthlyBudget: clean } })
 }
 
 /* ------------------------------------------------------------------ */

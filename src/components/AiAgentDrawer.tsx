@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button } from './Button'
 import { CloseIcon, CogIcon, SparkIcon } from './icons'
@@ -9,7 +9,66 @@ import { hasRemoteAiKey, loadAiConfig, subscribeAiConfig } from '../services/aiC
 import { confirmPendingAiAction, runAiAgentTurn, type AiChatMessage } from '../services/aiAgent'
 import type { PendingToolConfirmation } from '../services/aiTools'
 
-export function AiAgentDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+const AI_HISTORY_KEY = 'alhelm.device.aiHistory.v1'
+
+function loadPersistedHistory(): AiChatMessage[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(AI_HISTORY_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((m): m is AiChatMessage =>
+        Boolean(m)
+        && typeof m === 'object'
+        && (m.role === 'user' || m.role === 'assistant')
+        && typeof m.content === 'string')
+      .slice(-60)
+  } catch {
+    return []
+  }
+}
+
+function savePersistedHistory(messages: AiChatMessage[]): void {
+  if (typeof window === 'undefined') return
+  try {
+    const compact = messages.slice(-60).map((m) => ({ ...m, pending: null }))
+    window.localStorage.setItem(AI_HISTORY_KEY, JSON.stringify(compact))
+  } catch { /* quota exceeded or unavailable */ }
+}
+
+interface SpeechRecognitionLike {
+  lang: string
+  interimResults: boolean
+  maxAlternatives: number
+  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
+  onerror: (() => void) | null
+  onend: (() => void) | null
+  start: () => void
+  stop: () => void
+}
+
+function getSpeechCtor(): (new () => SpeechRecognitionLike) | null {
+  if (typeof window === 'undefined') return null
+  const w = window as unknown as {
+    SpeechRecognition?: new () => SpeechRecognitionLike
+    webkitSpeechRecognition?: new () => SpeechRecognitionLike
+  }
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null
+}
+
+export function AiAgentDrawer({
+  open,
+  onClose,
+  queuedPrompt,
+  onConsumeQueuedPrompt,
+}: {
+  open: boolean
+  onClose: () => void
+  queuedPrompt?: string | null
+  onConsumeQueuedPrompt?: () => void
+}) {
   const { t, language } = useI18n()
   const en = language === 'en'
   const settings = useSettings()
@@ -20,10 +79,14 @@ export function AiAgentDrawer({ open, onClose }: { open: boolean; onClose: () =>
   const [showConfig, setShowConfig] = useState(false)
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
-  const [messages, setMessages] = useState<AiChatMessage[]>([])
+  const [listening, setListening] = useState(false)
+  const [messages, setMessages] = useState<AiChatMessage[]>(loadPersistedHistory)
   const listRef = useRef<HTMLDivElement>(null)
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const speechSupported = Boolean(getSpeechCtor())
 
   useEffect(() => subscribeAiConfig(() => setConfig(loadAiConfig())), [])
+  useEffect(() => { savePersistedHistory(messages) }, [messages])
 
   useEffect(() => {
     if (!open) return
@@ -36,45 +99,7 @@ export function AiAgentDrawer({ open, onClose }: { open: boolean; onClose: () =>
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
   }, [messages, busy, open])
 
-  if (!open) return null
-
-  const modeLabel = hasRemoteAiKey(config)
-    ? `${config.provider.toUpperCase()} · ${config.model}`
-    : t('aiModeLocal')
-
-  const suggestions = en
-    ? (isCs
-      ? [
-          'Summarize my day & open tasks',
-          'Add urgent task review algorithms at 20:00',
-          'Set alarm Morning sprint at 07:30',
-          'Start focus timer 25 min',
-          'Convert 255 to hex & binary',
-        ]
-      : [
-          'Summarize my day & tasks',
-          'Switch to CS & Tech dark theme',
-          'Set alarm Morning study at 07:30',
-          'Start focus timer 25 min',
-          'Open Tools Hub',
-        ])
-    : (isCs
-      ? [
-          'لخص يومي ومهامي النهاردة',
-          'ضيف مهمة عاجلة مراجعة خوارزميات الساعة 8',
-          'اظبط منبه مراجعة الصبح الساعة 7:30',
-          'ابدأ تركيز 25 دقيقة',
-          'حول 255 لباينري وهيكس',
-        ]
-      : [
-          'لخص يومي ومهامي النهاردة',
-          'حول لثيم حاسبات والوضع الليلي',
-          'اظبط منبه مذاكرة الساعة 7:30',
-          'ابدأ تركيز 25 دقيقة',
-          'افتح مركز الأدوات',
-        ])
-
-  const send = async (textOverride?: string) => {
+  const send = useCallback(async (textOverride?: string) => {
     const prompt = (textOverride ?? input).trim()
     if (!prompt || busy) return
     setInput('')
@@ -84,11 +109,11 @@ export function AiAgentDrawer({ open, onClose }: { open: boolean; onClose: () =>
       content: prompt,
       at: new Date().toISOString(),
     }
-    const nextHistory = [...messages, userMsg]
-    setMessages(nextHistory)
+    const snapshotHistory = messages
+    setMessages((prev) => [...prev, userMsg])
     setBusy(true)
     try {
-      const result = await runAiAgentTurn(messages, prompt, (path) => navigate(path))
+      const result = await runAiAgentTurn(snapshotHistory, prompt, (path) => navigate(path))
       setMessages((prev) => [
         ...prev,
         {
@@ -113,7 +138,83 @@ export function AiAgentDrawer({ open, onClose }: { open: boolean; onClose: () =>
     } finally {
       setBusy(false)
     }
+  }, [busy, input, messages, navigate, t])
+
+  // Auto-dispatch prompts coming from the Command Palette (Ctrl+K)
+  useEffect(() => {
+    if (!open || !queuedPrompt || busy) return
+    const text = queuedPrompt
+    const timer = window.setTimeout(() => {
+      onConsumeQueuedPrompt?.()
+      void send(text)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [open, queuedPrompt, busy, onConsumeQueuedPrompt, send])
+
+  const toggleVoice = () => {
+    if (listening) {
+      recognitionRef.current?.stop()
+      setListening(false)
+      return
+    }
+    const Ctor = getSpeechCtor()
+    if (!Ctor) return
+    try {
+      const rec = new Ctor()
+      rec.lang = en ? 'en-US' : 'ar-EG'
+      rec.interimResults = false
+      rec.maxAlternatives = 1
+      rec.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript?.trim()
+        if (transcript) setInput((prev) => (prev ? `${prev} ${transcript}` : transcript))
+      }
+      rec.onerror = () => setListening(false)
+      rec.onend = () => setListening(false)
+      recognitionRef.current = rec
+      setListening(true)
+      rec.start()
+    } catch {
+      setListening(false)
+    }
   }
+
+  if (!open) return null
+
+  const modeLabel = hasRemoteAiKey(config)
+    ? `${config.provider.toUpperCase()} · ${config.model}`
+    : t('aiModeLocal')
+
+  const suggestions = en
+    ? (isCs
+      ? [
+          'Analyze my productivity & execution score',
+          'Plan my day automatically',
+          'Explain BFS vs DFS complexity',
+          'Switch to CS emerald dark theme and add urgent task OS revision tomorrow at 8:30 pm',
+          'Spent 120 transport',
+        ]
+      : [
+          'Analyze my productivity',
+          'Plan my day automatically',
+          'Switch to CS & Tech dark theme',
+          'Set alarm Morning study at 07:30',
+          'Open Tools Hub',
+        ])
+    : (isCs
+      ? [
+          'حلل أدائي وإنتاجيتي الآن',
+          'خطط يومي تلقائياً',
+          'اشرحلي الفرق بين BFS و DFS',
+          'حول لثيم حاسبات ولون أخضر واضف مهمة مراجعة OS بكرة الساعة 8 ونص بالليل',
+          'صرفت 120 مواصلات',
+        ]
+      : [
+          'حلل أدائي وإنتاجيتي الآن',
+          'خطط يومي تلقائياً',
+          'حول لثيم حاسبات والوضع الليلي',
+          'اظبط منبه مذاكرة الساعة 7:30',
+          'افتح مركز الأدوات',
+        ])
 
   const handleConfirm = async (msgId: string, pending: PendingToolConfirmation) => {
     setBusy(true)
@@ -159,7 +260,7 @@ export function AiAgentDrawer({ open, onClose }: { open: boolean; onClose: () =>
             </div>
           </div>
           <div className="row" style={{ gap: 6 }}>
-            <Button size="sm" variant="ghost" onClick={() => setMessages([])}>{t('aiClear')}</Button>
+            <Button size="sm" variant="ghost" onClick={() => { setMessages([]); savePersistedHistory([]) }}>{t('aiClear')}</Button>
             <button
               type="button"
               className="icon-btn icon-btn--ghost"
@@ -230,10 +331,21 @@ export function AiAgentDrawer({ open, onClose }: { open: boolean; onClose: () =>
           className="ai-composer"
           onSubmit={(e) => { e.preventDefault(); void send() }}
         >
+          {speechSupported && (
+            <button
+              type="button"
+              className={`ai-voice-btn ${listening ? 'ai-voice-btn--active' : ''}`}
+              aria-label={listening ? t('aiVoiceListening') : t('aiVoiceStart')}
+              title={listening ? t('aiVoiceListening') : t('aiVoiceStart')}
+              onClick={toggleVoice}
+            >
+              🎤
+            </button>
+          )}
           <textarea
             value={input}
             rows={1}
-            placeholder={t('aiPlaceholder')}
+            placeholder={listening ? t('aiVoiceListening') : t('aiPlaceholder')}
             aria-label={t('aiPlaceholder')}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
