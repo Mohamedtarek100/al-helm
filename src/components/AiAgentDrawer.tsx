@@ -5,7 +5,9 @@ import { CloseIcon, CogIcon, SparkIcon } from './icons'
 import { AiSettingsCard } from './AiSettingsCard'
 import { useI18n } from '../i18n/useI18n'
 import { useSettings } from '../services/store'
-import { hasRemoteAiKey, loadAiConfig, saveAiConfig, subscribeAiConfig } from '../services/aiConfig'
+import { hasRemoteAiKey, loadAiConfig, saveAiConfig, subscribeAiConfig, type AiProvider } from '../services/aiConfig'
+import { getWebLlmProgress, subscribeWebLlmProgress } from '../services/webLlmEngine'
+import { ProgressBar } from './Display'
 import { confirmPendingAiAction, runAiAgentTurn, type AiChatMessage } from '../services/aiAgent'
 import type { PendingToolConfirmation } from '../services/aiTools'
 
@@ -88,6 +90,7 @@ export function AiAgentDrawer({
   const navigate = useNavigate()
 
   const [config, setConfig] = useState(loadAiConfig)
+  const [webLlmProg, setWebLlmProg] = useState(getWebLlmProgress)
   const [showConfig, setShowConfig] = useState(false)
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
@@ -98,6 +101,7 @@ export function AiAgentDrawer({
   const speechSupported = Boolean(getSpeechCtor())
 
   useEffect(() => subscribeAiConfig(() => setConfig(loadAiConfig())), [])
+  useEffect(() => subscribeWebLlmProgress(() => setWebLlmProg(getWebLlmProgress())), [])
   useEffect(() => { savePersistedHistory(messages) }, [messages])
 
   useEffect(() => {
@@ -197,9 +201,15 @@ export function AiAgentDrawer({
 
   if (!open) return null
 
-  const modeLabel = hasRemoteAiKey(config)
-    ? `${config.provider.toUpperCase()} · ${config.model}`
-    : `${t('aiModeLocal')} · 43 Tools`
+  const modeLabel = config.provider === 'pollinations'
+    ? `FREE REAL GPT · Pollinations`
+    : config.provider === 'puter'
+      ? `FREE CLOUD AI · Puter (${config.model})`
+      : config.provider === 'webllm'
+        ? `OFFLINE GPU · WebLLM (${config.model.split('-')[0]})`
+        : hasRemoteAiKey(config)
+          ? `${config.provider.toUpperCase()} · ${config.model}`
+          : `${t('aiModeLocal')} · 43 Tools`
 
   const suggestions = en
     ? (isCs
@@ -307,6 +317,32 @@ export function AiAgentDrawer({
         </header>
 
         {showConfig && <AiSettingsCard compact onSaved={() => setShowConfig(false)} />}
+
+        {/* 1-Click Zero-Key Real AI Engine Switcher */}
+        <div className="ai-engine-bar" role="group" aria-label={en ? 'Quick AI engine switcher' : 'اختيار محرك الذكاء الاصطناعي'}>
+          {([
+            { id: 'pollinations', label: en ? '⚡ Free GPT' : '⚡ GPT مجاني' },
+            { id: 'puter', label: en ? '☁️ Puter AI' : '☁️ Puter مجاني' },
+            { id: 'webllm', label: en ? '🧠 GPU Offline' : '🧠 أوفلاين GPU' },
+            { id: 'local', label: en ? '⚙️ Instant' : '⚙️ فوري' },
+          ] as Array<{ id: AiProvider; label: string }>).map((eng) => (
+            <button
+              key={eng.id}
+              type="button"
+              className={`ai-engine-pill ${config.provider === eng.id ? 'ai-engine-pill--active' : ''}`}
+              onClick={() => saveAiConfig({ provider: eng.id })}
+            >
+              {eng.label}
+            </button>
+          ))}
+        </div>
+
+        {config.provider === 'webllm' && webLlmProg.status === 'loading' && (
+          <div style={{ padding: '8px 14px', borderBottom: '1px solid var(--line)', background: 'var(--paper-sunk)' }}>
+            <ProgressBar value={webLlmProg.progress} height={6} />
+            <p className="t-xs t-muted" style={{ marginTop: 4 }}>{webLlmProg.text}</p>
+          </div>
+        )}
 
         <div className="ai-drawer__messages" ref={listRef}>
           {messages.length === 0 && (

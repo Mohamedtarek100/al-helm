@@ -8,6 +8,8 @@ import {
 } from './aiTools'
 import { lookupCsKnowledge } from './aiKnowledge'
 import { normalizeArabic, parseNaturalDate, parseNaturalTime, splitCompoundCommands } from './aiNlu'
+import { extractPuterText, extractPuterToolCalls, loadPuterSdk } from './puterEngine'
+import { ensureWebLlmEngine, parseInlineToolCalls } from './webLlmEngine'
 import type { ProductivityAnalytics } from './analytics'
 import { todayKey } from './date'
 import { getState } from './store'
@@ -280,6 +282,317 @@ async function runOpenAiTurn(
 }
 
 /* ------------------------------------------------------------------ */
+/* Zero-Key Real LLM #1: Pollinations.ai (pollinations/pollinations)   */
+/* ------------------------------------------------------------------ */
+
+function buildCompactPollinationsPrompt(config: AiConfig): string {
+  const { settings } = getState()
+  const lang = settings.language === 'ar' ? 'Arabic (natural Egyptian / modern Arabic)' : 'English'
+  const ws = settings.workspaceTheme === 'cs' ? 'CS & Tech Pro' : 'Dream & Fine Arts'
+  const compactTools = AI_TOOL_DEFS
+    .map((t) => `${t.name}(${Object.keys(t.parameters.properties).join(',')})`)
+    .join('; ')
+  const ctx = buildCompactContext().slice(0, 380)
+  return [
+    `You are 4uLife Full-Access AI Agent (${config.persona}). Workspace: ${ws}. Preferred language: ${lang}. Reply naturally, warmly, and intelligently in the user's language.`,
+    'You control ALL 43 tools in the app. Whenever the user asks to perform ANY app action (tasks, alarms, courses, automations, focus timer, expenses, notes, habits, flashcards, theme/accent, analytics, navigation, permissions, etc.), reply naturally AND emit fenced JSON tool_call blocks:',
+    '```tool_call',
+    '{"name":"create_task","args":{"title":"...","priority":"urgent|high|medium|low","dueDate":"YYYY-MM-DD","dueTime":"HH:mm"}}',
+    '```',
+    `Today: ${todayKey()}. State: ${ctx}`,
+    `Tools: ${compactTools}`,
+  ].join('\n')
+}
+
+async function runPollinationsTurn(
+  config: AiConfig,
+  history: AiChatMessage[],
+  userText: string,
+  navigate?: (path: string) => void,
+): Promise<AgentTurnResult> {
+  const ar = /[\u0600-\u06FF]/.test(userText) || getState().settings.language === 'ar'
+  const url = 'https://text.pollinations.ai/openai'
+  const hasKey = config.apiKey.trim().length > 0
+
+  // Anonymous Pollinations rejects huge 20KB tool-schema payloads with HTTP 413.
+  // Use our ultra-compact ~2.4KB all-43-tools prompt + inline ```tool_call``` blocks
+  // so 1 single HTTP request returns BOTH a smart natural reply AND executable actions!
+  const messages: Array<Record<string, unknown>> = hasKey
+    ? [
+        { role: 'system', content: buildSystemPrompt(config) },
+        ...history.slice(-10).map((m) => ({ role: m.role, content: m.content })),
+        { role: 'user', content: userText },
+      ]
+    : [
+        { role: 'system', content: buildCompactPollinationsPrompt(config) },
+        ...history.slice(-6).map((m) => ({ role: m.role, content: m.content.slice(0, 360) })),
+        { role: 'user', content: userText },
+      ]
+
+  const headers: Record<string, string> = { 'content-type': 'application/json' }
+  if (hasKey) headers.Authorization = `Bearer ${config.apiKey.trim()}`
+
+  const actions: ToolExecutionRecord[] = []
+  let pending: PendingToolConfirmation | null = null
+  const maxSteps = hasKey ? 8 : 1
+
+  try {
+    for (let step = 0; step < maxSteps; step += 1) {
+      const requestBody: Record<string, unknown> = {
+        model: config.model || 'openai-fast',
+        messages,
+      }
+      if (hasKey) {
+        requestBody.tools = AI_TOOL_DEFS.map((t) => ({
+          type: 'function',
+          function: {
+            name: t.name,
+            description: t.description,
+            parameters: t.parameters,
+          },
+        }))
+        requestBody.tool_choice = 'auto'
+      }
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(requestBody),
+      })
+      const json = await res.json().catch(() => ({})) as {
+        error?: { code?: string; message?: string }
+        choices?: Array<{
+          message?: {
+            content?: string | null
+            tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>
+          }
+        }>
+      }
+
+      if (!res.ok) {
+        // Rate limit (402 FREE_LIMIT) or temporary outage: fall back seamlessly!
+        const fallback = await runLocalCommandTurn(userText, navigate)
+        const cooldownNote = res.status === 402
+          ? (ar
+              ? '\n\n⏱️ (ملاحظة: وضع Pollinations المجاني بدون مفتاح يسمح برسالة كل 45 ثانية — نفذنا ردك محلياً فوراً. لردود فورية متتالية بدون انتظار جرّب **Puter Free AI** أو **WebGPU LLM** من فوق!)'
+              : '\n\n⏱️ (Note: Anonymous Pollinations allows 1 reply / 45s — handled locally right away. Switch to **Puter AI** or **WebGPU LLM** above for instant back-to-back replies!)')
+          : ''
+        return {
+          reply: `${fallback.reply}${cooldownNote}`,
+          actions: fallback.actions,
+          pending: fallback.pending,
+        }
+      }
+
+      const msg = json.choices?.[0]?.message
+      const nativeCalls = msg?.tool_calls ?? []
+      const rawContent = (msg?.content ?? '').trim()
+      const inlineParsed = parseInlineToolCalls(rawContent)
+
+      const unifiedCalls: Array<{ id: string; name: string; args: Record<string, unknown> }> = [
+        ...nativeCalls.map((call) => {
+          let parsedArgs: Record<string, unknown> = {}
+          try { parsedArgs = JSON.parse(call.function.arguments || '{}') as Record<string, unknown> } catch { parsedArgs = {} }
+          return { id: call.id, name: call.function.name, args: parsedArgs }
+        }),
+        ...inlineParsed.calls.map((call, idx) => ({
+          id: `inline_${idx}`,
+          name: call.name,
+          args: call.args,
+        })),
+      ]
+
+      if (unifiedCalls.length === 0) {
+        return {
+          reply: rawContent || actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.',
+          actions,
+          pending,
+        }
+      }
+
+      if (nativeCalls.length > 0) {
+        messages.push({ role: 'assistant', content: msg?.content ?? null, tool_calls: nativeCalls })
+      } else {
+        messages.push({ role: 'assistant', content: rawContent })
+      }
+
+      for (const call of unifiedCalls) {
+        const outcome = await executeAgentTool(call.name, call.args, { navigate })
+        if (outcome.status === 'needs_confirmation') {
+          pending = outcome.pending
+          if (nativeCalls.length > 0) {
+            messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ status: 'awaiting_user_confirmation' }) })
+          }
+        } else {
+          actions.push(outcome.record)
+          if (nativeCalls.length > 0) {
+            messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(outcome.record) })
+          }
+        }
+      }
+
+      if (pending) {
+        return {
+          reply: ar
+            ? 'الإجراء ده حساس ومحتاج موافقتك قبل التنفيذ. اضغط تأكيد تحت.'
+            : 'This action requires your confirmation below before execution.',
+          actions,
+          pending,
+        }
+      }
+
+      // Single-round anonymous mode: return GPT's natural conversational reply + executed tool results!
+      if (!hasKey || nativeCalls.length === 0) {
+        const cleanText = inlineParsed.cleanText.trim()
+        const lines = actions.map((a) => `${a.ok ? '✅' : '⚠️'} ${a.summary}`)
+        const analyticsData = actions.find((a) => a.tool === 'analyze_productivity' && a.ok)?.data as ProductivityAnalytics | undefined
+        const extraInsight = analyticsData
+          ? (ar
+              ? `\n\n📊 مؤشر الإنجاز: ${analyticsData.executionScore}/100 · تركيز 7 أيام: ${analyticsData.focus.last7Minutes} د\n💡 ${analyticsData.insights.slice(0, 2).map((i) => i.ar).join('\n• ')}`
+              : `\n\n📊 Execution Score: ${analyticsData.executionScore}/100 · 7d Focus: ${analyticsData.focus.last7Minutes}m\n💡 ${analyticsData.insights.slice(0, 2).map((i) => i.en).join('\n• ')}`)
+          : ''
+        if (cleanText) {
+          return {
+            reply: `${cleanText}${extraInsight}`,
+            actions,
+            pending,
+          }
+        }
+        const header = ar ? 'تم تنفيذ طلبك بنجاح عبر الذكاء الاصطناعي ⚡:' : 'Executed your request via AI ⚡:'
+        return {
+          reply: `${header}\n${lines.join('\n')}${extraInsight}`,
+          actions,
+          pending,
+        }
+      }
+    }
+    return { reply: actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.', actions, pending }
+  } catch {
+    // Offline or network blocked: seamless fallback to local engine
+    return runLocalCommandTurn(userText, navigate)
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Zero-Key Real LLM #2: Puter.js Free Browser AI (HeyPuter/puter)     */
+/* ------------------------------------------------------------------ */
+
+async function runPuterTurn(
+  config: AiConfig,
+  history: AiChatMessage[],
+  userText: string,
+  navigate?: (path: string) => void,
+): Promise<AgentTurnResult> {
+  const ar = /[\u0600-\u06FF]/.test(userText) || getState().settings.language === 'ar'
+  const puter = await loadPuterSdk()
+  const tools = AI_TOOL_DEFS.map((t) => ({
+    type: 'function',
+    function: {
+      name: t.name,
+      description: t.description,
+      parameters: t.parameters,
+    },
+  }))
+
+  const messages: Array<Record<string, unknown>> = [
+    { role: 'system', content: buildSystemPrompt(config) },
+    ...history.slice(-14).map((m) => ({ role: m.role, content: m.content })),
+    { role: 'user', content: userText },
+  ]
+
+  const actions: ToolExecutionRecord[] = []
+  let pending: PendingToolConfirmation | null = null
+
+  for (let step = 0; step < 8; step += 1) {
+    const res = await puter.ai!.chat(messages, { model: config.model || 'gpt-4o-mini', tools })
+    const calls = extractPuterToolCalls(res)
+    if (calls.length === 0) {
+      const text = extractPuterText(res)
+      return { reply: text || actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.', actions, pending }
+    }
+    messages.push({ role: 'assistant', content: extractPuterText(res) || null, tool_calls: calls })
+    for (const call of calls) {
+      let parsedArgs: Record<string, unknown> = {}
+      try { parsedArgs = JSON.parse(call.function.arguments || '{}') as Record<string, unknown> } catch { parsedArgs = {} }
+      const outcome = await executeAgentTool(call.function.name, parsedArgs, { navigate })
+      if (outcome.status === 'needs_confirmation') {
+        pending = outcome.pending
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ status: 'awaiting_user_confirmation' }) })
+      } else {
+        actions.push(outcome.record)
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(outcome.record) })
+      }
+    }
+    if (pending) {
+      return {
+        reply: ar
+          ? 'الإجراء ده حساس ومحتاج موافقتك قبل التنفيذ. اضغط تأكيد تحت.'
+          : 'This action requires your confirmation below before execution.',
+        actions,
+        pending,
+      }
+    }
+  }
+  return { reply: actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.', actions, pending }
+}
+
+/* ------------------------------------------------------------------ */
+/* Zero-Key Real LLM #3: WebLLM In-Browser Offline GPU (mlc-ai/web-llm)*/
+/* ------------------------------------------------------------------ */
+
+function buildCompactWebLlmPrompt(config: AiConfig): string {
+  const toolList = AI_TOOL_DEFS.map((t) => `${t.name}(${Object.keys(t.parameters.properties).join(', ')})`).join('; ')
+  return [
+    buildSystemPrompt(config),
+    '',
+    'To call any app tool, output a fenced block like:',
+    '```tool_call',
+    '{"name": "create_task", "args": {"title": "Study OS", "priority": "urgent"}}',
+    '```',
+    `Available tools: ${toolList}`,
+  ].join('\n')
+}
+
+async function runWebLlmTurn(
+  config: AiConfig,
+  history: AiChatMessage[],
+  userText: string,
+  navigate?: (path: string) => void,
+): Promise<AgentTurnResult> {
+  const ar = /[\u0600-\u06FF]/.test(userText) || getState().settings.language === 'ar'
+  const engine = await ensureWebLlmEngine(config.model || 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC')
+  const messages = [
+    { role: 'system', content: buildCompactWebLlmPrompt(config) },
+    ...history.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+    { role: 'user', content: userText },
+  ]
+  const res = await engine.chat.completions.create({ messages, temperature: 0.4, max_tokens: 700 })
+  const raw = (res.choices?.[0]?.message?.content ?? '').trim()
+  const { calls, cleanText } = parseInlineToolCalls(raw)
+  const actions: ToolExecutionRecord[] = []
+  let pending: PendingToolConfirmation | null = null
+
+  for (const call of calls) {
+    const outcome = await executeAgentTool(call.name, call.args, { navigate })
+    if (outcome.status === 'needs_confirmation') {
+      pending = outcome.pending
+      break
+    }
+    actions.push(outcome.record)
+  }
+
+  const fallbackSummary = actions.length
+    ? (ar ? 'تم التنفيذ عبر النموذج المحلي WebLLM ⚡:\n' : 'Executed via local WebLLM ⚡:\n') + actions.map((a) => `✓ ${a.summary}`).join('\n')
+    : (ar ? 'تم.' : 'Done.')
+
+  return {
+    reply: cleanText || fallbackSummary,
+    actions,
+    pending,
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Built-in Local Smart NLU + Knowledge + Conversational Memory Engine */
 /* ------------------------------------------------------------------ */
 
@@ -315,7 +628,7 @@ async function runSingleLocalCommand(
           '• المنبهات والنغمات والأذونات: اظبط منبه بتوقيت طبيعي، فعّل الأذونات، أو جرّب الرنين',
           '• التحليلات البيانية والمصاريف وبطاقات المراجعة ومسائل البرمجة + شرح مفاهيم CS!',
           '',
-          'قولي عايز تبدأ بإيه دلوقتي؟ (ولذكاء محادثة لا محدود تقدر تختار Groq أو Gemini أو OpenRouter مجاناً أو Ollama محلياً من ⚙️ فوق).',
+          'قولي عايز تبدأ بإيه دلوقتي؟ (تقدر تختار **⚡ GPT مجاني** أو **☁️ Puter AI** أو **🧠 GPU أوفلاين** من الشريط فوق بدون أي API Key!).',
         ].join('\n')
       : [
           `Hey ${name}! 👋 I'm your 4uLife Full-Access AI Copilot. I can execute anything across the app:`,
@@ -325,7 +638,7 @@ async function runSingleLocalCommand(
           '• Alarms, Custom Ringtones & Permissions: set natural-time alarms or check permissions',
           '• Analytics, Expenses, SM-2 Flashcards, Coding Drills & CS Q&A!',
           '',
-          'What would you like me to do first? (Connect free Groq, Gemini, OpenRouter, or local Ollama anytime via ⚙️ above.)',
+          'What would you like me to do first? (Switch to **⚡ Free GPT**, **☁️ Puter AI**, or **🧠 GPU Offline** in the bar above — zero API key required!)',
         ].join('\n')
   }
 
@@ -616,12 +929,12 @@ async function runSingleLocalCommand(
   }
 
   // 13. Create task
-  if (/(مهمه|تاسك|task|todo)/.test(norm) && /(ضيف|اضف|اعمل|جديده|جديد|add|create|new)/.test(norm)) {
+  if (/(مهمه|تاسك|task|todo)/.test(norm) && /(ضيف|اضف|اعمل|تعمل|سجل|حط|عايز|جديده|جديد|add|create|new)/.test(norm)) {
     const dueTime = parseNaturalTime(text) ?? ''
     const dueDate = parseNaturalDate(text, today) ?? today
-    const priority = /(عاجل|عاجله|ضروري|urgent)/.test(norm) ? 'urgent' : /(مهم|عالي|عاليه|high)/.test(norm) ? 'high' : 'medium'
+    const priority = /(عاجل|عاجله|مستعجل|مستعجله|ضروري|urgent)/.test(norm) ? 'urgent' : /(مهم|عالي|عاليه|high)/.test(norm) ? 'high' : 'medium'
     const title = text
-      .replace(/(ضيف|اضف|أضف|اعمل|لي|مهمة|مهمه|تاسك|جديدة|جديده|جديد|عاجلة|عاجله|عاجل|بكرة|بكره|غدا|غداً|بعد بكرة|بعد بكره|النهاردة|النهارده|اليوم|ونص|ونصف|وربع|بالليل|بليل|الصبح|صباحا|مساء|الفجر|الضهر|الظهر|العصر|المغرب|العشاء|add|create|new|task|todo|urgent|high|tomorrow|today|at\s+\d{1,2}(:\d{2})?\s*(am|pm)?|الساعة\s+\d{1,2}(:\d{2})?|الساعه\s+\d{1,2}(:\d{2})?)/gi, ' ')
+      .replace(/(ازيك|يا صاحبي|عايزك|ضيف|اضف|أضف|اعمل|تعمل|تعملي|اعملي|سجل|حط|لي|مهمة|مهمه|تاسك|جديدة|جديده|جديد|عاجلة|عاجله|عاجل|مستعجلة|مستعجله|مستعجل|بكرة|بكره|غدا|غداً|بعد بكرة|بعد بكره|النهاردة|النهارده|اليوم|ونص|ونصف|وربع|بالليل|بليل|الصبح|صباحا|مساء|الفجر|الضهر|الظهر|العصر|المغرب|العشاء|add|create|new|task|todo|urgent|high|tomorrow|today|at\s+\d{1,2}(:\d{2})?\s*(am|pm)?|الساعة\s+\d{1,2}(:\d{2})?|الساعه\s+\d{1,2}(:\d{2})?)/gi, ' ')
       .replace(/\s+/g, ' ')
       .trim() || (ar ? 'مهمة جديدة' : 'New task')
     await run('create_task', { title, dueDate, dueTime, priority })
@@ -769,7 +1082,7 @@ async function runLocalCommandTurn(
         '• «جرّب رنين المنبه» أو «فعّل الأذونات»',
         '• «اشرحلي الفرق بين BFS و DFS» أو «ابدأ تركيز 45 دقيقة جاما»',
         '',
-        'وللمحادثات الحرة والبرمجة المفتوحة بدون حدود: اربط **Groq (مجاني فائق السرعة)** أو **Gemini** أو **OpenRouter (DeepSeek R1 مجاني)** أو **Ollama محلياً** من ⚙️ فوق!',
+        'وللمحادثات الحرة والبرمجة المفتوحة بدون أي API Key: اختر **⚡ GPT مجاني (Pollinations)** أو **☁️ Puter Free AI** أو **🧠 WebGPU LLM (أوفلاين)** من الشريط فوق!',
       ].join('\n'),
       actions,
       pending,
@@ -787,7 +1100,7 @@ async function runLocalCommandTurn(
       '• "Test alarm ring" or "Check permissions"',
       '• "Explain BFS vs DFS" or "Start focus 45 min gamma"',
       '',
-      'For unlimited open-ended chat & coding, pick free **Groq**, **Gemini**, **OpenRouter (DeepSeek R1)**, or **Local Ollama** via ⚙️ above!',
+      'For unlimited open-ended chat & coding with ZERO API key: pick **⚡ Free GPT (Pollinations)**, **☁️ Puter AI**, or **🧠 WebGPU Offline** in the bar above!',
     ].join('\n'),
     actions,
     pending,
@@ -802,6 +1115,15 @@ export async function runAiAgentTurn(
   const config = loadAiConfig()
   if (!hasRemoteAiKey(config)) {
     return runLocalCommandTurn(userText, navigate)
+  }
+  if (config.provider === 'pollinations') {
+    return runPollinationsTurn(config, history, userText, navigate)
+  }
+  if (config.provider === 'puter') {
+    return runPuterTurn(config, history, userText, navigate)
+  }
+  if (config.provider === 'webllm') {
+    return runWebLlmTurn(config, history, userText, navigate)
   }
   if (config.provider === 'gemini') {
     return runGeminiTurn(config, history, userText, navigate)

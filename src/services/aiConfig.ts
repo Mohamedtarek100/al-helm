@@ -1,12 +1,29 @@
 /**
  * Device-local AI Agent provider configuration.
  *
- * SECURITY: Personal API keys live ONLY in this device's localStorage under a
- * dedicated key outside `alhelm.v1.*`. They are NEVER included in `AppData`,
- * NEVER synced to Supabase, and NEVER exported in backup files.
+ * ZERO-API-KEY REAL LLMs (open-source GitHub projects):
+ *  - `pollinations` (DEFAULT in browser): Pollinations.ai (`pollinations/pollinations`)
+ *    real GPT model with CORS & native tool calling out of the box (no key needed).
+ *  - `puter`: Puter.js (`HeyPuter/puter`) free browser AI SDK (GPT-4o, Claude, Gemini, DeepSeek).
+ *  - `webllm`: MLC WebLLM (`mlc-ai/web-llm`) real neural LLM running 100% offline via WebGPU.
+ *
+ * SECURITY: Personal API keys (when provided for Gemini/Groq/OpenRouter/OpenAI/Custom)
+ * live ONLY in this device's localStorage under a dedicated key outside `alhelm.v1.*`.
+ * They are NEVER included in `AppData`, NEVER synced to Supabase, and NEVER exported.
  */
 
-export type AiProvider = 'local' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'ollama' | 'custom'
+export type AiProvider =
+  | 'pollinations'
+  | 'puter'
+  | 'webllm'
+  | 'local'
+  | 'gemini'
+  | 'groq'
+  | 'openrouter'
+  | 'openai'
+  | 'ollama'
+  | 'custom'
+
 export type AiPersona = 'copilot' | 'mentor' | 'planner' | 'strict'
 
 export interface AiConfig {
@@ -21,6 +38,7 @@ export interface AiConfig {
 const STORAGE_KEY = 'alhelm.device.aiConfig.v1'
 
 export const PROVIDER_BASE_URLS: Partial<Record<AiProvider, string>> = {
+  pollinations: 'https://text.pollinations.ai/openai',
   groq: 'https://api.groq.com/openai/v1',
   openrouter: 'https://openrouter.ai/api/v1',
   openai: 'https://api.openai.com/v1',
@@ -28,6 +46,9 @@ export const PROVIDER_BASE_URLS: Partial<Record<AiProvider, string>> = {
 }
 
 export const DEFAULT_MODELS: Record<AiProvider, string> = {
+  pollinations: 'openai-fast',
+  puter: 'gpt-4o-mini',
+  webllm: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
   local: 'local-smart-v2',
   gemini: 'gemini-2.5-flash',
   groq: 'llama-3.3-70b-versatile',
@@ -38,6 +59,14 @@ export const DEFAULT_MODELS: Record<AiProvider, string> = {
 }
 
 export const MODEL_PRESETS: Record<Exclude<AiProvider, 'local'>, string[]> = {
+  pollinations: ['openai-fast', 'openai'],
+  puter: ['gpt-4o-mini', 'gpt-4o', 'claude-3-5-sonnet', 'google/gemini-2.5-flash', 'deepseek-chat'],
+  webllm: [
+    'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
+    'Qwen2.5-3B-Instruct-q4f16_1-MLC',
+    'Llama-3.2-1B-Instruct-q4f16_1-MLC',
+    'SmolLM2-1.7B-Instruct-q4f16_1-MLC',
+  ],
   gemini: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
   groq: ['llama-3.3-70b-versatile', 'qwen-qwq-32b', 'llama-3.1-8b-instant'],
   openrouter: [
@@ -51,28 +80,52 @@ export const MODEL_PRESETS: Record<Exclude<AiProvider, 'local'>, string[]> = {
   custom: ['gpt-4o-mini', 'llama-3.3-70b-versatile', 'deepseek-chat'],
 }
 
-const VALID_PROVIDERS = new Set<AiProvider>(['local', 'gemini', 'groq', 'openrouter', 'openai', 'ollama', 'custom'])
+const VALID_PROVIDERS = new Set<AiProvider>([
+  'pollinations',
+  'puter',
+  'webllm',
+  'local',
+  'gemini',
+  'groq',
+  'openrouter',
+  'openai',
+  'ollama',
+  'custom',
+])
 const VALID_PERSONAS = new Set<AiPersona>(['copilot', 'mentor', 'planner', 'strict'])
 
-const DEFAULT_CONFIG: AiConfig = {
-  provider: 'local',
-  apiKey: '',
-  model: DEFAULT_MODELS.local,
-  customBaseUrl: 'https://api.openai.com/v1',
-  persona: 'copilot',
-  voiceReply: false,
+function isTestEnv(): boolean {
+  return Boolean(
+    (typeof import.meta !== 'undefined' && (import.meta as { env?: { MODE?: string } }).env?.MODE === 'test')
+    || (typeof process !== 'undefined' && process.env?.VITEST),
+  )
+}
+
+function defaultProviderForEnv(): AiProvider {
+  // Real browsers get a REAL zero-key GPT model immediately out of the box;
+  // unit tests stay 100% offline & deterministic unless a test selects a remote provider.
+  return isTestEnv() ? 'local' : 'pollinations'
 }
 
 const listeners = new Set<() => void>()
 
 export function loadAiConfig(): AiConfig {
+  const fallbackProvider = defaultProviderForEnv()
+  const fallback: AiConfig = {
+    provider: fallbackProvider,
+    apiKey: '',
+    model: DEFAULT_MODELS[fallbackProvider],
+    customBaseUrl: PROVIDER_BASE_URLS[fallbackProvider] ?? 'https://api.openai.com/v1',
+    persona: 'copilot',
+    voiceReply: false,
+  }
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return { ...DEFAULT_CONFIG }
+    if (!raw) return fallback
     const parsed = JSON.parse(raw) as Partial<AiConfig>
     const provider: AiProvider = parsed.provider && VALID_PROVIDERS.has(parsed.provider)
       ? parsed.provider
-      : 'local'
+      : fallbackProvider
     const persona: AiPersona = parsed.persona && VALID_PERSONAS.has(parsed.persona)
       ? parsed.persona
       : 'copilot'
@@ -82,12 +135,12 @@ export function loadAiConfig(): AiConfig {
       model: typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : DEFAULT_MODELS[provider],
       customBaseUrl: typeof parsed.customBaseUrl === 'string' && parsed.customBaseUrl.trim()
         ? parsed.customBaseUrl.trim()
-        : (PROVIDER_BASE_URLS[provider] ?? DEFAULT_CONFIG.customBaseUrl),
+        : (PROVIDER_BASE_URLS[provider] ?? 'https://api.openai.com/v1'),
       persona,
       voiceReply: parsed.voiceReply === true,
     }
   } catch {
-    return { ...DEFAULT_CONFIG }
+    return fallback
   }
 }
 
@@ -100,7 +153,7 @@ export function saveAiConfig(next: Partial<AiConfig>): AiConfig {
       ? DEFAULT_MODELS[provider]
       : current.model
   const customBaseUrl = next.customBaseUrl !== undefined
-    ? (next.customBaseUrl.trim() || PROVIDER_BASE_URLS[provider] || DEFAULT_CONFIG.customBaseUrl)
+    ? (next.customBaseUrl.trim() || PROVIDER_BASE_URLS[provider] || 'https://api.openai.com/v1')
     : next.provider && next.provider !== current.provider && PROVIDER_BASE_URLS[provider]
       ? PROVIDER_BASE_URLS[provider]!
       : current.customBaseUrl
@@ -122,7 +175,8 @@ export function saveAiConfig(next: Partial<AiConfig>): AiConfig {
 }
 
 export function clearAiApiKey(): AiConfig {
-  return saveAiConfig({ apiKey: '', provider: 'local', model: DEFAULT_MODELS.local })
+  const nextProvider = defaultProviderForEnv()
+  return saveAiConfig({ apiKey: '', provider: nextProvider, model: DEFAULT_MODELS[nextProvider] })
 }
 
 export function subscribeAiConfig(listener: () => void): () => void {
@@ -130,9 +184,16 @@ export function subscribeAiConfig(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
-/** True when a remote or local-Ollama LLM provider is active and ready to call. */
+/** True when a real LLM engine (zero-key or API-key) is active. */
 export function hasRemoteAiKey(config: AiConfig): boolean {
   if (config.provider === 'local') return false
-  if (config.provider === 'ollama') return true
+  if (
+    config.provider === 'pollinations'
+    || config.provider === 'puter'
+    || config.provider === 'webllm'
+    || config.provider === 'ollama'
+  ) {
+    return true
+  }
   return config.apiKey.trim().length > 0
 }

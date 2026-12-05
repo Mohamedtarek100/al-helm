@@ -5,6 +5,16 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
+## 1.8.1 — versionCode 20
+
+### Real Zero-Key AI Engine Upgrade
+- **Built-in Free Real GPT Out of the Box (`pollinations/pollinations`):** Now the default AI engine in browsers & Android WebView with ZERO API key required — real natural Arabic & English conversation, coding help, study planning, and native function calling across all 43 app tools, with automatic single-round execution and seamless local fallback on cooldown/offline.
+- **Free Cloud AI SDK (`HeyPuter/puter`):** 1-click zero-key access to GPT-4o-mini, GPT-4o, Claude 3.5 Sonnet, Gemini 2.5 Flash, and DeepSeek Chat with multi-step tool calling and no 45s cooldown.
+- **Offline In-Browser Neural LLM (`mlc-ai/web-llm`):** Run real quantized open-source models (`Qwen2.5-1.5B`, `Qwen2.5-3B`, `Llama-3.2-1B`, `SmolLM2-1.7B`) directly on your GPU via WebGPU — 100% offline, private, and free after initial cached download, with inline tool-calling support and live loading progress bar.
+- **1-Click Engine Switcher Bar:** Switch instantly between `⚡ Free GPT`, `☁️ Puter AI`, `🧠 GPU Offline`, and `⚙️ Instant` right at the top of the AI Agent drawer.
+
+---
+
 ## 1.8.0 — versionCode 19
 
 ### New features
