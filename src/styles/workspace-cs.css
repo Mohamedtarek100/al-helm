@@ -1583,3 +1583,32 @@
   font-size: var(--t-sm);
   color: var(--ink);
 }
+
+/* ---- AI Quick Zero-Key Engine Switcher ---- */
+.ai-engine-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper-sunk);
+  overflow-x: auto;
+}
+
+.ai-engine-pill {
+  padding: 5px 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  transition: all var(--dur-fast);
+}
+
+.ai-engine-pill--active {
+  background: var(--clay);
+  border-color: var(--clay);
+  color: #fff;
+}

@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from './Button'
 import { Card } from './Card'
 import { Field, Select, TextInput, Toggle } from './Field'
+import { ProgressBar } from './Display'
 import { useToast } from './toastContext'
 import { useI18n } from '../i18n/useI18n'
 import {
@@ -14,6 +15,12 @@ import {
   type AiPersona,
   type AiProvider,
 } from '../services/aiConfig'
+import {
+  ensureWebLlmEngine,
+  getWebLlmProgress,
+  isWebGpuAvailable,
+  subscribeWebLlmProgress,
+} from '../services/webLlmEngine'
 
 export function AiSettingsCard({ compact = false, onSaved }: { compact?: boolean; onSaved?: () => void }) {
   const { t, language } = useI18n()
@@ -26,6 +33,9 @@ export function AiSettingsCard({ compact = false, onSaved }: { compact?: boolean
   const [customBaseUrl, setCustomBaseUrl] = useState(initial.customBaseUrl)
   const [persona, setPersona] = useState<AiPersona>(initial.persona)
   const [voiceReply, setVoiceReply] = useState<boolean>(initial.voiceReply)
+  const [webLlmProg, setWebLlmProg] = useState(getWebLlmProgress)
+
+  useEffect(() => subscribeWebLlmProgress(() => setWebLlmProg(getWebLlmProgress())), [])
 
   const changeProvider = (next: AiProvider) => {
     setProvider(next)
@@ -50,13 +60,43 @@ export function AiSettingsCard({ compact = false, onSaved }: { compact?: boolean
     onSaved?.()
   }
 
+  const preloadWebLlm = async () => {
+    saveAiConfig({ provider: 'webllm', model, persona, voiceReply })
+    try {
+      await ensureWebLlmEngine(model)
+      notify(en ? `Model ${model} ready offline in WebGPU!` : `النموذج ${model} جاهز أوفلاين على كارت الشاشة!`, 'success')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('retry'), 'danger')
+    }
+  }
+
+  const needsKey = provider === 'gemini' || provider === 'groq' || provider === 'openrouter' || provider === 'openai' || provider === 'custom'
+  const optionalKey = provider === 'pollinations'
+
   const providerHint = () => {
     switch (provider) {
-      case 'gemini': return en ? 'Free key at aistudio.google.com — fast & strong Arabic + tools.' : 'مفتاح مجاني من Google AI Studio — قوي وسريع جداً بالعربي والأدوات.'
-      case 'groq': return en ? 'Free ultra-fast Llama 3.3 70B & Qwen key at console.groq.com.' : 'مفتاح مجاني وفائق السرعة لـ Llama 3.3 70B و Qwen من console.groq.com.'
-      case 'openrouter': return en ? 'Access free DeepSeek R1, Llama 3.3 & Gemini models at openrouter.ai.' : 'وصول لنماذج مجانية زي DeepSeek R1 و Llama 3.3 و Claude من openrouter.ai.'
-      case 'ollama': return en ? 'Runs 100% locally on your PC (ollama serve) — no API key required!' : 'يعمل 100% محلياً على جهازك عبر Ollama بدون مفتاح API وبالمجان!'
-      default: return null
+      case 'pollinations':
+        return en
+          ? 'Open-source GitHub project (pollinations/pollinations) — REAL GPT + 43 App Tools out of the box with ZERO API key! (Anonymous tier: 1 msg / 45s with instant local fallback; optional free key removes cooldown.)'
+          : 'مشروع مفتوح المصدر على GitHub (pollinations/pollinations) — نموذج GPT حقيقي + 43 أداة شغال فوراً بدون API Key! (الوضع المجهول: رسالة كل 45 ثانية مع تنفيذ محلي فوري، أو مفتاح مجاني لإلغاء الانتظار).'
+      case 'puter':
+        return en
+          ? 'Open-source GitHub SDK (HeyPuter/puter) — Free GPT-4o, Claude 3.5, Gemini & DeepSeek in browser with NO API key and NO 45s cooldown!'
+          : 'مكتبة مفتوحة المصدر على GitHub (HeyPuter/puter) — GPT-4o و Claude و Gemini و DeepSeek مجاناً من المتصفح بدون API Key وبدون انتظار 45 ثانية!'
+      case 'webllm':
+        return en
+          ? `Open-source MLC WebLLM (mlc-ai/web-llm) — downloads Qwen2.5/Llama 3.2 once into browser GPU cache and runs 100% OFFLINE with zero API key! WebGPU: ${isWebGpuAvailable() ? 'Supported ✓' : 'Not detected'}`
+          : `محرك MLC WebLLM مفتوح المصدر (mlc-ai/web-llm) — يحمّل نموذج Qwen2.5/Llama 3.2 مرة واحدة ويعمل 100% أوفلاين بدون نت ولا مفتاح! حالة WebGPU: ${isWebGpuAvailable() ? 'مدعوم ✓' : 'غير متاح على هذا المتصفح'}`
+      case 'gemini':
+        return en ? 'Free key at aistudio.google.com — fast & strong Arabic + tools.' : 'مفتاح مجاني من Google AI Studio — قوي وسريع جداً بالعربي والأدوات.'
+      case 'groq':
+        return en ? 'Free ultra-fast Llama 3.3 70B & Qwen key at console.groq.com.' : 'مفتاح مجاني وفائق السرعة لـ Llama 3.3 70B و Qwen من console.groq.com.'
+      case 'openrouter':
+        return en ? 'Access free DeepSeek R1, Llama 3.3 & Gemini models at openrouter.ai.' : 'وصول لنماذج مجانية زي DeepSeek R1 و Llama 3.3 و Claude من openrouter.ai.'
+      case 'ollama':
+        return en ? 'Runs 100% locally on your PC (ollama serve) — no API key required!' : 'يعمل 100% محلياً على جهازك عبر Ollama بدون مفتاح API وبالمجان!'
+      default:
+        return null
     }
   }
 
@@ -67,12 +107,15 @@ export function AiSettingsCard({ compact = false, onSaved }: { compact?: boolean
       <div className="form-grid">
         <Field label={t('aiProvider')} className="form-grid__full">
           <Select value={provider} onChange={(e) => changeProvider(e.target.value as AiProvider)}>
-            <option value="local">{t('aiModeLocal')}</option>
+            <option value="pollinations">⚡ Free Real GPT — Pollinations ({en ? 'No API Key · Default' : 'بدون API Key · افتراضي'})</option>
+            <option value="puter">☁️ Free Cloud AI — Puter.js ({en ? 'GPT-4o / Claude / DeepSeek · No Key' : 'GPT-4o / Claude / DeepSeek · مجاني بدون مفتاح'})</option>
+            <option value="webllm">🧠 Offline GPU LLM — WebLLM ({en ? 'Qwen2.5 / Llama 3.2 · 100% Offline' : 'نموذج حقيقي أوفلاين على كارت الشاشة'})</option>
+            <option value="local">⚙️ {t('aiModeLocal')}</option>
+            <option value="groq">Groq — Llama 3.3 70B / Qwen ({en ? 'Free key' : 'مفتاح مجاني سريع'})</option>
             <option value="gemini">{t('aiModeGemini')}</option>
-            <option value="groq">Groq — Llama 3.3 70B / Qwen ({en ? 'Free tier' : 'مجاني فائق السرعة'})</option>
-            <option value="openrouter">OpenRouter — DeepSeek R1 / Llama / Claude ({en ? 'Free + Pro' : 'نماذج مجانية واحترافية'})</option>
+            <option value="openrouter">OpenRouter — DeepSeek R1 / Llama / Claude</option>
+            <option value="ollama">Local Ollama / LM Studio ({en ? 'PC Offline · No Key' : 'محلي على الكمبيوتر بدون مفتاح'})</option>
             <option value="openai">{t('aiModeOpenAI')}</option>
-            <option value="ollama">Local Ollama / LM Studio ({en ? '100% Offline PC' : 'محلي 100% بدون مفتاح'})</option>
             <option value="custom">{t('aiModeCustom')}</option>
           </Select>
         </Field>
@@ -88,14 +131,17 @@ export function AiSettingsCard({ compact = false, onSaved }: { compact?: boolean
 
         {provider !== 'local' && (
           <>
-            {provider !== 'ollama' && (
-              <Field label={t('aiApiKey')} className="form-grid__full">
+            {(needsKey || optionalKey) && (
+              <Field
+                label={optionalKey ? (en ? 'Optional Pollinations key (removes 45s wait)' : 'مفتاح Pollinations اختياري (لإلغاء انتظار الـ 45 ثانية)') : t('aiApiKey')}
+                className="form-grid__full"
+              >
                 <TextInput
                   type="password"
                   autoComplete="off"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={provider === 'gemini' ? 'AIza…' : provider === 'groq' ? 'gsk_…' : provider === 'openrouter' ? 'sk-or-…' : 'sk-…'}
+                  placeholder={provider === 'gemini' ? 'AIza…' : provider === 'groq' ? 'gsk_…' : provider === 'openrouter' ? 'sk-or-…' : optionalKey ? (en ? 'Leave empty for free mode' : 'سيبه فاضي للوضع المجاني') : 'sk-…'}
                 />
               </Field>
             )}
@@ -123,6 +169,23 @@ export function AiSettingsCard({ compact = false, onSaved }: { compact?: boolean
               </Field>
             )}
           </>
+        )}
+
+        {provider === 'webllm' && (
+          <div className="form-grid__full" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <Button size="sm" variant="secondary" loading={webLlmProg.status === 'loading'} onClick={() => { void preloadWebLlm() }}>
+              {webLlmProg.status === 'ready' && webLlmProg.modelId === model
+                ? (en ? 'Model Loaded & Ready Offline ✓' : 'النموذج محمّل وجاهز أوفلاين ✓')
+                : (en ? 'Download & Load Model into GPU Now' : 'تحميل وتشغيل النموذج داخل المتصفح الآن')}
+            </Button>
+            {webLlmProg.status === 'loading' && (
+              <>
+                <ProgressBar value={webLlmProg.progress} height={7} />
+                <p className="t-xs t-muted">{webLlmProg.text}</p>
+              </>
+            )}
+            {webLlmProg.status === 'error' && <p className="t-xs" style={{ color: 'var(--danger)' }}>{webLlmProg.text}</p>}
+          </div>
         )}
 
         <div className="form-grid__full">

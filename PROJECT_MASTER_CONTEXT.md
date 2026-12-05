@@ -8,7 +8,7 @@
 > the whole document.** This is the single source of truth for every future
 > developer and coding agent.
 
-**Last updated:** 2026-12-06 (1.8.0 Full-Access Multi-Model AI Copilot, Courses Hub, Automations Engine, Custom Ringtones, Permissions Center & 12-Tool Pro Hub)
+**Last updated:** 2026-12-06 (1.8.1 Real Zero-Key Multi-Engine AI: Pollinations Default GPT + Puter.js + MLC WebLLM WebGPU)
 
 ---
 
@@ -21,7 +21,7 @@
 | Distribution repository | `Mohamedtarek100/al-helm-app` (public artifacts only — never source) |
 | Main development branch | `master` |
 | Android application ID | `com.alhelm.studyplanner` |
-| Current version | **1.8.0** (versionCode **19**) — see §7 for the release state |
+| Current version | **1.8.1** (versionCode **20**) — see §7 for the release state |
 | Production Supabase project ref | `warepmhybetvjzgvpuqf` |
 | Production Supabase URL | `https://warepmhybetvjzgvpuqf.supabase.co` |
 | Firebase project | `ulife-e4b04` — **Android FCM only** (see §3.8) |
@@ -338,3 +338,10 @@ Baseline established by the previous agent. Known defects: silent alarms, unreli
 - **12-Tool Pro Hub & 40Hz Gamma Focus:** Added Coding Drills / LeetCode Tracker, Markdown Live Editor & `.md` export, Cron Builder + WCAG Contrast Lab + CS Data-Size Unit Converter, and offline 40Hz Gamma Focus ambient generator.
 
 - **2026-12-06** — 1.8.0 (versionCode 19). Verified via full Vitest suite, TypeScript (app + edge), oxlint, i18n parity, migration check, secret scan, production build, and live Desktop + Mobile browser QA.
+
+### 7.5 1.8.1 — versionCode 20 (Real Zero-Key AI Engines: Pollinations Default + Puter.js + MLC WebLLM WebGPU)
+
+- **Default zero-key Real GPT (`pollinations/pollinations`):** Enabled as the default browser AI provider with native 43-tool function calling, single-round anonymous optimization, and automatic local fallback when rate-limited or offline.
+- **Puter.js (`HeyPuter/puter`) & WebLLM (`mlc-ai/web-llm`):** On-demand dynamically loaded SDKs (`puterEngine.ts`, `webLlmEngine.ts`) offering zero-key GPT-4o/Claude/Gemini/DeepSeek AND 100% offline WebGPU Qwen2.5/Llama 3.2 inference with live progress bar and a 1-click engine switcher bar inside `AiAgentDrawer`.
+
+- **2026-12-06** — 1.8.1 (versionCode 20). Verified via Vitest, TypeScript, i18n parity, oxlint, secret scan, production build, and live browser real-GPT verification.
