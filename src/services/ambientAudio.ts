@@ -3,7 +3,7 @@
  * Zero external audio files required — works 100% offline on web & Android WebView.
  */
 
-export type AmbientKind = 'off' | 'rain' | 'brown' | 'lofi'
+export type AmbientKind = 'off' | 'rain' | 'brown' | 'lofi' | 'gamma40'
 
 interface ActiveAudio {
   ctx: AudioContext
@@ -75,6 +75,30 @@ export function setAmbientSound(kind: AmbientKind): AmbientKind {
     filter.connect(master)
     source.start()
     active = { ctx, kind, stop: () => { try { source.stop() } catch { /* ignore */ } } }
+    return kind
+  }
+
+  if (kind === 'gamma40') {
+    // 40Hz Gamma Focus dual-oscillator beat (200Hz + 240Hz gentle sine wave)
+    const freqs = [200, 240]
+    const oscs = freqs.map((freq) => {
+      const osc = ctx.createOscillator()
+      const g = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.value = freq
+      g.gain.value = 0.28
+      osc.connect(g)
+      g.connect(master)
+      osc.start()
+      return osc
+    })
+    active = {
+      ctx,
+      kind,
+      stop: () => {
+        for (const osc of oscs) { try { osc.stop() } catch { /* ignore */ } }
+      },
+    }
     return kind
   }
 

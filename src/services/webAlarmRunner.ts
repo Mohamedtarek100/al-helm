@@ -1,5 +1,5 @@
 import { isNative } from './reminders'
-import { previewTone } from './alarmTones'
+import { triggerAlarmRinging } from '../components/AlarmRingingModal'
 import { getState, pushNotification, updateAlarm } from './store'
 
 /**
@@ -68,9 +68,12 @@ export function checkWebAlarmsTick(
     fired[reminder.id] = token
     count += 1
 
-    if (settings.soundEnabled) {
-      void previewTone(reminder.tone ?? 'default').catch(() => undefined)
-    }
+    triggerAlarmRinging({
+      id: reminder.id,
+      label: reminder.label,
+      time: reminder.time,
+      tone: reminder.tone ?? 'default',
+    })
 
     pushNotification({
       kind: 'alarm',

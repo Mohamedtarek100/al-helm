@@ -4,6 +4,7 @@ import { Card } from '../components/Card'
 import { Field, Select, TextArea, TextInput } from '../components/Field'
 import { CheckIcon, PlusIcon, TrashIcon } from '../components/icons'
 import { BudgetPanel, CheatSheetPanel, DevUtilsPanel, FlashcardsPanel } from '../components/ToolsProPanels'
+import { CodingDrillsPanel, CronColorUnitPanel, MarkdownEditorPanel } from '../components/ToolsV18Panels'
 import { PageFrame, PageHeading } from './PageFrame'
 import { useI18n } from '../i18n/useI18n'
 import { useToast } from '../components/toastContext'
@@ -27,7 +28,7 @@ import {
 } from '../services/csTools'
 import { bitwiseCalc, calculateTargetGpa, inspectAscii, type BitwiseOp } from '../services/devUtils'
 
-type ToolTab = 'calc' | 'devtools' | 'flashcards' | 'budget' | 'cheatsheet' | 'notes' | 'habits' | 'gpa' | 'stopwatch'
+type ToolTab = 'calc' | 'devtools' | 'drills' | 'markdown' | 'cronunits' | 'flashcards' | 'budget' | 'cheatsheet' | 'notes' | 'habits' | 'gpa' | 'stopwatch'
 
 const CALC_BUTTONS = [
   '(', ')', '%', '÷',
@@ -187,6 +188,9 @@ export function ToolsPage() {
   const tabs: { id: ToolTab; label: string }[] = [
     { id: 'calc', label: t('toolCalc') },
     { id: 'devtools', label: t('toolsDevUtils') },
+    { id: 'drills', label: t('toolsCodingDrills') },
+    { id: 'markdown', label: t('toolsMarkdown') },
+    { id: 'cronunits', label: t('toolsCronUnits') },
     { id: 'flashcards', label: t('toolsFlashcards') },
     { id: 'budget', label: t('toolsBudget') },
     { id: 'cheatsheet', label: t('toolsCheatSheet') },
@@ -339,6 +343,9 @@ export function ToolsPage() {
       )}
 
       {tab === 'devtools' && <DevUtilsPanel />}
+      {tab === 'drills' && <CodingDrillsPanel />}
+      {tab === 'markdown' && <MarkdownEditorPanel />}
+      {tab === 'cronunits' && <CronColorUnitPanel />}
       {tab === 'flashcards' && <FlashcardsPanel />}
       {tab === 'budget' && <BudgetPanel />}
       {tab === 'cheatsheet' && <CheatSheetPanel />}

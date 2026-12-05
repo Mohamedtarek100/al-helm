@@ -18,8 +18,15 @@ import type {
   AppNotificationKind,
   ArtisticGoal,
   Artwork,
+  AutomationAction,
+  AutomationRule,
+  AutomationTrigger,
+  CodingProblemItem,
   CollectionKey,
+  CourseItem,
+  CourseLesson,
   CsAccentPreset,
+  CustomAlarmTone,
   DrawingChallenge,
   ExpenseItem,
   FlashcardItem,
@@ -859,6 +866,238 @@ export async function setMonthlyBudget(amount: number): Promise<void> {
 }
 
 /* ------------------------------------------------------------------ */
+/* Custom Alarm Tone Metadata (audio blobs live in IndexedDB)          */
+/* ------------------------------------------------------------------ */
+
+export async function registerCustomToneMeta(meta: CustomAlarmTone): Promise<CustomAlarmTone> {
+  const existing = (state.settings.customTones ?? []).filter((t) => t.id !== meta.id)
+  const customTones = [meta, ...existing]
+  await commitAndPersist({ ...state, settings: { ...state.settings, customTones } })
+  return meta
+}
+
+export async function removeCustomToneMeta(id: string): Promise<void> {
+  const list = state.settings.customTones ?? []
+  const customTones = list.filter((t) => t.id !== id)
+  const targetTone = `custom:${id}`
+  const reminders = state.settings.reminders.map((r) => (r.tone === targetTone ? { ...r, tone: 'default' as ReminderTone } : r))
+  await commitAndPersist({ ...state, settings: { ...state.settings, customTones, reminders } })
+}
+
+/* ------------------------------------------------------------------ */
+/* Courses & Learning Hub                                              */
+/* ------------------------------------------------------------------ */
+
+export async function createCourse(input: {
+  title: string
+  platform?: string
+  instructor?: string
+  url?: string
+  track?: string
+  status?: CourseItem['status']
+  notes?: string
+  lessons?: string[]
+}): Promise<CourseItem> {
+  const title = input.title.trim().slice(0, 120)
+  if (!title) throw new Error('Course title is required.')
+  const stamp = nowIso()
+  const lessons: CourseLesson[] = (input.lessons ?? [])
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 60)
+    .map((lessonTitle) => ({ id: createId('les'), title: lessonTitle.slice(0, 140), completed: false }))
+  const course: CourseItem = {
+    id: createId('crs'),
+    title,
+    platform: (input.platform ?? 'Online').trim().slice(0, 48) || 'Online',
+    instructor: (input.instructor ?? '').trim().slice(0, 80),
+    url: (input.url ?? '').trim().slice(0, 400),
+    track: (input.track ?? 'CS Core').trim().slice(0, 48) || 'CS Core',
+    status: input.status ?? 'active',
+    notes: (input.notes ?? '').slice(0, 2000),
+    lessons,
+    createdAt: stamp,
+    updatedAt: stamp,
+  }
+  const courses = [course, ...(state.settings.courses ?? [])]
+  await commitAndPersist({ ...state, settings: { ...state.settings, courses } })
+  return course
+}
+
+export async function updateCourse(id: string, patch: Partial<Omit<CourseItem, 'id' | 'createdAt'>>): Promise<void> {
+  const list = state.settings.courses ?? []
+  if (!list.some((c) => c.id === id)) return
+  const courses = list.map((c) => (c.id === id ? { ...c, ...patch, updatedAt: nowIso() } : c))
+  await commitAndPersist({ ...state, settings: { ...state.settings, courses } })
+}
+
+export async function addCourseLesson(courseId: string, title: string, durationMinutes?: number): Promise<CourseLesson | null> {
+  const clean = title.trim().slice(0, 140)
+  if (!clean) return null
+  const list = state.settings.courses ?? []
+  if (!list.some((c) => c.id === courseId)) return null
+  const lesson: CourseLesson = {
+    id: createId('les'),
+    title: clean,
+    completed: false,
+    ...(durationMinutes && durationMinutes > 0 ? { durationMinutes: Math.round(durationMinutes) } : {}),
+  }
+  const courses = list.map((c) => (
+    c.id === courseId ? { ...c, lessons: [...c.lessons, lesson], updatedAt: nowIso() } : c
+  ))
+  await commitAndPersist({ ...state, settings: { ...state.settings, courses } })
+  return lesson
+}
+
+export async function toggleCourseLesson(courseId: string, lessonId: string): Promise<boolean> {
+  const list = state.settings.courses ?? []
+  let nextVal = false
+  const courses = list.map((c) => {
+    if (c.id !== courseId) return c
+    const lessons = c.lessons.map((l) => {
+      if (l.id !== lessonId) return l
+      nextVal = !l.completed
+      return { ...l, completed: nextVal }
+    })
+    const allDone = lessons.length > 0 && lessons.every((l) => l.completed)
+    return {
+      ...c,
+      lessons,
+      status: allDone ? ('completed' as const) : c.status === 'completed' ? ('active' as const) : c.status,
+      updatedAt: nowIso(),
+    }
+  })
+  await commitAndPersist({ ...state, settings: { ...state.settings, courses } })
+  return nextVal
+}
+
+export async function deleteCourseLesson(courseId: string, lessonId: string): Promise<void> {
+  const list = state.settings.courses ?? []
+  const courses = list.map((c) => (
+    c.id === courseId ? { ...c, lessons: c.lessons.filter((l) => l.id !== lessonId), updatedAt: nowIso() } : c
+  ))
+  await commitAndPersist({ ...state, settings: { ...state.settings, courses } })
+}
+
+export async function deleteCourse(id: string): Promise<void> {
+  const list = state.settings.courses ?? []
+  const courses = list.filter((c) => c.id !== id)
+  if (courses.length === list.length) return
+  await commitAndPersist({ ...state, settings: { ...state.settings, courses } })
+}
+
+/* ------------------------------------------------------------------ */
+/* Automations & Recurring Workflows                                   */
+/* ------------------------------------------------------------------ */
+
+export async function createAutomation(input: {
+  name: string
+  trigger: AutomationTrigger
+  actions: AutomationAction[]
+  enabled?: boolean
+}): Promise<AutomationRule> {
+  const name = input.name.trim().slice(0, 100)
+  if (!name) throw new Error('Automation name is required.')
+  if (!input.actions.length) throw new Error('Add at least one automation action.')
+  const rule: AutomationRule = {
+    id: createId('aut'),
+    name,
+    enabled: input.enabled ?? true,
+    trigger: input.trigger,
+    actions: input.actions,
+    lastRunAt: null,
+    runCount: 0,
+    createdAt: nowIso(),
+  }
+  const automations = [rule, ...(state.settings.automations ?? [])]
+  await commitAndPersist({ ...state, settings: { ...state.settings, automations } })
+  return rule
+}
+
+export async function updateAutomation(id: string, patch: Partial<Omit<AutomationRule, 'id' | 'createdAt'>>): Promise<void> {
+  const list = state.settings.automations ?? []
+  if (!list.some((r) => r.id === id)) return
+  const automations = list.map((r) => (r.id === id ? { ...r, ...patch } : r))
+  await commitAndPersist({ ...state, settings: { ...state.settings, automations } })
+}
+
+export async function toggleAutomation(id: string, enabled?: boolean): Promise<boolean> {
+  const list = state.settings.automations ?? []
+  const target = list.find((r) => r.id === id)
+  if (!target) return false
+  const next = enabled ?? !target.enabled
+  await updateAutomation(id, { enabled: next })
+  return next
+}
+
+export async function recordAutomationRun(id: string): Promise<void> {
+  const list = state.settings.automations ?? []
+  if (!list.some((r) => r.id === id)) return
+  const stamp = nowIso()
+  const automations = list.map((r) => (r.id === id ? { ...r, lastRunAt: stamp, runCount: r.runCount + 1 } : r))
+  await commitAndPersist({ ...state, settings: { ...state.settings, automations } })
+}
+
+export async function deleteAutomation(id: string): Promise<void> {
+  const list = state.settings.automations ?? []
+  const automations = list.filter((r) => r.id !== id)
+  if (automations.length === list.length) return
+  await commitAndPersist({ ...state, settings: { ...state.settings, automations } })
+}
+
+/* ------------------------------------------------------------------ */
+/* Coding Drills / LeetCode Problem Tracker                            */
+/* ------------------------------------------------------------------ */
+
+export async function createCodingProblem(input: {
+  title: string
+  platform?: string
+  difficulty?: CodingProblemItem['difficulty']
+  pattern?: string
+  complexity?: string
+  notes?: string
+  url?: string
+  solved?: boolean
+}): Promise<CodingProblemItem> {
+  const title = input.title.trim().slice(0, 120)
+  if (!title) throw new Error('Problem title is required.')
+  const item: CodingProblemItem = {
+    id: createId('alg'),
+    title,
+    platform: (input.platform ?? 'LeetCode').trim().slice(0, 40) || 'LeetCode',
+    difficulty: input.difficulty === 'easy' || input.difficulty === 'hard' ? input.difficulty : 'medium',
+    pattern: (input.pattern ?? 'General').trim().slice(0, 48) || 'General',
+    complexity: (input.complexity ?? '').trim().slice(0, 48),
+    solved: input.solved === true,
+    notes: (input.notes ?? '').slice(0, 1500),
+    url: (input.url ?? '').trim().slice(0, 400),
+    updatedAt: nowIso(),
+  }
+  const codingProblems = [item, ...(state.settings.codingProblems ?? [])]
+  await commitAndPersist({ ...state, settings: { ...state.settings, codingProblems } })
+  return item
+}
+
+export async function toggleCodingProblemSolved(id: string): Promise<boolean> {
+  const list = state.settings.codingProblems ?? []
+  let nextVal = false
+  const codingProblems = list.map((p) => {
+    if (p.id !== id) return p
+    nextVal = !p.solved
+    return { ...p, solved: nextVal, updatedAt: nowIso() }
+  })
+  await commitAndPersist({ ...state, settings: { ...state.settings, codingProblems } })
+  return nextVal
+}
+
+export async function deleteCodingProblem(id: string): Promise<void> {
+  const list = state.settings.codingProblems ?? []
+  const codingProblems = list.filter((p) => p.id !== id)
+  if (codingProblems.length === list.length) return
+  await commitAndPersist({ ...state, settings: { ...state.settings, codingProblems } })
+}
+
+/* ------------------------------------------------------------------ */
 /* Alarms (reminders) — CRUD                                           */
 /* ------------------------------------------------------------------ */
 
@@ -1055,6 +1294,9 @@ export async function updateTask(id: string, patch: Partial<Task>): Promise<Writ
 export async function setTaskCompleted(id: string, completed: boolean): Promise<WriteResult> {
   const completedAt=completed?nowIso():null
   lastWriteResult = await withCollectionPersist('tasks',items=>withWritableTasks(items.map(item=>item.id===id?{...item,completed,completedAt,updatedAt:nowIso()}:item)))
+  if (completed && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('alhelm:automation-event', { detail: { kind: 'on_task_complete' } }))
+  }
   return lastWriteResult
 }
 

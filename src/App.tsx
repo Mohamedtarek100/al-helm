@@ -13,13 +13,17 @@ import { CalendarPage } from './pages/CalendarPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { ReviewPage } from './pages/ReviewPage'
 import { ExamPage } from './pages/ExamPage'
+import { CoursesPage } from './pages/CoursesPage'
+import { AutomationsPage } from './pages/AutomationsPage'
 import { ToastProvider } from './components/Toast'
 import { AdminPage } from './pages/AdminPage'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { AlarmRingingModal } from './components/AlarmRingingModal'
 import { LockGate } from './app/LockGate'
 import { initializeAndroidPush } from './services/androidPush'
 import { initializeLocalAlarms } from './services/reminders'
 import { startWebAlarmRunner } from './services/webAlarmRunner'
+import { startAutomationRunner } from './services/automations'
 import { getState, pushNotification, syncServerAnnouncements, updateAlarm } from './services/store'
 
 /**
@@ -53,6 +57,7 @@ function App() {
     }).catch(() => undefined)
 
     const stopWebAlarms = startWebAlarmRunner()
+    const stopAutomations = startAutomationRunner()
     const onForegroundPush = () => {
       void syncServerAnnouncements().catch(() => undefined)
     }
@@ -63,6 +68,7 @@ function App() {
       removePushListeners?.()
       removeAlarmListeners?.()
       stopWebAlarms()
+      stopAutomations()
       window.removeEventListener('alhelm:foreground-push', onForegroundPush)
     }
   }, [])
@@ -95,6 +101,8 @@ function App() {
           <Route path="calendar" element={<CalendarPage />} />
           <Route path="tasks" element={<TasksPage />} />
           <Route path="focus" element={<FocusPage />} />
+          <Route path="courses" element={<CoursesPage />} />
+          <Route path="automations" element={<AutomationsPage />} />
           <Route path="studio" element={<StudioPage />} />
           <Route path="tools" element={<ToolsPage />} />
           <Route path="progress" element={<ProgressPage />} />
@@ -106,6 +114,7 @@ function App() {
           <Route path="*" element={<HomePage />} />
         </Route>
       </Routes>
+      <AlarmRingingModal />
       </LockGate>
       </ErrorBoundary>
       </ToastProvider>

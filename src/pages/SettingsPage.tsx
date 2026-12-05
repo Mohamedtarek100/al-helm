@@ -14,6 +14,7 @@ import { AuthPanel } from './AuthPanel'
 import { AppLockSettings } from '../components/AppLockSettings'
 import { ReminderSettings } from './ReminderSettings'
 import { AiSettingsCard } from '../components/AiSettingsCard'
+import { PermissionsSettingsCard } from '../components/PermissionPromptBanner'
 
 export function SettingsPage() {
   const profile = useProfile()
@@ -235,6 +236,7 @@ export function SettingsPage() {
         </div>
 
         <div className="settings-column">
+          <PermissionsSettingsCard />
           <ReminderSettings />
 
           <Card className="settings-card">

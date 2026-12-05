@@ -209,3 +209,108 @@ export function calculateTargetGpa(input: {
   const requiredGpa = Number((requiredPoints / upcomingCredits).toFixed(2))
   return { ok: true, requiredGpa, achievable: requiredGpa <= 4.0 && requiredGpa >= 0 }
 }
+
+/* ------------------------------------------------------------------ */
+/* v1.8 Additional Pro Tool Utilities: Color/WCAG, Data Units & Cron   */
+/* ------------------------------------------------------------------ */
+
+export function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
+  const clean = hex.trim().replace(/^#/, '')
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null
+  return {
+    r: Number.parseInt(clean.slice(0, 2), 16),
+    g: Number.parseInt(clean.slice(2, 4), 16),
+    b: Number.parseInt(clean.slice(4, 6), 16),
+  }
+}
+
+export function rgbToHsl(r: number, g: number, b: number): { h: number; s: number; l: number } {
+  const rn = r / 255, gn = g / 255, bn = b / 255
+  const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn)
+  const l = (max + min) / 2
+  let h = 0
+  let s = 0
+  if (max !== min) {
+    const d = max - min
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+    if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0)
+    else if (max === gn) h = (bn - rn) / d + 2
+    else h = (rn - gn) / d + 4
+    h /= 6
+  }
+  return { h: Math.round(h * 360), s: Math.round(s * 100), l: Math.round(l * 100) }
+}
+
+function relativeLuminance(r: number, g: number, b: number): number {
+  const lin = [r, g, b].map((c) => {
+    const v = c / 255
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+  })
+  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+}
+
+export function contrastRatio(fgHex: string, bgHex: string): { ratio: number; aa: boolean; aaa: boolean } | null {
+  const a = hexToRgb(fgHex)
+  const b = hexToRgb(bgHex)
+  if (!a || !b) return null
+  const l1 = relativeLuminance(a.r, a.g, a.b)
+  const l2 = relativeLuminance(b.r, b.g, b.b)
+  const ratio = Number(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)).toFixed(2))
+  return { ratio, aa: ratio >= 4.5, aaa: ratio >= 7.0 }
+}
+
+export type DataUnit = 'bit' | 'B' | 'KB' | 'MB' | 'GB' | 'TB' | 'KiB' | 'MiB' | 'GiB'
+
+const UNIT_BYTES: Record<DataUnit, number> = {
+  bit: 1 / 8,
+  B: 1,
+  KB: 1_000,
+  MB: 1_000_000,
+  GB: 1_000_000_000,
+  TB: 1_000_000_000_000,
+  KiB: 1024,
+  MiB: 1024 ** 2,
+  GiB: 1024 ** 3,
+}
+
+export function convertDataSize(value: number, from: DataUnit): Record<DataUnit, string> {
+  const bytes = Number.isFinite(value) && value >= 0 ? value * UNIT_BYTES[from] : 0
+  const out = {} as Record<DataUnit, string>
+  for (const unit of Object.keys(UNIT_BYTES) as DataUnit[]) {
+    const v = bytes / UNIT_BYTES[unit]
+    out[unit] = v === 0 ? '0' : v >= 1000 ? v.toExponential(3) : Number(v.toPrecision(6)).toString()
+  }
+  return out
+}
+
+export function explainCronExpression(expr: string, en: boolean): { ok: boolean; text: string } {
+  const parts = expr.trim().split(/\s+/)
+  if (parts.length !== 5) {
+    return {
+      ok: false,
+      text: en ? 'Cron must have 5 fields: min hour day month weekday (e.g. 30 8 * * 1-5).' : 'تعبير Cron لازم يحتوي 5 خانات: دقيقة ساعة يوم شهر يوم-أسبوع (مثلاً 30 8 * * 1-5).',
+    }
+  }
+  const [min, hr, dom, mon, dow] = parts
+  const timeStr = min !== '*' && hr !== '*' ? `${hr.padStart(2, '0')}:${min.padStart(2, '0')}` : null
+  if (min.startsWith('*/') && hr === '*' && dom === '*' && mon === '*' && dow === '*') {
+    const n = min.slice(2)
+    return { ok: true, text: en ? `Every ${n} minutes` : `كل ${n} دقيقة` }
+  }
+  if (hr.startsWith('*/') && dom === '*' && mon === '*' && dow === '*') {
+    const n = hr.slice(2)
+    return { ok: true, text: en ? `Every ${n} hours (at minute ${min})` : `كل ${n} ساعات (عند الدقيقة ${min})` }
+  }
+  if (timeStr && dom === '*' && mon === '*' && dow === '*') {
+    return { ok: true, text: en ? `Every day at ${timeStr}` : `كل يوم الساعة ${timeStr}` }
+  }
+  if (timeStr && dom === '*' && mon === '*' && dow !== '*') {
+    return { ok: true, text: en ? `Every week on day(s) [${dow}] at ${timeStr}` : `أسبوعياً في الأيام [${dow}] الساعة ${timeStr}` }
+  }
+  return {
+    ok: true,
+    text: en
+      ? `Runs at min=${min}, hour=${hr}, day=${dom}, month=${mon}, weekday=${dow}`
+      : `يعمل عند دقيقة=${min}، ساعة=${hr}، يوم=${dom}، شهر=${mon}، يوم أسبوع=${dow}`,
+  }
+}

@@ -4,7 +4,7 @@ import { Button } from '../components/Button'
 import { useToast } from '../components/toastContext'
 import { Card, CardHeader } from '../components/Card'
 import { EmptyState, ProgressBar } from '../components/Display'
-import { CheckIcon, CheckSquareIcon, ClockIcon, MonitorIcon, MoonIcon, PaletteIcon, PlusIcon, SparkIcon, SunIcon, TargetIcon, TimerIcon } from '../components/icons'
+import { CheckIcon, CheckSquareIcon, ClockIcon, MonitorIcon, MoonIcon, PaletteIcon, PlusIcon, SparkIcon, SunIcon, TargetIcon, TimerIcon, BookIcon } from '../components/icons'
 import { WEEKDAY_SHORT, SUBJECT_COLOR_HEX, SESSION_TYPE_LABELS } from '../services/domain'
 import { computeProductivityAnalytics } from '../services/analytics'
 import { ActivityHeatmapSvg, SparklineSvg } from '../components/AnalyticsCharts'
@@ -109,7 +109,8 @@ export function HomePage() {
           <div className="hero-card__actions">
             <Link to="/tasks"><Button variant="primary" leadingIcon={<PlusIcon size={17} />}>{t('taskNew')}</Button></Link>
             <Link to="/focus"><Button variant="secondary" leadingIcon={<TimerIcon size={17} />}>{t('focusTitle')}</Button></Link>
-            <Link to="/tools"><Button variant="secondary" leadingIcon={<SparkIcon size={17} />}>{t('toolsNav')}</Button></Link>
+            <Link to="/courses"><Button variant="secondary" leadingIcon={<BookIcon size={17} />}>{t('coursesNav')}</Button></Link>
+            <Link to="/automations"><Button variant="secondary" leadingIcon={<SparkIcon size={17} />}>{t('automationsNav')}</Button></Link>
             {isCs && <Link to="/progress"><Button variant="secondary">{t('progress')} →</Button></Link>}
           </div>
         </div>
@@ -263,6 +264,37 @@ export function HomePage() {
                   action={<Link className="text-link" to="/progress">{t('progress')} →</Link>}
                 />
                 <ActivityHeatmapSvg cells={analytics.heatmap84d} />
+              </Card>
+
+              <Card>
+                <CardHeader
+                  title={t('coursesNav')}
+                  subtitle={language === 'en' ? 'Active learning tracks & next lessons' : 'مسارات الكورسات النشطة والدرس التالي'}
+                  icon={<BookIcon size={19} />}
+                  action={<Link className="text-link" to="/courses">{t('coursesNav')} →</Link>}
+                />
+                {(settings.courses ?? []).filter((c) => c.status !== 'completed').length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {(settings.courses ?? []).filter((c) => c.status !== 'completed').slice(0, 3).map((course) => {
+                      const doneL = course.lessons.filter((l) => l.completed).length
+                      const totL = course.lessons.length
+                      const pctL = totL > 0 ? Math.round((doneL / totL) * 100) : 0
+                      return (
+                        <div key={course.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <div className="row row--between t-sm">
+                            <b>{course.title}</b>
+                            <span className="t-xs t-muted">{formatNumber(pctL)}% ({formatNumber(doneL)}/{formatNumber(totL)})</span>
+                          </div>
+                          <ProgressBar value={pctL / 100} height={6} />
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <p className="t-sm t-muted">
+                    {language === 'en' ? 'Add your courses & playlists in Courses Hub to track syllabus progress.' : 'أضف كورساتك في مركز الكورسات عشان تتابع نسبة إنجاز الدروس هنا.'}
+                  </p>
+                )}
               </Card>
 
               <Card>

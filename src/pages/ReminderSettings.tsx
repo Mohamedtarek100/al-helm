@@ -5,7 +5,9 @@ import { Toggle } from '../components/Field'
 import { BellIcon } from '../components/icons'
 import { updateSettings, useSettings, createAlarm, updateAlarm, deleteAlarm } from '../services/store'
 import { canScheduleReminders, requestReminderPermission, sendTestNotification, syncReminders, type ReminderSyncResult } from '../services/reminders'
-import { REMINDER_TONES, previewTone } from '../services/alarmTones'
+import { REMINDER_TONES } from '../services/alarmTones'
+import { deleteCustomAlarmTone, isCustomTone, playAlarmAudio, stopActiveAlarmAudio, uploadCustomAlarmTone } from '../services/customTones'
+import { triggerAlarmRinging } from '../components/AlarmRingingModal'
 import type { ReminderPreference, ReminderTone } from '../types'
 import { useToast } from '../components/toastContext'
 import { ConfirmDialog, Modal } from '../components/Modal'
@@ -99,10 +101,13 @@ export function ReminderSettings() {
   const [lastResult, setLastResult] = useState<ReminderSyncResult | null>(null)
   const [testResult, setTestResult] = useState<string | null>(null)
   const [testing, setTesting] = useState(false)
+  const [uploadingTone, setUploadingTone] = useState(false)
+  const toneInputRef = useRef<HTMLInputElement>(null)
   const [savingAlarm, setSavingAlarm] = useState(false)
   const savingAlarmRef = useRef(false)
 
   const reminders = settings.reminders
+  const customTones = settings.customTones ?? []
 
   /** Re-run the native sync and record the real outcome. */
   const resync = useCallback(async (list = reminders) => {
@@ -240,18 +245,38 @@ export function ReminderSettings() {
   const audition = async (tone: ReminderTone) => {
     setTesting(true)
     try {
-      if (supported) {
+      if (supported && !isCustomTone(tone)) {
         const result = await sendTestNotification(tone)
         setTestResult(result.ok
           ? t('alarmPreviewSent')
           : result.error === 'permission_denied' ? t('testNotificationPermission') : t('alarmPreviewFailed'))
         return
       }
-      const preview = await previewTone(tone)
+      const preview = await playAlarmAudio(tone, { loop: false })
       setTestResult(preview.ok ? t('alarmPreviewWeb') : t('alarmNoSounds'))
     } finally {
       setTesting(false)
     }
+  }
+
+  const handleUploadTone = async (file?: File) => {
+    if (!file) return
+    setUploadingTone(true)
+    try {
+      const added = await uploadCustomAlarmTone(file)
+      notify(en ? `Added ringtone "${added.name}"` : `تمت إضافة النغمة «${added.name}» بنجاح`, 'success')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('retry'), 'danger')
+    } finally {
+      setUploadingTone(false)
+      if (toneInputRef.current) toneInputRef.current.value = ''
+    }
+  }
+
+  const handleRemoveCustomTone = async (id: string) => {
+    stopActiveAlarmAudio()
+    await deleteCustomAlarmTone(id)
+    notify(en ? 'Ringtone removed.' : 'تم حذف النغمة المخصصة.', 'info')
   }
 
   const runTest = async () => {
@@ -393,9 +418,58 @@ export function ReminderSettings() {
         </span>
       </div>
 
-      <div className="reminder-panel__actions">
+      <div className="reminder-panel__actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         <Button variant="primary" size="sm" onClick={openCreate}>{t('alarmNew')}</Button>
+        <Button variant="secondary" size="sm" loading={uploadingTone} onClick={() => toneInputRef.current?.click()}>
+          {t('alarmUploadTone')}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => triggerAlarmRinging({
+            id: 'preview',
+            label: en ? 'Test Alarm Ring' : 'تجربة رنين المنبه',
+            time: new Date().toTimeString().slice(0, 5),
+            tone: customTones[0] ? (`custom:${customTones[0].id}` as ReminderTone) : 'alarm',
+          })}
+        >
+          {t('alarmTestScreen')}
+        </Button>
+        <input
+          ref={toneInputRef}
+          type="file"
+          accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.webm"
+          hidden
+          onChange={(e) => { void handleUploadTone(e.target.files?.[0]) }}
+        />
       </div>
+
+      {customTones.length > 0 && (
+        <section className="reminder-group" style={{ marginTop: 10 }}>
+          <h3 className="reminder-group__title">{t('alarmCustomTonesTitle')} ({customTones.length})</h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {customTones.map((tone) => (
+              <div key={tone.id} className="pro-deadline-item">
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 'var(--t-sm)' }}>🎵 {tone.name}</div>
+                  <div className="t-xs t-muted">{Math.max(1, Math.round(tone.size / 1024))} KB</div>
+                </div>
+                <div className="row" style={{ gap: 6 }}>
+                  <Button size="sm" variant="secondary" onClick={() => { void audition(`custom:${tone.id}` as ReminderTone) }}>
+                    {t('alarmPreview')}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={stopActiveAlarmAudio}>
+                    {en ? 'Stop' : 'إيقاف'}
+                  </Button>
+                  <Button size="sm" variant="danger" onClick={() => { void handleRemoveCustomTone(tone.id) }}>
+                    {t('delete')}
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {!supported && <p className="alert alert--info">{t('noCloudPush')}</p>}
       {/* Platform limits stated plainly: a browser cannot fire an alarm while
@@ -464,6 +538,9 @@ export function ReminderSettings() {
                       >
                         {REMINDER_TONES.map((tone) => (
                           <option key={tone.id} value={tone.id}>{t(tone.labelKey)}</option>
+                        ))}
+                        {customTones.map((ct) => (
+                          <option key={ct.id} value={`custom:${ct.id}`}>🎵 {ct.name}</option>
                         ))}
                       </select>
                       <Button size="sm" variant="ghost" loading={testing} onClick={() => { void audition(reminder.tone ?? 'default') }}>
@@ -537,6 +614,9 @@ export function ReminderSettings() {
             >
               {REMINDER_TONES.map((tone) => (
                 <option key={tone.id} value={tone.id}>{t(tone.labelKey)}</option>
+              ))}
+              {customTones.map((ct) => (
+                <option key={ct.id} value={`custom:${ct.id}`}>🎵 {ct.name}</option>
               ))}
             </Select>
           </Field>

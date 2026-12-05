@@ -8,7 +8,7 @@
 > the whole document.** This is the single source of truth for every future
 > developer and coding agent.
 
-**Last updated:** 2026-12-05 (1.7.0 Executive CS Pro telemetry & SVG charts, upgraded AI NLU/CS knowledge/voice, Command Palette, 9-tool Pro Hub)
+**Last updated:** 2026-12-06 (1.8.0 Full-Access Multi-Model AI Copilot, Courses Hub, Automations Engine, Custom Ringtones, Permissions Center & 12-Tool Pro Hub)
 
 ---
 
@@ -21,7 +21,7 @@
 | Distribution repository | `Mohamedtarek100/al-helm-app` (public artifacts only — never source) |
 | Main development branch | `master` |
 | Android application ID | `com.alhelm.studyplanner` |
-| Current version | **1.7.0** (versionCode **18**) — see §7 for the release state |
+| Current version | **1.8.0** (versionCode **19**) — see §7 for the release state |
 | Production Supabase project ref | `warepmhybetvjzgvpuqf` |
 | Production Supabase URL | `https://warepmhybetvjzgvpuqf.supabase.co` |
 | Firebase project | `ulife-e4b04` — **Android FCM only** (see §3.8) |
@@ -329,3 +329,12 @@ Baseline established by the previous agent. Known defects: silent alarms, unreli
 - **Expanded 9-tool Pro Hub (`/tools` + `devUtils.ts` + `csReferenceData.ts`):** Added Dev Utilities Toolkit (JSON, Base64/URL, JWT payload inspector, Regex tester, UUID/Password generator), SM-2 Spaced-Repetition Flashcards, Personal Budget & Expense Tracker with donut chart, searchable CS Cheat Sheet, plus bitwise/ASCII inspector, note pinning/editing, 30-day habit %, and Target GPA Simulator.
 
 - **2026-12-05** — 1.7.0 (versionCode 18). Verified via 971 unit/integration tests (68 files), TypeScript (app + edge), oxlint (0 errors), i18n parity (402 keys), migration check (15 migrations), secret scan (0 findings), production build, and live browser QA.
+
+### 7.4 1.8.0 — versionCode 19 (Full-access multi-model AI, Courses Hub, Automations, Custom Ringtones, Permissions Center & 12-tool Hub)
+
+- **Full-access Multi-Model AI Agent (`aiConfig.ts`, `aiTools.ts`, `aiAgent.ts`, `AiAgentDrawer.tsx`):** Expanded to **43 full-app tools** covering every entity; added 7 provider presets (`local`, `gemini`, `groq`, `openrouter`, `openai`, `ollama`, `custom`), 4 Agent Personas, 12-step tool loops, conversational referent memory in offline mode, and Text-to-Speech voice replies.
+- **Permissions, Custom Ringtones & Ringing Alarm Modal (`permissions.ts`, `customTones.ts`, `PermissionPromptBanner.tsx`, `AlarmRingingModal.tsx`, `ReminderSettings.tsx`):** Unified Android + Web Permissions Center (Notifications, Exact Alarms, Microphone + `RECORD_AUDIO` in `AndroidManifest.xml`), IndexedDB custom audio ringtone uploader (`custom:<id>`), and interactive looping Ringing Alarm screen with 5m/10m Snooze & Stop.
+- **Courses Hub (`/courses`) & Automations Engine (`/automations`):** Full syllabus/lesson tracking with progress bars and 1-click Focus/Task triggers; multi-step recurring workflows (`daily`, `weekly`, `interval`, `on_focus_complete`, `on_task_complete`, `on_app_open`, `manual`) with idempotent slot deduping and 4 templates.
+- **12-Tool Pro Hub & 40Hz Gamma Focus:** Added Coding Drills / LeetCode Tracker, Markdown Live Editor & `.md` export, Cron Builder + WCAG Contrast Lab + CS Data-Size Unit Converter, and offline 40Hz Gamma Focus ambient generator.
+
+- **2026-12-06** — 1.8.0 (versionCode 19). Verified via full Vitest suite, TypeScript (app + edge), oxlint, i18n parity, migration check, secret scan, production build, and live Desktop + Mobile browser QA.

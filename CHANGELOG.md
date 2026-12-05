@@ -5,6 +5,28 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
+## 1.8.0 — versionCode 19
+
+### New features
+- **Full-Access Multi-Model AI Copilot (43 Tools, 7 Providers, Personas & Voice TTS):**
+  - Expanded AI tool coverage to **43 tools** across EVERY entity in 4uLife (including Courses Hub, Automations Engine, Coding Drills, Alarms + Custom Tones, Permissions check/request, Future Letters, Goals, and Entity Deletions with confirmation gates).
+  - Added **7 AI Provider Presets** stored strictly on-device: **Built-in Offline Smart Agent v2** (with conversational follow-up memory like "خلصتها" / "شغّلها" / "خليها بكرة"), **Google Gemini**, **Groq Free Tier** (`llama-3.3-70b-versatile`, `qwen-qwq-32b`), **OpenRouter Free & Pro Models** (`deepseek-r1:free`, `llama-3.3-70b-instruct:free`, `claude-3.5-sonnet`), **OpenAI**, **Local Ollama / LM Studio** (100% private offline models on PC, no API key required), and **Custom OpenAI-compatible**.
+  - Added 4 selectable **Agent Personas** (`Copilot`, `CS & Code Mentor`, `Executive Planner`, `Strict Focus Coach`), **12-step tool chains**, and optional **Voice Replies (Text-to-Speech 🔊)** alongside Voice Input 🎤.
+- **Permissions Center, Custom Alarm Ringtones & Interactive Ringing Clock:**
+  - Added unified **App Permissions Center** in Settings + smart dismissible onboarding banner for Notifications, Exact Alarms (Android 12+), and Microphone (`RECORD_AUDIO` declared in `AndroidManifest.xml`).
+  - Added **Custom Ringtone Upload** (MP3, WAV, OGG, M4A, WebM up to 8 MB stored safely in IndexedDB) assignable to any alarm with live preview & management.
+  - Added full-screen interactive **Ringing Alarm Modal** with looping custom/built-in audio, **Snooze 5m / 10m**, and **Stop Alarm** controls.
+- **Dedicated Courses & Learning Hub (`/courses`):**
+  - Track CS, university, YouTube, Coursera, Udemy, and self-study courses with platform & track badges, instructor, Drive/course URL, interactive lesson-by-lesson syllabus checklists, progress bars, 1-click **45m Focus Sprint**, and **Add Next Lesson as Task**.
+- **Automations & Recurring Workflows Engine (`/automations`):**
+  - Build multi-step recurring workflows with `Daily`, `Weekly`, `Every N hours`, `On App Open`, `On Focus Complete`, `On Task Complete`, and `Manual 1-Click Macro` triggers plus 4 ready-made 1-click templates and idempotent background execution.
+- **UI/UX Elevation, 40Hz Gamma Focus & 12-Tool Pro Hub (`/tools`):**
+  - Added **40Hz Gamma Focus** offline Web Audio ambient mode in Focus Timer.
+  - Expanded `/tools` from 9 to **12 Pro Tools**: added **Coding Drills / LeetCode Tracker**, **Markdown Quick Editor & Live Preview** (with `.md` export), and **Cron Schedule Builder + Color/WCAG AA/AAA Contrast Lab + CS Data-Size Unit Converter**.
+  - Added Active Courses widget to CS Pro Home and refined card depth & navigation indicators.
+
+---
+
 ## 1.7.0 — versionCode 18
 
 ### New features

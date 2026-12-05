@@ -71,6 +71,7 @@ export function FocusPage() {
     { id: 'rain', label: t('focusAmbientRain') },
     { id: 'brown', label: t('focusAmbientBrown') },
     { id: 'lofi', label: t('focusAmbientLoFi') },
+    { id: 'gamma40', label: t('focusAmbientGamma') },
   ]
 
   return (

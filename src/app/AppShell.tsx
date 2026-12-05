@@ -1,12 +1,13 @@
 import { NavLink, Outlet } from 'react-router-dom'
 import { useState, useEffect } from 'react'
-import { BellIcon, CogIcon, HomeIcon, CalendarIcon, CheckSquareIcon, MenuIcon, CloseIcon, PaletteIcon, SparkIcon, TimerIcon, TrendIcon, SunIcon, MoonIcon, MonitorIcon } from '../components/icons'
+import { BellIcon, BookIcon, CogIcon, HomeIcon, CalendarIcon, CheckSquareIcon, MenuIcon, CloseIcon, PaletteIcon, SparkIcon, TimerIcon, TrendIcon, SunIcon, MoonIcon, MonitorIcon } from '../components/icons'
 import { useCollection, updateSettings, useSettings, syncServerAnnouncements } from '../services/store'
 import { useAdminGate } from '../services/edge/adminGate'
 import { UpdateBanner } from '../components/UpdateBanner'
 import { SyncIndicator } from '../components/SyncIndicator'
 import { AiAgentDrawer } from '../components/AiAgentDrawer'
 import { CommandPalette } from '../components/CommandPalette'
+import { PermissionPromptBanner } from '../components/PermissionPromptBanner'
 import { useFocusTimer } from '../services/focusTimer'
 import { cn } from '../utils/cn'
 import { useI18n } from '../i18n/useI18n'
@@ -19,6 +20,8 @@ const nav: { to: string; key: TranslationKey; icon: typeof HomeIcon; end?: boole
   { to: '/calendar', key: 'calendarPage', icon: CalendarIcon },
   { to: '/tasks', key: 'tasks', icon: CheckSquareIcon },
   { to: '/focus', key: 'focus', icon: TimerIcon },
+  { to: '/courses', key: 'coursesNav', icon: BookIcon },
+  { to: '/automations', key: 'automationsNav', icon: SparkIcon },
   { to: '/studio', key: 'studio', icon: PaletteIcon },
   { to: '/tools', key: 'toolsNav', icon: SparkIcon },
   { to: '/progress', key: 'progress', icon: TrendIcon },
@@ -237,6 +240,7 @@ export function AppShell() {
         </aside>
         <main className="main-content" id="main-content">
           <UpdateBanner />
+          <PermissionPromptBanner />
           <Outlet />
         </main>
       </div>

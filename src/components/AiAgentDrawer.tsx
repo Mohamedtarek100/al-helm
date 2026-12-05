@@ -5,7 +5,7 @@ import { CloseIcon, CogIcon, SparkIcon } from './icons'
 import { AiSettingsCard } from './AiSettingsCard'
 import { useI18n } from '../i18n/useI18n'
 import { useSettings } from '../services/store'
-import { hasRemoteAiKey, loadAiConfig, subscribeAiConfig } from '../services/aiConfig'
+import { hasRemoteAiKey, loadAiConfig, saveAiConfig, subscribeAiConfig } from '../services/aiConfig'
 import { confirmPendingAiAction, runAiAgentTurn, type AiChatMessage } from '../services/aiAgent'
 import type { PendingToolConfirmation } from '../services/aiTools'
 
@@ -36,6 +36,18 @@ function savePersistedHistory(messages: AiChatMessage[]): void {
     const compact = messages.slice(-60).map((m) => ({ ...m, pending: null }))
     window.localStorage.setItem(AI_HISTORY_KEY, JSON.stringify(compact))
   } catch { /* quota exceeded or unavailable */ }
+}
+
+function speakText(text: string): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
+  try {
+    window.speechSynthesis.cancel()
+    const clean = text.replace(/[•📊💡⚡🎯🎓💻🔥✅❌📘🎤🔊]/gu, ' ').slice(0, 600)
+    const utter = new SpeechSynthesisUtterance(clean)
+    utter.lang = /[\u0600-\u06FF]/.test(clean) ? 'ar-EG' : 'en-US'
+    utter.rate = 1.05
+    window.speechSynthesis.speak(utter)
+  } catch { /* ignore */ }
 }
 
 interface SpeechRecognitionLike {
@@ -89,7 +101,10 @@ export function AiAgentDrawer({
   useEffect(() => { savePersistedHistory(messages) }, [messages])
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel()
+      return
+    }
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -125,6 +140,9 @@ export function AiAgentDrawer({
           at: new Date().toISOString(),
         },
       ])
+      if (loadAiConfig().voiceReply && result.reply) {
+        speakText(result.reply)
+      }
     } catch (error) {
       setMessages((prev) => [
         ...prev,
@@ -140,7 +158,6 @@ export function AiAgentDrawer({
     }
   }, [busy, input, messages, navigate, t])
 
-  // Auto-dispatch prompts coming from the Command Palette (Ctrl+K)
   useEffect(() => {
     if (!open || !queuedPrompt || busy) return
     const text = queuedPrompt
@@ -182,38 +199,38 @@ export function AiAgentDrawer({
 
   const modeLabel = hasRemoteAiKey(config)
     ? `${config.provider.toUpperCase()} · ${config.model}`
-    : t('aiModeLocal')
+    : `${t('aiModeLocal')} · 43 Tools`
 
   const suggestions = en
     ? (isCs
       ? [
+          'Add course CS50 on YouTube lessons: Week 1, Week 2, Week 3',
+          'Create daily automation at 09:00 task Solve 2 LeetCode problems',
           'Analyze my productivity & execution score',
           'Plan my day automatically',
           'Explain BFS vs DFS complexity',
-          'Switch to CS emerald dark theme and add urgent task OS revision tomorrow at 8:30 pm',
-          'Spent 120 transport',
         ]
       : [
           'Analyze my productivity',
           'Plan my day automatically',
+          'Add course UI Design on Coursera lessons: Intro, Color, Layout',
           'Switch to CS & Tech dark theme',
-          'Set alarm Morning study at 07:30',
-          'Open Tools Hub',
+          'Test alarm ring',
         ])
     : (isCs
       ? [
+          'ضيف كورس CS50 على YouTube دروس: Week 1, Week 2, Week 3',
+          'اعمل أتمتة يومية الساعة 9 مهمة حل مسألتين خوارزميات',
           'حلل أدائي وإنتاجيتي الآن',
           'خطط يومي تلقائياً',
           'اشرحلي الفرق بين BFS و DFS',
-          'حول لثيم حاسبات ولون أخضر واضف مهمة مراجعة OS بكرة الساعة 8 ونص بالليل',
-          'صرفت 120 مواصلات',
         ]
       : [
           'حلل أدائي وإنتاجيتي الآن',
-          'خطط يومي تلقائياً',
+          'ضيف كورس رسم رقمي على YouTube دروس: الأساسيات, الظل والنور',
+          'اعمل أتمتة يومية الساعة 8 مهمة مراجعة اليوم',
           'حول لثيم حاسبات والوضع الليلي',
-          'اظبط منبه مذاكرة الساعة 7:30',
-          'افتح مركز الأدوات',
+          'جرّب رنين المنبه',
         ])
 
   const handleConfirm = async (msgId: string, pending: PendingToolConfirmation) => {
@@ -259,7 +276,20 @@ export function AiAgentDrawer({
               </p>
             </div>
           </div>
-          <div className="row" style={{ gap: 6 }}>
+          <div className="row" style={{ gap: 4 }}>
+            <button
+              type="button"
+              className="icon-btn icon-btn--ghost"
+              aria-label={t('aiVoiceReplyLabel')}
+              title={t('aiVoiceReplyLabel')}
+              onClick={() => {
+                const next = !config.voiceReply
+                saveAiConfig({ voiceReply: next })
+                if (!next && typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel()
+              }}
+            >
+              {config.voiceReply ? '🔊' : '🔇'}
+            </button>
             <Button size="sm" variant="ghost" onClick={() => { setMessages([]); savePersistedHistory([]) }}>{t('aiClear')}</Button>
             <button
               type="button"
