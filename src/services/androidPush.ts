@@ -158,6 +158,14 @@ export async function initializeAndroidPush(): Promise<() => void> {
     window.location.hash = `/notifications?announcementId=${encodeURIComponent(announcementId)}`
   })
 
+  const receivedListener = await PushNotifications.addListener('pushNotificationReceived', (notification) => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('alhelm:foreground-push', {
+        detail: { title: notification.title ?? '4uLife', body: notification.body ?? '' },
+      }))
+    }
+  })
+
   let tokenListener: PluginListenerHandle | null = null
   let registrationErrorListener: PluginListenerHandle | null = null
   try {
@@ -189,6 +197,7 @@ export async function initializeAndroidPush(): Promise<() => void> {
   return () => {
     void Promise.all([
       actionListener.remove(),
+      receivedListener.remove(),
       tokenListener?.remove(),
       registrationErrorListener?.remove(),
     ])

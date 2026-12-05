@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useI18n } from '../../../i18n/useI18n'
 import { getAdminHealth, getAdminOverview, type AdminOverview, type HealthReport } from '../../../services/edge/admin'
+import { APK_MANIFEST_URL } from '../../../services/apkUpdate'
 import { useAdminResource } from '../../../services/edge/adminData'
 import { dayLabel, formatRate, rate } from '../../../services/edge/adminFormat'
 import {
@@ -50,6 +51,23 @@ export function OverviewSection({
   // unreachable the overview figures must still render, with the check shown
   // as unknown rather than blocking the page.
   const health = useAdminResource<HealthReport>(() => getAdminHealth(), [userId, refreshKey])
+  const [releaseInfo, setReleaseInfo] = useState<{ ota: string | null; apk: string | null; apkCode: number | null }>({ ota: null, apk: null, apkCode: null })
+
+  useEffect(() => {
+    let active = true
+    void Promise.all([
+      fetch('https://mohamedtarek100.github.io/al-helm-app/ota/manifest.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(APK_MANIFEST_URL, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([ota, apk]: [Record<string, unknown> | null, Record<string, unknown> | null]) => {
+      if (!active) return
+      setReleaseInfo({
+        ota: typeof ota?.version === 'string' ? ota.version : null,
+        apk: typeof apk?.version === 'string' ? apk.version : null,
+        apkCode: typeof apk?.versionCode === 'number' ? apk.versionCode : null,
+      })
+    })
+    return () => { active = false }
+  }, [refreshKey])
 
   const header = (
     <AdminPageHeader
@@ -198,6 +216,23 @@ export function OverviewSection({
               empty={<AdminEmptyState title={t('adminNoUsers')} />}
             />
           </div>
+        </AdminCard>
+      </div>
+
+      <div style={{ marginTop: 'var(--ac-space-3)' }}>
+        <AdminCard title={t('acReleaseStatus')} hint="mohamedtarek100.github.io/al-helm-app">
+          <ul className="ac-health">
+            <li className="ac-health__row">
+              <span className="ac-health__label">{t('acLiveWebVersion')}</span>
+              <AdminStatusBadge tone={releaseInfo.ota ? 'ok' : 'muted'}>{releaseInfo.ota ? `v${releaseInfo.ota}` : '—'}</AdminStatusBadge>
+            </li>
+            <li className="ac-health__row">
+              <span className="ac-health__label">{t('acLiveApkVersion')}</span>
+              <AdminStatusBadge tone={releaseInfo.apk ? 'info' : 'muted'}>
+                {releaseInfo.apk ? `v${releaseInfo.apk}${releaseInfo.apkCode ? ` (code ${releaseInfo.apkCode})` : ''}` : '—'}
+              </AdminStatusBadge>
+            </li>
+          </ul>
         </AdminCard>
       </div>
 

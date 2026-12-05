@@ -88,11 +88,23 @@ export function distanceToStroke(point: Point, stroke: Stroke): number {
   return best
 }
 
-/** Distance from a point to a shape's outline. */
+/** Distance from a point to a shape's outline (or interior when filled). */
 export function distanceToShape(point: Point, shape: Shape): number {
   const { from, to } = shape
-  if (shape.kind === 'line') return distanceToSegment(point, from, to)
+  if (shape.kind === 'line' || shape.kind === 'arrow') return distanceToSegment(point, from, to)
   const box = shapeBounds(shape)
+  if (shape.filled && pointInBox(point, box, 0)) return 0
+  if (shape.kind === 'triangle') {
+    const midX = (box.minX + box.maxX) / 2
+    const verts: Point[] = [
+      { x: midX, y: box.minY },
+      { x: box.maxX, y: box.maxY },
+      { x: box.minX, y: box.maxY },
+    ]
+    let best = Number.POSITIVE_INFINITY
+    for (let i = 0; i < 3; i += 1) best = Math.min(best, distanceToSegment(point, verts[i], verts[(i + 1) % 3]))
+    return best
+  }
   if (shape.kind === 'rect') {
     const corners: Point[] = [
       { x: box.minX, y: box.minY }, { x: box.maxX, y: box.minY },
@@ -189,6 +201,25 @@ export function deleteElement(doc: DrawingDocument, ref: ElementRef): DrawingDoc
   if (ref.kind === 'stroke') return { ...doc, strokes: doc.strokes.filter((_, i) => i !== ref.index) }
   if (ref.kind === 'shape') return { ...doc, shapes: (doc.shapes ?? []).filter((_, i) => i !== ref.index) }
   return { ...doc, texts: (doc.texts ?? []).filter((_, i) => i !== ref.index) }
+}
+
+/** Returns a new document with a translated copy of the referenced element appended. */
+export function duplicateElement(doc: DrawingDocument, ref: ElementRef, dx = 18, dy = 18): DrawingDocument {
+  if (ref.kind === 'stroke') {
+    const source = doc.strokes[ref.index]
+    if (!source) return doc
+    return { ...doc, strokes: [...doc.strokes, translateElement(source, dx, dy)] }
+  }
+  if (ref.kind === 'shape') {
+    const source = doc.shapes?.[ref.index]
+    if (!source) return doc
+    const copy = { ...translateElement(source, dx, dy), id: `shp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}` }
+    return { ...doc, shapes: [...(doc.shapes ?? []), copy] }
+  }
+  const source = doc.texts?.[ref.index]
+  if (!source) return doc
+  const copy = { ...translateElement(source, dx, dy), id: `txt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}` }
+  return { ...doc, texts: [...(doc.texts ?? []), copy] }
 }
 
 /* ------------------------------------------------------------------ */

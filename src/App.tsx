@@ -6,6 +6,7 @@ import { TasksPage } from './pages/TasksPage'
 import { SchedulePage } from './pages/SchedulePage'
 import { FocusPage } from './pages/FocusPage'
 import { StudioPage } from './pages/StudioPage'
+import { ToolsPage } from './pages/ToolsPage'
 import { ProgressPage } from './pages/ProgressPage'
 import { NotificationsPage } from './pages/NotificationsPage'
 import { CalendarPage } from './pages/CalendarPage'
@@ -17,6 +18,9 @@ import { AdminPage } from './pages/AdminPage'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { LockGate } from './app/LockGate'
 import { initializeAndroidPush } from './services/androidPush'
+import { initializeLocalAlarms } from './services/reminders'
+import { startWebAlarmRunner } from './services/webAlarmRunner'
+import { getState, pushNotification, syncServerAnnouncements, updateAlarm } from './services/store'
 
 /**
  * Application routes.
@@ -29,16 +33,37 @@ import { initializeAndroidPush } from './services/androidPush'
 function App() {
   useEffect(() => {
     let active = true
-    let removeListeners: (() => void) | null = null
+    let removePushListeners: (() => void) | null = null
+    let removeAlarmListeners: (() => void) | null = null
     void initializeAndroidPush()
       .then((remove) => {
-        if (active) removeListeners = remove
+        if (active) removePushListeners = remove
         else remove()
       })
       .catch((error: unknown) => console.error('Android push initialization failed.', error))
+
+    void initializeLocalAlarms(getState().settings.reminders, ({ reminderId, title, dated }) => {
+      pushNotification({ kind: 'alarm', title, body: title })
+      if (dated && reminderId) {
+        void updateAlarm(reminderId, { enabled: false }).catch(() => undefined)
+      }
+    }).then((remove) => {
+      if (active) removeAlarmListeners = remove
+      else remove()
+    }).catch(() => undefined)
+
+    const stopWebAlarms = startWebAlarmRunner()
+    const onForegroundPush = () => {
+      void syncServerAnnouncements().catch(() => undefined)
+    }
+    window.addEventListener('alhelm:foreground-push', onForegroundPush)
+
     return () => {
       active = false
-      removeListeners?.()
+      removePushListeners?.()
+      removeAlarmListeners?.()
+      stopWebAlarms()
+      window.removeEventListener('alhelm:foreground-push', onForegroundPush)
     }
   }, [])
 
@@ -71,6 +96,7 @@ function App() {
           <Route path="tasks" element={<TasksPage />} />
           <Route path="focus" element={<FocusPage />} />
           <Route path="studio" element={<StudioPage />} />
+          <Route path="tools" element={<ToolsPage />} />
           <Route path="progress" element={<ProgressPage />} />
           <Route path="review" element={<ReviewPage />} />
           <Route path="exams" element={<ExamPage />} />

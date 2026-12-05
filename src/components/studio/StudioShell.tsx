@@ -55,6 +55,10 @@ export interface StudioShellProps {
   canRedo: boolean
   onClear: () => void
   canClear: boolean
+  onNewCanvas?: () => void
+  symmetry?: boolean
+  onToggleSymmetry?: () => void
+  stageOverlay?: React.ReactNode
   focusMode: boolean
   onToggleFocus: () => void
   doc: DrawingDocument
@@ -69,7 +73,7 @@ export interface StudioShellProps {
   onRenameLayer: (id: string, name: string) => void
   onOpenNavigator: () => void
   tool: string
-  onTool: (tool: 'pencil' | 'eraser' | 'shape' | 'text' | 'select' | 'pan') => void
+  onTool: (tool: 'pencil' | 'eraser' | 'shape' | 'text' | 'select' | 'pan' | 'eyedropper') => void
   brushId: BrushId
   onBrush: (id: BrushId) => void
   brushSettings: BrushSettings
@@ -107,11 +111,12 @@ function sheetTabLabel(id: StudioSheet): string {
   return '⚙'
 }
 
-const TOOLS: { id: 'pencil' | 'eraser' | 'shape' | 'text' | 'select' | 'pan'; label: TranslationKey; glyph: string }[] = [
+const TOOLS: { id: 'pencil' | 'eraser' | 'shape' | 'text' | 'select' | 'pan' | 'eyedropper'; label: TranslationKey; glyph: string }[] = [
   { id: 'pencil', label: 'studioToolPencil', glyph: '✎' },
   { id: 'eraser', label: 'studioToolEraser', glyph: '⌫' },
   { id: 'shape', label: 'studioToolShape', glyph: '▭' },
   { id: 'text', label: 'studioToolText', glyph: 'T' },
+  { id: 'eyedropper', label: 'studioToolEyedropper', glyph: '💧' },
   { id: 'select', label: 'studioToolSelect', glyph: '⬚' },
   { id: 'pan', label: 'studioToolPan', glyph: '✥' },
 ]
@@ -228,6 +233,21 @@ export function StudioShell(props: StudioShellProps) {
             </button>
             <button type="button" className="studio-icon" aria-label={t('sketchZoomIn')} onClick={() => props.onZoom(1.25, 'in')}>+</button>
           </div>
+          {props.onToggleSymmetry && (
+            <button
+              type="button"
+              className={`studio-icon ${props.symmetry ? 'studio-tool--active' : ''}`}
+              aria-pressed={props.symmetry}
+              aria-label={t('sketchSymmetry')}
+              title={t('sketchSymmetry')}
+              onClick={props.onToggleSymmetry}
+            >
+              ⧓
+            </button>
+          )}
+          {props.onNewCanvas && (
+            <button type="button" className="studio-icon studio-action--secondary" aria-label={t('sketchNewCanvas')} title={t('sketchNewCanvas')} onClick={props.onNewCanvas}>＋</button>
+          )}
           <button type="button" className="studio-icon studio-action--secondary" aria-label={t('clearCanvas')} onClick={props.onClear} disabled={!props.canClear}>🗑</button>
           <button type="button" className="studio-icon studio-action--secondary" aria-label={props.focusMode ? t('exitFullScreen') : t('fullScreen')} onClick={props.onToggleFocus}>⛶</button>
           <button type="button" className="studio-btn studio-btn--ghost" onClick={props.onExport}>{t('sketchExport')}</button>
@@ -256,6 +276,7 @@ export function StudioShell(props: StudioShellProps) {
         </aside>
 
         <main className="studio-stage">
+          {props.stageOverlay}
           {props.canvas}
           {props.lockedNotice && <p className="studio-notice" role="alert">{props.lockedNotice}</p>}
         </main>
@@ -341,6 +362,7 @@ export function StudioShell(props: StudioShellProps) {
                 </div>
                 <BrushPanel
                   active={props.brushId}
+                  onSelectBrush={props.onBrush}
                   settings={props.brushSettings}
                   color={props.color}
                   onChange={(patch) => {

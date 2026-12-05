@@ -41,6 +41,7 @@ import { AndroidPushError, disableAndroidPush, enableAndroidPush, getAndroidPush
 /** Kinds that exist in the app today; no invented sources. */
 const KIND_LABEL: Record<string, TranslationKey> = {
   announcement: 'notifSource_announcement',
+  alarm: 'notifSource_alarm',
   task: 'notifSource_task',
   session: 'notifSource_exam',
   focus: 'notifSource_system',
@@ -48,6 +49,8 @@ const KIND_LABEL: Record<string, TranslationKey> = {
   system: 'notifSource_system',
   dream: 'notifSource_system',
 }
+
+type NotifFilter = 'all' | 'unread' | 'announcement' | 'alarm' | 'task'
 
 export function NotificationsPage() {
   const items = useCollection('notifications')
@@ -63,6 +66,7 @@ export function NotificationsPage() {
   const [androidPushStatus, setAndroidPushStatus] = useState<AndroidPushStatus | null>(null)
   const [androidPushStatusError, setAndroidPushStatusError] = useState(false)
   const [androidPushBusy, setAndroidPushBusy] = useState(false)
+  const [filter, setFilter] = useState<NotifFilter>('all')
 
   useEffect(() => {
     let active = true
@@ -218,6 +222,11 @@ export function NotificationsPage() {
 
   const sorted = useMemo(() => [...items].sort((a, b) => b.at.localeCompare(a.at)), [items])
   const unread = sorted.filter((item) => !item.read).length
+  const visible = useMemo(() => {
+    if (filter === 'all') return sorted
+    if (filter === 'unread') return sorted.filter((item) => !item.read)
+    return sorted.filter((item) => item.kind === filter)
+  }, [sorted, filter])
 
   const withBusy = async (id: string, action: () => Promise<void>) => {
     if (busy.has(id)) return
@@ -377,11 +386,33 @@ export function NotificationsPage() {
       )}
 
       <Card>
-        {sorted.length === 0 ? (
+        {sorted.length > 0 && (
+          <div className="notif-filters" role="tablist" aria-label={t('notifications')} style={{ marginBottom: 14 }}>
+            {([
+              { id: 'all', label: t('notifFilterAll') },
+              { id: 'unread', label: `${t('notifFilterUnread')} (${unread})` },
+              { id: 'announcement', label: t('notifFilterAnnouncements') },
+              { id: 'alarm', label: t('notifFilterAlarms') },
+              { id: 'task', label: t('notifFilterTasks') },
+            ] as { id: NotifFilter; label: string }[]).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={filter === tab.id}
+                className={`filter-tab ${filter === tab.id ? 'filter-tab--active' : ''}`}
+                onClick={() => setFilter(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {visible.length === 0 ? (
           <EmptyState icon={<BellIcon size={25} />} title={t('noNotifications')} message={t('noNotificationsBody')} />
         ) : (
           <ul className="notif-list">
-            {sorted.map((item) => {
+            {visible.map((item) => {
               const isBusy = busy.has(item.id)
               const kindLabel = KIND_LABEL[item.kind] ? t(KIND_LABEL[item.kind]) : t('notifSource_system')
               return (

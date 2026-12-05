@@ -25,7 +25,26 @@ export type Entity<T> = T & { id: Id } & Timestamped
 /* ------------------------------------------------------------------ */
 
 export type ThemePreference = 'light' | 'dark' | 'system'
+export type WorkspaceTheme = 'dream' | 'cs'
 export type LanguagePreference = 'en' | 'ar'
+
+export interface QuickNote {
+  id: Id
+  title: string
+  body: string
+  /** Optional language tag for code snippets (e.g. 'ts', 'py', 'sql', 'text'). */
+  language?: string
+  pinned?: boolean
+  updatedAt: string
+}
+
+export interface HabitItem {
+  id: Id
+  title: string
+  /** ISO dates (`YYYY-MM-DD`) when this habit was completed. */
+  completedDates: string[]
+  createdAt: string
+}
 
 export interface Profile {
   displayName: string
@@ -67,6 +86,8 @@ export type ReminderTone = 'default' | 'chime' | 'bell' | 'alarm' | 'notificatio
 
 export interface Settings {
   theme: ThemePreference
+  /** Visual & domain workspace theme: 'dream' (Fine Arts / classic) or 'cs' (CS & Tech Pro). */
+  workspaceTheme?: WorkspaceTheme
   language: LanguagePreference
   /** Focus block length in minutes. */
   focusMinutes: number
@@ -81,6 +102,10 @@ export interface Settings {
   /** Whether the student opted in to announcement notifications. */
   notificationsOptIn: boolean
   reminders: ReminderPreference[]
+  /** Optional quick notes / code snippets (Tools Hub). Stored inside preferences JSONB. */
+  quickNotes?: QuickNote[]
+  /** Optional daily habit tracker entries (Tools Hub). Stored inside preferences JSONB. */
+  habits?: HabitItem[]
   /** Whether these preferences currently live locally or in the cloud. */
   storage: 'local' | 'cloud'
 }
@@ -237,7 +262,7 @@ export interface Artwork extends Timestamped {
   /** How a drawing was made. Drives the studio restore path. */
   imageData?: string
   /** Paper style used when the drawing was made (studio restore). */
-  paper?: 'white' | 'cream' | 'grid'
+  paper?: 'white' | 'cream' | 'grid' | 'dots' | 'blueprint'
   /** Serialised vector stroke model (JSON) so drawings can be edited again. */
   drawing?: string
   /** Where the artwork came from: drawn in-app, camera photo, or imported file. */
@@ -285,6 +310,7 @@ export type AppNotificationKind =
   | 'goal'
   | 'system'
   | 'dream'
+  | 'alarm'
   | 'announcement'
 
 export interface AppNotification extends Timestamped {

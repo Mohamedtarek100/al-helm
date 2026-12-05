@@ -9,6 +9,7 @@ import {
   logAdminAction,
   retryAnnouncementPush,
   sendAnnouncement,
+  sendSelfTestAnnouncement,
   type AnnouncementHistoryRow,
   type RecipientCount,
 } from '../../../services/edge/admin'
@@ -87,6 +88,44 @@ export function AnnouncementsSection({
   const [recallTarget, setRecallTarget] = useState<AnnouncementHistoryRow | null>(null)
   const [recalling, setRecalling] = useState(false)
   const [retryingPush, setRetryingPush] = useState(false)
+  const [testingSelf, setTestingSelf] = useState(false)
+
+  const applyTemplate = (kind: 'update' | 'maintenance' | 'welcome') => {
+    setSendRequestId(null)
+    if (kind === 'update') {
+      setTitle(en ? '4uLife 1.6.0 Update Available' : 'تحديث 4uLife 1.6.0 متاح الآن')
+      setBody(en
+        ? 'New in 1.6.0: CS & Tech Pro workspace theme in Settings, built-in AI Agent with full app actions, repaired custom & daily alarms, upgraded Studio drawing tools, Tools Hub (Calculator, Base Converter, Notes, Habits, GPA), and live Web Push!'
+        : 'جديد في تحديث 1.6.0:\n• ثيم جديد للشباب وحاسبات وشغل تقني تقدر تبدّل ليه من الإعدادات\n• مساعد ذكاء اصطناعي (AI Agent) في كل الثيمات بصلاحية تنفيذ الأوامر في التطبيق\n• إصلاح المنبهات المخصصة والتكرار اليومي والإشعارات\n• تطوير أدوات المرسم (أشكال متعددة، نص، قطارة، فرش جديدة) + مركز الأدوات الجديد!')
+    } else if (kind === 'maintenance') {
+      setTitle(en ? 'Scheduled maintenance notice' : 'تنبيه صيانة وتحديث')
+      setBody(en
+        ? 'We are deploying reliability improvements. Your local data stays safe and will sync automatically.'
+        : 'نقوم حالياً بتحديث وتحسين الخدمة. بياناتك محفوظة بأمان على جهازك وهتتزامن تلقائياً.')
+    } else {
+      setTitle(en ? 'Welcome to 4uLife' : 'أهلاً بك في 4uLife')
+      setBody(en
+        ? 'Thank you for using 4uLife! Explore your tasks, focus timer, studio, and new AI Agent.'
+        : 'شكراً لاستخدامك 4uLife! استكشف المهام ومؤقت التركيز والأدوات الجديدة والمساعد الذكي.')
+    }
+  }
+
+  const sendTestToSelf = async () => {
+    setTestingSelf(true)
+    try {
+      const res = await sendSelfTestAnnouncement(
+        title.trim() || (en ? 'Owner test notice' : 'إشعار تجريبي للمالك'),
+        body.trim() || (en ? 'Testing end-to-end in-app & push delivery from Admin Console.' : 'اختبار وصول الإشعار من لوحة التحكم لحساب المالك.'),
+        crypto.randomUUID(),
+      )
+      notify(en ? `Test sent (${res.push.status})` : `تم إرسال التجربة لحسابك (${res.push.status})`, 'success')
+      history.retry()
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('adminSendFailed'), 'danger')
+    } finally {
+      setTestingSelf(false)
+    }
+  }
 
   /**
    * Recalls a sent announcement from every recipient's inbox.
@@ -251,7 +290,15 @@ export function AnnouncementsSection({
     {
       key: 'audience',
       header: t('acAudienceLabel'),
-      render: (row) => (row.audience === 'opted_in' ? t('adminAudienceOptedIn') : t('adminAudienceAll')),
+      render: (row) => (
+        row.audience === 'opted_in'
+          ? t('adminAudienceOptedIn')
+          : row.audience === 'user'
+            ? (en ? 'Direct user' : 'مستخدم محدد')
+            : row.audience === 'self'
+              ? (en ? 'Owner test' : 'اختبار المالك')
+              : t('adminAudienceAll')
+      ),
       hideOnMobile: true,
     },
     {
@@ -351,6 +398,11 @@ export function AnnouncementsSection({
                 ? 'This creates in-app inbox entries. Push-provider acceptance is reported separately and does not prove a browser or phone displayed the notification.'
                 : 'ده بيضيف الإعلان لصندوق الإشعارات داخل التطبيق. قبول مزود Push بيتعرض لوحده ومش دليل إن المتصفح أو الموبايل عرض الإشعار.'}
             </p>
+            <div className="ac-templates">
+              <AdminButton size="sm" variant="ghost" onClick={() => applyTemplate('update')}>{t('acTemplateUpdate')}</AdminButton>
+              <AdminButton size="sm" variant="ghost" onClick={() => applyTemplate('maintenance')}>{t('acTemplateMaintenance')}</AdminButton>
+              <AdminButton size="sm" variant="ghost" onClick={() => applyTemplate('welcome')}>{t('acTemplateWelcome')}</AdminButton>
+            </div>
             <div className="ac-form">
               <label className="ac-field">
                 <span className="ac-field__label">{t('adminTitleCol')}</span>
@@ -419,6 +471,14 @@ export function AnnouncementsSection({
                   loading={sending}
                 >
                   {sending ? t('adminSending') : t('adminSend')}
+                </AdminButton>
+                <AdminButton
+                  variant="ghost"
+                  loading={testingSelf}
+                  disabled={sending || testingSelf}
+                  onClick={() => { void sendTestToSelf() }}
+                >
+                  {t('acTestSelfPush')}
                 </AdminButton>
                 {!countLoading && countState.status === 'ready' && countState.count === 0 && (
                   <span className="ac-field__meta">{t('acNoRecipients')}</span>

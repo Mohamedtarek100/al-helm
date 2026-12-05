@@ -134,3 +134,91 @@
 
   --grain-opacity: 0.05;
 }
+
+/* =====================================================================
+   CS & Tech Pro Workspace Theme (Light: Carbon Daylight)
+   ===================================================================== */
+[data-workspace='cs'] {
+  --paper: #eef2f7;
+  --paper-2: #f7f9fc;
+  --paper-3: #ffffff;
+  --paper-sunk: #e2e8f0;
+
+  --ink: #0f172a;
+  --ink-2: #334155;
+  --ink-3: #475569;
+  --ink-4: #64748b;
+
+  --clay: #2563eb;
+  --clay-strong: #1d4ed8;
+  --clay-soft: #dbeafe;
+  --sage: #059669;
+  --sage-soft: #d1fae5;
+  --dusty-blue: #0891b2;
+  --blush: #cbd5e1;
+  --beige: #dbe4f0;
+  --charcoal: #0f172a;
+  --amber: #d97706;
+  --plum: #6d28d9;
+
+  --success: #059669;
+  --warning: #d97706;
+  --danger: #dc2626;
+  --focus-ring: rgba(37, 99, 235, 0.36);
+
+  --line: #d4dde9;
+  --line-strong: #b4c2d4;
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.07);
+  --shadow-md: 0 10px 26px -8px rgba(15, 23, 42, 0.14);
+  --shadow-lg: 0 22px 50px -16px rgba(15, 23, 42, 0.22);
+
+  --r-xs: 6px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 20px;
+
+  --grain-opacity: 0.045;
+}
+
+/* =====================================================================
+   CS & Tech Pro Workspace Theme (Dark: Midnight Terminal / Obsidian)
+   ===================================================================== */
+[data-workspace='cs'][data-theme='dark'] {
+  --paper: #090e1a;
+  --paper-2: #101726;
+  --paper-3: #162033;
+  --paper-sunk: #050811;
+
+  --ink: #f1f5f9;
+  --ink-2: #cbd5e1;
+  --ink-3: #94a3b8;
+  --ink-4: #64748b;
+
+  --clay: #3b82f6;
+  --clay-strong: #60a5fa;
+  --clay-soft: #172554;
+  --sage: #10b981;
+  --sage-soft: #064e3b;
+  --dusty-blue: #22d3ee;
+  --blush: #1e293b;
+  --beige: #334155;
+  --charcoal: #e2e8f0;
+  --amber: #f59e0b;
+  --plum: #8b5cf6;
+
+  --success: #10b981;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --focus-ring: rgba(59, 130, 246, 0.48);
+
+  --line: #233047;
+  --line-strong: #334463;
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.42);
+  --shadow-md: 0 12px 30px -8px rgba(0, 0, 0, 0.58);
+  --shadow-lg: 0 24px 56px -16px rgba(0, 0, 0, 0.72);
+
+  --grain-opacity: 0.06;
+}

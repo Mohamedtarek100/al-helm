@@ -24,7 +24,7 @@ import { AdminFilterField, AdminSelect } from '../AdminFilters'
  * a button that would silently do nothing (or, worse, do something).
  */
 export function SettingsSection({ userId, ownerEmail }: { userId: string | null; ownerEmail: string | null }) {
-  const { t, language } = useI18n()
+  const { t, language, setLanguage } = useI18n()
   const { notify } = useToast()
   const en = language === 'en'
   // Preferences are read synchronously on mount (see useAdminPreferences), so
@@ -34,6 +34,9 @@ export function SettingsSection({ userId, ownerEmail }: { userId: string | null;
 
   const change = <K extends keyof AdminPreferences>(key: K, value: AdminPreferences[K]) => {
     update({ [key]: value } as Partial<AdminPreferences>)
+    if (key === 'language' && (value === 'en' || value === 'ar')) {
+      setLanguage(value)
+    }
     notify(t('acSettingsSaved'), 'success')
     // Owner preference changes are part of the audit trail. Best-effort: a log
     // failure must not make the preference look unsaved.

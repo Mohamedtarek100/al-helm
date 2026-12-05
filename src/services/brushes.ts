@@ -25,7 +25,7 @@
 
 import type { Point, Stroke } from './drawing'
 
-export type BrushId = 'pencil' | 'ink' | 'hard' | 'soft' | 'calligraphy' | 'eraser'
+export type BrushId = 'pencil' | 'ink' | 'hard' | 'soft' | 'calligraphy' | 'marker' | 'highlighter' | 'charcoal' | 'eraser'
 
 export interface BrushSettings {
   /** 1–80 document units. */
@@ -42,7 +42,7 @@ export interface BrushSettings {
 
 export interface BrushPreset {
   id: BrushId
-  labelKey: 'brushPencil' | 'brushInk' | 'brushHard' | 'brushSoft' | 'brushCalligraphy' | 'brushEraser'
+  labelKey: 'brushPencil' | 'brushInk' | 'brushHard' | 'brushSoft' | 'brushCalligraphy' | 'brushMarker' | 'brushHighlighter' | 'brushCharcoal' | 'brushEraser'
   defaults: BrushSettings
   /** Presets outside this set use the round stamp. */
   shape: 'round' | 'flat'
@@ -91,6 +91,30 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     defaults: { size: 22, opacity: 1, flow: 1, hardness: 0.9, spacing: 0.1 },
     shape: 'flat',
     swatch: '#e9d5ff',
+  },
+  {
+    id: 'marker',
+    labelKey: 'brushMarker',
+    // Smooth chisel felt marker with semi-translucent ink build-up.
+    defaults: { size: 18, opacity: 0.78, flow: 0.75, hardness: 0.85, spacing: 0.08 },
+    shape: 'flat',
+    swatch: '#2563eb',
+  },
+  {
+    id: 'highlighter',
+    labelKey: 'brushHighlighter',
+    // Wide translucent highlighter for notes & diagram callouts.
+    defaults: { size: 28, opacity: 0.35, flow: 0.55, hardness: 0.92, spacing: 0.06 },
+    shape: 'flat',
+    swatch: '#facc15',
+  },
+  {
+    id: 'charcoal',
+    labelKey: 'brushCharcoal',
+    // Soft-edged textured charcoal shading brush.
+    defaults: { size: 16, opacity: 0.85, flow: 0.42, hardness: 0.28, spacing: 0.2 },
+    shape: 'round',
+    swatch: '#475569',
   },
   {
     id: 'eraser',

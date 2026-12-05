@@ -9,9 +9,13 @@
 import type {
   AppData,
   DrawingChallenge,
+  HabitItem,
+  QuickNote,
+  ReminderTone,
   Settings,
   Subject,
   SubjectColorKey,
+  WorkspaceTheme,
 } from '../types'
 import { nowIso } from './persistence/repository'
 
@@ -99,6 +103,7 @@ export const WEEKDAY_SHORT = ['أحد', 'اثنين', 'ثلاثاء', 'أربع�
 
 export const defaultSettings: Settings = {
   theme: 'light',
+  workspaceTheme: 'dream',
   language: 'en',
   focusMinutes: 25,
   shortBreakMinutes: 5,
@@ -113,6 +118,8 @@ export const defaultSettings: Settings = {
     { id: 'rem_studio', label: 'Studio time — 20-minute drawing', time: '21:30', enabled: false },
     { id: 'rem_break', label: 'Break between focus sessions', time: '17:00', enabled: false },
   ],
+  quickNotes: [],
+  habits: [],
   notificationsOptIn: false,
   storage: 'local',
 }
@@ -192,21 +199,93 @@ export function createInitialData(): AppData {
  * added by a newer app version are appended (disabled, so nothing fires
  * without the user's choice). Never enabled-by-default on an upgrade.
  */
+const VALID_REMINDER_TONES = new Set<ReminderTone>(['default', 'chime', 'bell', 'alarm', 'notification'])
+
+/**
+ * Normalises stored reminders while PRESERVING custom alarms, tones and dates.
+ *
+ * REPAIRED DEFECT: previously this function filtered strictly to the 5 seeded
+ * `defaultSettings.reminders` ids and dropped `tone` + `date`, which wiped out
+ * every user-created custom alarm on reload and reset chosen tones/dates.
+ *
+ * Now:
+ *  - empty/absent stored arrays seed the 5 default reminders (disabled);
+ *  - every valid stored reminder (seeded OR custom `alm_*`) is preserved along
+ *    with its `tone` and one-off `date` (when present, never invented on legacy
+ *    records that omitted them).
+ */
 export function hydrateReminders(stored: Settings['reminders'] | undefined | null): Settings['reminders'] {
   if (!Array.isArray(stored) || stored.length === 0) return defaultSettings.reminders.map((r) => ({ ...r }))
-  const known = new Set(defaultSettings.reminders.map((r) => r.id))
-  const byId = new Map(stored.filter((r) => r && typeof r.id === 'string' && known.has(r.id)).map((r) => [r.id, r]))
-  return defaultSettings.reminders.map((template) => {
-    const saved = byId.get(template.id)
-    if (!saved) return { ...template }
-    return {
-      id: template.id,
-      // Localised labels live in i18n; the stored label is only a fallback.
-      label: typeof saved.label === 'string' && saved.label ? saved.label : template.label,
-      time: /^\d{1,2}:\d{2}$/.test(String(saved.time)) ? saved.time : template.time,
-      enabled: saved.enabled === true,
-    }
-  })
+  const templateById = new Map(defaultSettings.reminders.map((r) => [r.id, r]))
+  const seen = new Set<string>()
+  const hydrated: Settings['reminders'] = []
+  for (const item of stored) {
+    if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id.trim()) continue
+    if (seen.has(item.id)) continue
+    seen.add(item.id)
+    const template = templateById.get(item.id)
+    const label = typeof item.label === 'string' && item.label.trim()
+      ? item.label.trim().slice(0, 40)
+      : template?.label ?? ''
+    if (!label) continue
+    const rawTime = String(item.time ?? '').trim()
+    const timeMatch = /^(\d{1,2}):(\d{2})$/.exec(rawTime)
+    const hours = timeMatch ? Number(timeMatch[1]) : -1
+    const minutes = timeMatch ? Number(timeMatch[2]) : -1
+    const validTime = hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59
+      ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
+      : template?.time ?? null
+    if (!validTime) continue
+    const tone = typeof item.tone === 'string' && VALID_REMINDER_TONES.has(item.tone as ReminderTone)
+      ? (item.tone as ReminderTone)
+      : undefined
+    const date = typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date.trim())
+      ? item.date.trim()
+      : item.date === null
+        ? null
+        : undefined
+    hydrated.push({
+      id: item.id,
+      label,
+      time: validTime,
+      enabled: item.enabled === true,
+      ...(tone !== undefined ? { tone } : {}),
+      ...(date !== undefined ? { date } : {}),
+    })
+  }
+  return hydrated.length > 0 ? hydrated : defaultSettings.reminders.map((r) => ({ ...r }))
+}
+
+function hydrateQuickNotes(stored: unknown): QuickNote[] {
+  if (!Array.isArray(stored)) return []
+  return stored
+    .filter((item): item is QuickNote => Boolean(item) && typeof item === 'object' && typeof (item as QuickNote).id === 'string')
+    .map((item) => ({
+      id: item.id,
+      title: typeof item.title === 'string' ? item.title.slice(0, 120) : '',
+      body: typeof item.body === 'string' ? item.body.slice(0, 8000) : '',
+      language: typeof item.language === 'string' ? item.language.slice(0, 24) : 'text',
+      pinned: item.pinned === true,
+      updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : nowIso(),
+    }))
+}
+
+function hydrateHabits(stored: unknown): HabitItem[] {
+  if (!Array.isArray(stored)) return []
+  return stored
+    .filter((item): item is HabitItem => Boolean(item) && typeof item === 'object' && typeof (item as HabitItem).id === 'string' && typeof (item as HabitItem).title === 'string' && Boolean((item as HabitItem).title.trim()))
+    .map((item) => ({
+      id: item.id,
+      title: item.title.trim().slice(0, 80),
+      completedDates: Array.isArray(item.completedDates)
+        ? [...new Set(item.completedDates.filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)))]
+        : [],
+      createdAt: typeof item.createdAt === 'string' ? item.createdAt : nowIso(),
+    }))
+}
+
+function hydrateWorkspaceTheme(value: unknown): WorkspaceTheme {
+  return value === 'cs' ? 'cs' : 'dream'
 }
 
 /** Defaults for a task field that older records (or partial cloud rows) lack. */
@@ -279,8 +358,11 @@ export function hydrateData(stored: Partial<AppData> | null): AppData {
       storage: stored.settings?.storage === 'cloud' ? 'cloud' : 'local',
       language: stored.settings?.language === 'ar' ? 'ar' : 'en',
       theme: stored.settings?.theme === 'dark' || stored.settings?.theme === 'system' ? stored.settings.theme : 'light',
+      workspaceTheme: hydrateWorkspaceTheme(stored.settings?.workspaceTheme),
       notificationsOptIn: stored.settings?.notificationsOptIn === true,
       reminders: hydrateReminders(stored.settings?.reminders),
+      quickNotes: hydrateQuickNotes(stored.settings?.quickNotes),
+      habits: hydrateHabits(stored.settings?.habits),
     },
     subjects: (stored.subjects ?? base.subjects).map((subject) => {
       // `name_key` is derived and owned by the database. It is stripped here so

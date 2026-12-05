@@ -12,6 +12,7 @@ import { useI18n } from '../i18n/useI18n'
 import { AuthPanel } from './AuthPanel'
 import { AppLockSettings } from '../components/AppLockSettings'
 import { ReminderSettings } from './ReminderSettings'
+import { AiSettingsCard } from '../components/AiSettingsCard'
 
 export function SettingsPage() {
   const profile = useProfile()
@@ -61,10 +62,15 @@ export function SettingsPage() {
     }
   }
 
+  const workspace = settings.workspaceTheme === 'cs' ? 'cs' : 'dream'
+
   const saveProfile = async () => {
     setSavingProfile(true)
     try {
-      await updateProfile({ displayName: name.trim() || (en ? 'Artist' : 'فنانة'), motto })
+      const fallbackName = workspace === 'cs'
+        ? (en ? 'Engineer' : 'مهندس')
+        : (en ? 'Artist' : 'فنانة')
+      await updateProfile({ displayName: name.trim() || fallbackName, motto })
       // Hand the fields back to the stored profile: the write is confirmed, so
       // the override is no longer needed and later syncs can show through.
       setDraft(null)
@@ -73,6 +79,15 @@ export function SettingsPage() {
       notify(error instanceof Error ? error.message : t('retry'), 'danger')
     } finally {
       setSavingProfile(false)
+    }
+  }
+
+  const switchWorkspace = async (next: 'dream' | 'cs') => {
+    try {
+      await updateSettings({ workspaceTheme: next })
+      notify(next === 'cs' ? t('workspaceCsTitle') : t('workspaceDreamTitle'), 'success')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('retry'), 'danger')
     }
   }
 
@@ -98,6 +113,72 @@ export function SettingsPage() {
           </Card>
 
           <Card className="settings-card">
+            <h2 className="section-head__title">{t('workspaceThemeTitle')}</h2>
+            <p className="t-sm t-muted">{t('workspaceThemeHint')}</p>
+            <div className="theme-pack-grid" role="radiogroup" aria-label={t('workspaceThemeTitle')}>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={workspace === 'dream'}
+                className={`theme-pack-card ${workspace === 'dream' ? 'theme-pack-card--active' : ''}`}
+                onClick={() => { void switchWorkspace('dream') }}
+              >
+                <div className="theme-pack-preview theme-pack-preview--dream" aria-hidden="true">
+                  <span style={{ fontWeight: 800, fontSize: 13 }}>✦ {en ? 'Dream' : 'الحُلم'}</span>
+                  <span className="theme-pack-swatches">
+                    <i style={{ background: '#b66b52' }} />
+                    <i style={{ background: '#89977b' }} />
+                    <i style={{ background: '#e7c9c0' }} />
+                  </span>
+                </div>
+                <div className="theme-pack-card__title">
+                  <span>{t('workspaceDreamTitle')}</span>
+                  {workspace === 'dream' && <span className="theme-pack-card__badge">{t('workspaceActive')}</span>}
+                </div>
+                <p className="theme-pack-card__desc">{t('workspaceDreamDesc')}</p>
+              </button>
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={workspace === 'cs'}
+                className={`theme-pack-card ${workspace === 'cs' ? 'theme-pack-card--active' : ''}`}
+                onClick={() => { void switchWorkspace('cs') }}
+              >
+                <div className="theme-pack-preview theme-pack-preview--cs" aria-hidden="true">
+                  <span style={{ fontWeight: 800, fontSize: 13, fontFamily: 'ui-monospace, monospace' }}>&lt;/&gt; CS Pro</span>
+                  <span className="theme-pack-swatches">
+                    <i style={{ background: '#3b82f6' }} />
+                    <i style={{ background: '#10b981' }} />
+                    <i style={{ background: '#22d3ee' }} />
+                  </span>
+                </div>
+                <div className="theme-pack-card__title">
+                  <span>{t('workspaceCsTitle')}</span>
+                  {workspace === 'cs' && <span className="theme-pack-card__badge">{t('workspaceActive')}</span>}
+                </div>
+                <p className="theme-pack-card__desc">{t('workspaceCsDesc')}</p>
+              </button>
+            </div>
+
+            <div style={{ marginTop: 16 }}>
+              <p className="t-sm" style={{ fontWeight: 700, marginBottom: 8 }}>{t('colorModeTitle')}</p>
+              <div className="row row--wrap">
+                {(['light', 'dark', 'system'] as const).map((mode) => (
+                  <Button
+                    key={mode}
+                    size="sm"
+                    variant={settings.theme === mode ? 'primary' : 'secondary'}
+                    onClick={() => { void updateSettings({ theme: mode }).catch((error) => notify(error instanceof Error ? error.message : t('retry'), 'danger')) }}
+                  >
+                    {mode === 'light' ? t('themeLight') : mode === 'dark' ? t('themeDark') : t('themeSystem')}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </Card>
+
+          <Card className="settings-card">
             <h2 className="section-head__title">{t('language')}</h2>
             <div className="row row--wrap" style={{ marginBottom: 14 }}>
               <Button variant={language === 'en' ? 'primary' : 'secondary'} onClick={() => setLanguage('en')}>{t('english')}</Button>
@@ -110,6 +191,8 @@ export function SettingsPage() {
               onChange={(checked) => { void updateSettings({ soundEnabled: checked }).catch((error) => notify(error instanceof Error ? error.message : t('retry'), 'danger')) }}
             />
           </Card>
+
+          <AiSettingsCard />
 
           <AuthPanel />
 

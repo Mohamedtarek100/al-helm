@@ -1,10 +1,12 @@
 import { NavLink, Outlet } from 'react-router-dom'
 import { useState, useEffect } from 'react'
-import { BellIcon, CogIcon, HomeIcon, CalendarIcon, CheckSquareIcon, MenuIcon, CloseIcon, PaletteIcon, TimerIcon, TrendIcon, SunIcon, MoonIcon, MonitorIcon } from '../components/icons'
+import { BellIcon, CogIcon, HomeIcon, CalendarIcon, CheckSquareIcon, MenuIcon, CloseIcon, PaletteIcon, SparkIcon, TimerIcon, TrendIcon, SunIcon, MoonIcon, MonitorIcon } from '../components/icons'
 import { useCollection, updateSettings, useSettings, syncServerAnnouncements } from '../services/store'
 import { useAdminGate } from '../services/edge/adminGate'
 import { UpdateBanner } from '../components/UpdateBanner'
 import { SyncIndicator } from '../components/SyncIndicator'
+import { AiAgentDrawer } from '../components/AiAgentDrawer'
+import { useFocusTimer } from '../services/focusTimer'
 import { cn } from '../utils/cn'
 import { useI18n } from '../i18n/useI18n'
 import type { TranslationKey } from '../i18n/translations'
@@ -17,6 +19,7 @@ const nav: { to: string; key: TranslationKey; icon: typeof HomeIcon; end?: boole
   { to: '/tasks', key: 'tasks', icon: CheckSquareIcon },
   { to: '/focus', key: 'focus', icon: TimerIcon },
   { to: '/studio', key: 'studio', icon: PaletteIcon },
+  { to: '/tools', key: 'toolsNav', icon: SparkIcon },
   { to: '/progress', key: 'progress', icon: TrendIcon },
   { to: '/review', key: 'review', icon: CalendarIcon },
   { to: '/exams', key: 'exams', icon: CalendarIcon },
@@ -97,6 +100,8 @@ export function AppShell() {
     }
   }, [])
   const [menuOpen, setMenuOpen] = useState(false)
+  const [aiOpen, setAiOpen] = useState(false)
+  const focusTimer = useFocusTimer()
   const adminGate = useAdminGate()
   // Only a server-confirmed answer adds the entry; loading/error/denied show
   // nothing rather than flashing a link that may not be usable.
@@ -116,6 +121,21 @@ export function AppShell() {
           <Brand />
         </div>
         <div className="topbar-actions">
+          {focusTimer.running && (
+            <NavLink className="topbar-focus-pill" to="/focus" aria-label={t('focusTitle')}>
+              <span className="topbar-focus-pill__dot" aria-hidden="true" />
+              {String(Math.floor(focusTimer.remaining / 60)).padStart(2, '0')}:{String(focusTimer.remaining % 60).padStart(2, '0')}
+            </NavLink>
+          )}
+          <button
+            type="button"
+            className="topbar-ai-btn"
+            aria-label={t('aiTitle')}
+            onClick={() => setAiOpen(true)}
+          >
+            <SparkIcon size={15} />
+            <span>{t('aiOpen')}</span>
+          </button>
           <SyncIndicator />
           <ThemeToggle />
           <button className="language-toggle" type="button" onClick={() => setLanguage(language === 'en' ? 'ar' : 'en')} aria-label={language === 'en' ? 'Switch to Arabic' : 'Switch to English'}>{language === 'en' ? 'العربية' : 'English'}</button>
@@ -199,7 +219,7 @@ export function AppShell() {
       </div>
       <nav className="mobile-nav" aria-label={t('quickNavigation')}>
         <div className="mobile-nav__items">
-          {nav.filter((item) => ['/', '/schedule', '/tasks', '/focus', '/studio'].includes(item.to)).map(({ to, key, icon: Icon, end }) => (
+          {nav.filter((item) => ['/', '/tasks', '/focus', '/studio', '/tools'].includes(item.to)).map(({ to, key, icon: Icon, end }) => (
             <NavLink key={to} to={to} end={end} className={({ isActive }) => cn('mobile-nav__link', isActive && 'mobile-nav__link--active')}>
               <span className="mobile-nav__icon"><Icon size={20} />{to === '/tasks' && openTasks > 0 && <span className="mobile-nav__badge">{openTasks}</span>}</span>
               <span>{t(key)}</span>
@@ -207,6 +227,13 @@ export function AppShell() {
           ))}
         </div>
       </nav>
+      {!aiOpen && (
+        <button type="button" className="ai-fab" aria-label={t('aiTitle')} onClick={() => setAiOpen(true)}>
+          <SparkIcon size={18} />
+          <span>{t('aiOpen')}</span>
+        </button>
+      )}
+      <AiAgentDrawer open={aiOpen} onClose={() => setAiOpen(false)} />
     </div>
   )
 }

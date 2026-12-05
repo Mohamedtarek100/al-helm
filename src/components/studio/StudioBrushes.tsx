@@ -113,6 +113,7 @@ export function BrushSwatch({ preset, color }: { preset: (typeof BRUSH_PRESETS)[
 
 export function BrushPanel({
   active,
+  onSelectBrush,
   settings,
   color,
   onChange,
@@ -123,6 +124,7 @@ export function BrushPanel({
   onRemoveSavedColor,
 }: {
   active: BrushId
+  onSelectBrush?: (id: BrushId) => void
   settings: BrushSettings
   color: string
   onChange: (patch: Partial<BrushSettings>) => void
@@ -155,7 +157,10 @@ export function BrushPanel({
               role="radio"
               aria-checked={entry.id === active}
               className={`studio-brush ${entry.id === active ? 'studio-brush--active' : ''}`}
-              onClick={() => onChange({ ...entry.defaults })}
+              onClick={() => {
+                if (onSelectBrush) onSelectBrush(entry.id)
+                else onChange({ ...entry.defaults })
+              }}
               title={t(entry.labelKey as TranslationKey)}
             >
               <span className="studio-brush__dot" aria-hidden="true"><BrushGlyph id={entry.id} color={entry.swatch} /></span>
@@ -173,23 +178,30 @@ export function BrushPanel({
       <section className="studio-block">
         <h3 className="studio-block__title">{t('brushSettings')}</h3>
         <div className="studio-sliders">
-          {sliders.map((slider) => (
-            <label className="studio-slider" key={slider.key}>
-              <span className="studio-slider__label">{t(slider.label)}</span>
-              <input
-                type="range"
-                min={slider.min}
-                max={slider.max}
-                step={slider.step}
-                value={Math.round((slider.key === 'size' ? settings.size : settings[slider.key]) * 100)}
-                aria-label={t(slider.label)}
-                onChange={(event) => onChange({ [slider.key]: Number(event.target.value) / 100 } as Partial<BrushSettings>)}
-              />
-              <output className="studio-slider__value">
-                {slider.format((slider.key === 'size' ? settings.size : settings[slider.key]) * 100)}
-              </output>
-            </label>
-          ))}
+          {sliders.map((slider) => {
+            const isSize = slider.key === 'size'
+            const rawValue = isSize ? Math.round(settings.size) : Math.round(settings[slider.key] * 100)
+            return (
+              <label className="studio-slider" key={slider.key}>
+                <span className="studio-slider__label">{t(slider.label)}</span>
+                <input
+                  type="range"
+                  min={slider.min}
+                  max={slider.max}
+                  step={slider.step}
+                  value={rawValue}
+                  aria-label={t(slider.label)}
+                  onChange={(event) => {
+                    const num = Number(event.target.value)
+                    onChange({ [slider.key]: isSize ? num : num / 100 } as Partial<BrushSettings>)
+                  }}
+                />
+                <output className="studio-slider__value">
+                  {slider.format(rawValue)}
+                </output>
+              </label>
+            )
+          })}
         </div>
       </section>
 
