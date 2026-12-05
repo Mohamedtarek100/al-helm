@@ -56,6 +56,16 @@ import {
   type FocusKind,
 } from './focusTimer'
 import { convertNumberBase, evaluateExpression, type NumberBase } from './csTools'
+import { generateFileArtifact, generatePdfArtifact, type AiGeneratedArtifact } from './pdfGenerator'
+import {
+  applyLiveCssPatch,
+  clearAllLivePatches,
+  createCustomWidgetPatch,
+  getAppArchitectureSummary,
+  listLivePatches,
+  removeLivePatch,
+} from './appLivePatch'
+import { githubCommitFileEdit, githubListFiles, githubReadFile } from './githubCodeBridge'
 import { getAdminOverview, sendAnnouncement } from './edge/admin'
 import { getAdminGateState } from './edge/adminGate'
 import type { AmbientKind } from './ambientAudio'
@@ -92,6 +102,8 @@ export interface ToolExecutionRecord {
   summary: string
   ok: boolean
   data?: unknown
+  artifact?: AiGeneratedArtifact
+  sandboxHtml?: string
 }
 
 export interface PendingToolConfirmation {
@@ -650,6 +662,130 @@ export const AI_TOOL_DEFS: AgentToolDef[] = [
     name: 'admin_get_overview',
     description: 'Owner-only: inspect live registered users, active users, and delivery metrics.',
     parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'generate_pdf',
+    description: 'Generate a real downloadable multi-page PDF document (supports Arabic RTL, English, headings, bullets, and code blocks).',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Document title' },
+        subtitle: { type: 'string', description: 'Optional subtitle or author/date' },
+        content: { type: 'string', description: 'Full Markdown body with headings, bullets, paragraphs, and code blocks' },
+        filename: { type: 'string', description: 'Output filename ending with .pdf' },
+      },
+      required: ['title', 'content'],
+    },
+  },
+  {
+    name: 'generate_file',
+    description: 'Generate any downloadable file (.py, .ts, .tsx, .js, .html, .css, .md, .csv, .json, .sql, .txt) with code or content.',
+    parameters: {
+      type: 'object',
+      properties: {
+        filename: { type: 'string', description: 'Filename with extension, e.g. algorithm.py or report.csv' },
+        content: { type: 'string', description: 'Full file text/code content' },
+        title: { type: 'string', description: 'Optional card title' },
+      },
+      required: ['filename', 'content'],
+    },
+  },
+  {
+    name: 'run_code_sandbox',
+    description: 'Execute and preview interactive HTML/CSS/JS code inside a safe sandboxed live widget directly in chat.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Preview title' },
+        html: { type: 'string', description: 'HTML/CSS/JS code to execute live in sandbox' },
+        height: { type: 'number', description: 'Optional preview height in px (160-560)' },
+      },
+      required: ['title', 'html'],
+    },
+  },
+  {
+    name: 'apply_live_css_patch',
+    description: 'Modify the running 4uLife app UI/theme/colors/layout immediately via a named persistent live CSS stylesheet.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Short patch name, e.g. Neon Cyber Cards' },
+        css: { type: 'string', description: 'Valid CSS rules targeting app classes or CSS variables' },
+        description: { type: 'string', description: 'What this live UI modification changes' },
+      },
+      required: ['name', 'css'],
+    },
+  },
+  {
+    name: 'create_custom_widget',
+    description: 'Code and install a live interactive HTML/CSS/JS custom widget/mini-app directly onto the 4uLife Home Dashboard.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Widget title' },
+        html: { type: 'string', description: 'Complete interactive HTML/CSS/JS snippet' },
+        description: { type: 'string', description: 'Widget purpose' },
+        height: { type: 'number', description: 'Widget height in px (160-600)' },
+      },
+      required: ['name', 'html'],
+    },
+  },
+  {
+    name: 'list_live_patches',
+    description: 'List all active AI live CSS patches and installed custom widgets.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'rollback_live_patch',
+    description: 'Remove a specific live AI patch/widget by name or id, or clear all live patches.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Patch id or partial name to remove' },
+        clearAll: { type: 'boolean', description: 'Set true to remove ALL live CSS patches and custom widgets' },
+      },
+    },
+  },
+  {
+    name: 'get_app_architecture',
+    description: 'Get the exact 4uLife source file map, components, services, and CSS variables before editing the app.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'github_list_files',
+    description: 'Inspect live directories and files in the real 4uLife GitHub source repo (Mohamedtarek100/al-helm).',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Directory path (empty for root, or e.g. src/pages)' },
+      },
+    },
+  },
+  {
+    name: 'github_read_file',
+    description: 'Read the real React/TypeScript/CSS source code of any file from Mohamedtarek100/al-helm on GitHub.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Repository file path, e.g. src/pages/HomePage.tsx' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'github_propose_code_edit',
+    description: 'Commit a real source code edit to a safe branch on Mohamedtarek100/al-helm (requires confirmation & local GitHub PAT).',
+    sensitive: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Target file path in the repository' },
+        content: { type: 'string', description: 'Full updated file contents' },
+        message: { type: 'string', description: 'Git commit message' },
+        branchName: { type: 'string', description: 'Optional branch name (defaults to ai-edit/...)' },
+      },
+      required: ['path', 'content', 'message'],
+    },
   },
 ]
 
@@ -1462,6 +1598,173 @@ export async function executeAgentTool(
         void updateCourse
         void toggleCodingProblemSolved
         throw new Error(`Unsupported entityType: ${kind}`)
+      }
+
+      case 'generate_pdf': {
+        const title = String(args.title ?? '4uLife Document').trim() || '4uLife Document'
+        const content = String(args.content ?? '').trim() || title
+        const artifact = generatePdfArtifact({
+          title,
+          subtitle: typeof args.subtitle === 'string' ? args.subtitle : undefined,
+          content,
+          filename: typeof args.filename === 'string' ? args.filename : undefined,
+        })
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Generated PDF "${artifact.filename}" (${Math.max(1, Math.round(artifact.sizeBytes / 1024))} KB)`,
+            artifact,
+          },
+        }
+      }
+
+      case 'generate_file': {
+        const filename = String(args.filename ?? 'snippet.txt').trim() || 'snippet.txt'
+        const content = String(args.content ?? '')
+        const artifact = generateFileArtifact({
+          filename,
+          content,
+          title: typeof args.title === 'string' ? args.title : undefined,
+        })
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Generated file "${artifact.filename}" (${Math.max(1, Math.round(artifact.sizeBytes / 1024))} KB)`,
+            artifact,
+          },
+        }
+      }
+
+      case 'run_code_sandbox': {
+        const title = String(args.title ?? 'Live Code Preview').trim() || 'Live Code Preview'
+        const html = String(args.html ?? '').trim()
+        if (!html) throw new Error('HTML/JS code is required to run in sandbox.')
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Executed live sandbox "${title}"`,
+            sandboxHtml: html,
+            data: { title, height: Number(args.height) || 260 },
+          },
+        }
+      }
+
+      case 'apply_live_css_patch': {
+        const css = String(args.css ?? '').trim()
+        if (!css) throw new Error('CSS code is required.')
+        const patch = applyLiveCssPatch({
+          name: String(args.name ?? 'AI Style Patch'),
+          description: typeof args.description === 'string' ? args.description : undefined,
+          css,
+        })
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Applied live CSS patch "${patch.name}" (${patch.id})`,
+            data: patch,
+          },
+        }
+      }
+
+      case 'create_custom_widget': {
+        const html = String(args.html ?? '').trim()
+        if (!html) throw new Error('Widget HTML/JS code is required.')
+        const widget = createCustomWidgetPatch({
+          name: String(args.name ?? 'AI Custom Widget'),
+          description: typeof args.description === 'string' ? args.description : undefined,
+          html,
+          height: Number(args.height) || 280,
+        })
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Installed live Dashboard widget "${widget.name}"`,
+            sandboxHtml: widget.code,
+            data: widget,
+          },
+        }
+      }
+
+      case 'list_live_patches': {
+        const patches = listLivePatches()
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Found ${patches.length} live app patch(es)`,
+            data: patches.map((p) => ({ id: p.id, kind: p.kind, name: p.name, enabled: p.enabled })),
+          },
+        }
+      }
+
+      case 'rollback_live_patch': {
+        if (args.clearAll === true) {
+          const cleared = clearAllLivePatches()
+          return { status: 'done', record: { tool: name, ok: true, summary: `Cleared ${cleared} live patch(es) — app restored to default` } }
+        }
+        const removed = removeLivePatch(String(args.query ?? ''))
+        if (!removed) throw new Error(`Live patch not found: ${String(args.query ?? '')}`)
+        return { status: 'done', record: { tool: name, ok: true, summary: `Removed live patch "${removed.name}"` } }
+      }
+
+      case 'get_app_architecture': {
+        const map = getAppArchitectureSummary()
+        return { status: 'done', record: { tool: name, ok: true, summary: 'Loaded 4uLife architecture map', data: map } }
+      }
+
+      case 'github_list_files': {
+        const listed = await githubListFiles(typeof args.path === 'string' ? args.path : '')
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Listed ${listed.entries.length} entries in ${listed.repo}/${String(args.path ?? '')}`,
+            data: listed,
+          },
+        }
+      }
+
+      case 'github_read_file': {
+        const file = await githubReadFile(String(args.path ?? ''))
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Read ${file.path} (${Math.max(1, Math.round(file.size / 1024))} KB from GitHub)`,
+            data: { path: file.path, htmlUrl: file.htmlUrl, content: file.content.slice(0, 14_000) },
+          },
+        }
+      }
+
+      case 'github_propose_code_edit': {
+        const committed = await githubCommitFileEdit({
+          path: String(args.path ?? ''),
+          content: String(args.content ?? ''),
+          message: String(args.message ?? 'ai(code): update source file'),
+          branchName: typeof args.branchName === 'string' ? args.branchName : undefined,
+        })
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Committed ${committed.path} to branch ${committed.branch} (${committed.commitSha.slice(0, 7)})`,
+            data: committed,
+          },
+        }
       }
 
       default:

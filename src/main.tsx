@@ -10,6 +10,7 @@ import { refreshAdminGate } from './services/edge/adminGate'
 import { initAdminGate } from './services/edge/adminGate'
 import { LaunchGate } from './app/LaunchGate'
 import { registerServiceWorker } from './services/pwa/registerServiceWorker'
+import { initLiveAppPatches } from './services/appLivePatch'
 import { I18nProvider } from './i18n/I18nProvider'
 import { ErrorBoundary } from './components/ErrorBoundary'
 
@@ -55,6 +56,7 @@ function mount() {
   )
 }
 
+initLiveAppPatches()
 void initStore().then(mount, mount)
 
 // Minimal, non-push service worker so the app is installable and

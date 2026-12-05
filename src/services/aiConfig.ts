@@ -24,7 +24,7 @@ export type AiProvider =
   | 'ollama'
   | 'custom'
 
-export type AiPersona = 'copilot' | 'mentor' | 'planner' | 'strict'
+export type AiPersona = 'copilot' | 'coder' | 'mentor' | 'planner' | 'strict'
 
 export interface AiConfig {
   provider: AiProvider
@@ -60,7 +60,7 @@ export const DEFAULT_MODELS: Record<AiProvider, string> = {
 
 export const MODEL_PRESETS: Record<Exclude<AiProvider, 'local'>, string[]> = {
   pollinations: ['openai-fast', 'openai'],
-  puter: ['gpt-4o-mini', 'gpt-4o', 'claude-3-5-sonnet', 'google/gemini-2.5-flash', 'deepseek-chat'],
+  puter: ['gpt-4o-mini', 'gpt-4o', 'claude-3-5-sonnet', 'claude-3-7-sonnet', 'google/gemini-2.5-flash', 'deepseek-chat', 'deepseek-reasoner'],
   webllm: [
     'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
     'Qwen2.5-3B-Instruct-q4f16_1-MLC',
@@ -92,7 +92,7 @@ const VALID_PROVIDERS = new Set<AiProvider>([
   'ollama',
   'custom',
 ])
-const VALID_PERSONAS = new Set<AiPersona>(['copilot', 'mentor', 'planner', 'strict'])
+const VALID_PERSONAS = new Set<AiPersona>(['copilot', 'coder', 'mentor', 'planner', 'strict'])
 
 function isTestEnv(): boolean {
   return Boolean(

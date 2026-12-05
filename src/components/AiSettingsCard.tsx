@@ -77,12 +77,12 @@ export function AiSettingsCard({ compact = false, onSaved }: { compact?: boolean
     switch (provider) {
       case 'pollinations':
         return en
-          ? 'Open-source GitHub project (pollinations/pollinations) — REAL GPT + 43 App Tools out of the box with ZERO API key! (Anonymous tier: 1 msg / 45s with instant local fallback; optional free key removes cooldown.)'
-          : 'مشروع مفتوح المصدر على GitHub (pollinations/pollinations) — نموذج GPT حقيقي + 43 أداة شغال فوراً بدون API Key! (الوضع المجهول: رسالة كل 45 ثانية مع تنفيذ محلي فوري، أو مفتاح مجاني لإلغاء الانتظار).'
+          ? 'Open-source GitHub project (pollinations/pollinations) — REAL GPT + 54 App Tools (PDF, Code, Live Patches, GitHub) out of the box with ZERO API key! Images auto-route through Puter Vision.'
+          : 'مشروع مفتوح المصدر على GitHub (pollinations/pollinations) — نموذج GPT حقيقي + 54 أداة (PDF، برمجة، تعديل التطبيق، GitHub) شغال فوراً بدون API Key! والصور تُحلّل تلقائياً عبر Puter Vision.'
       case 'puter':
         return en
-          ? 'Open-source GitHub SDK (HeyPuter/puter) — Free GPT-4o, Claude 3.5, Gemini & DeepSeek in browser with NO API key and NO 45s cooldown!'
-          : 'مكتبة مفتوحة المصدر على GitHub (HeyPuter/puter) — GPT-4o و Claude و Gemini و DeepSeek مجاناً من المتصفح بدون API Key وبدون انتظار 45 ثانية!'
+          ? 'Open-source GitHub SDK (HeyPuter/puter) — Free GPT-4o Vision, Claude 3.5/3.7 Sonnet, Gemini & DeepSeek on Mobile & Desktop with NO API key and NO 45s cooldown!'
+          : 'مكتبة مفتوحة المصدر على GitHub (HeyPuter/puter) — GPT-4o Vision و Claude 3.5/3.7 و Gemini و DeepSeek مجاناً على الموبايل واللاب بدون API Key وبدون انتظار 45 ثانية!'
       case 'webllm':
         return en
           ? `Open-source MLC WebLLM (mlc-ai/web-llm) — downloads Qwen2.5/Llama 3.2 once into browser GPU cache and runs 100% OFFLINE with zero API key! WebGPU: ${isWebGpuAvailable() ? 'Supported ✓' : 'Not detected'}`
@@ -122,7 +122,8 @@ export function AiSettingsCard({ compact = false, onSaved }: { compact?: boolean
 
         <Field label={t('aiPersonaTitle')} className="form-grid__full">
           <Select value={persona} onChange={(e) => setPersona(e.target.value as AiPersona)}>
-            <option value="copilot">{en ? 'Full-App Copilot (Balanced)' : 'مساعد شامل لكل التطبيق (متوازن)'}</option>
+            <option value="copilot">{en ? 'Full-App Super Copilot (Balanced)' : 'مساعد شامل لكل التطبيق (متوازن)'}</option>
+            <option value="coder">{en ? '💻 Principal Software Engineer & App Architect' : '💻 مهندس برمجيات خبير ومطوّر التطبيق'}</option>
             <option value="mentor">{en ? 'Senior CS & Code Mentor' : 'مدرب برمجة وعلوم حاسب'}</option>
             <option value="planner">{en ? 'Executive Day & Course Planner' : 'مخطط يومي وكورسات تنفيذي'}</option>
             <option value="strict">{en ? 'Strict Focus & Accountability Coach' : 'كوتش التزام صارم وتركيز'}</option>

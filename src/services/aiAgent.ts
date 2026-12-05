@@ -8,7 +8,8 @@ import {
 } from './aiTools'
 import { lookupCsKnowledge } from './aiKnowledge'
 import { normalizeArabic, parseNaturalDate, parseNaturalTime, splitCompoundCommands } from './aiNlu'
-import { extractPuterText, extractPuterToolCalls, loadPuterSdk } from './puterEngine'
+import { formatAttachmentsForPrompt, type AiAttachment } from './aiAttachments'
+import { extractPuterText, extractPuterToolCalls, loadPuterSdk, runPuterVisionPrompt } from './puterEngine'
 import { ensureWebLlmEngine, parseInlineToolCalls } from './webLlmEngine'
 import type { ProductivityAnalytics } from './analytics'
 import { todayKey } from './date'
@@ -18,6 +19,7 @@ export interface AiChatMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
+  attachments?: AiAttachment[]
   actions?: ToolExecutionRecord[]
   pending?: PendingToolConfirmation | null
   at: string
@@ -41,6 +43,8 @@ const sessionMemory: ConversationMemory = {}
 
 function personaInstruction(persona: AiPersona): string {
   switch (persona) {
+    case 'coder':
+      return 'Persona: Principal Full-Stack Software Engineer & 4uLife App Architect. Write production-grade TypeScript, React, Python, C++, SQL, HTML/CSS/JS, debug uploaded files/screenshots deeply, run live sandboxes (`run_code_sandbox`), build live app CSS patches (`apply_live_css_patch`) or Dashboard widgets (`create_custom_widget`), and inspect/edit the real repo (`Mohamedtarek100/al-helm`) via GitHub tools.'
     case 'mentor':
       return 'Persona: Senior Software Engineer & CS Mentor. Give deep, structured technical answers with Big-O complexity, edge cases, clean code intuition, and proactive study drills.'
     case 'planner':
@@ -48,7 +52,7 @@ function personaInstruction(persona: AiPersona): string {
     case 'strict':
       return 'Persona: Strict Focus & Accountability Coach. Be direct, zero-excuses, highlight overdue tasks/weak streaks immediately, and push the user into immediate focus sprints.'
     default:
-      return 'Persona: Full-App Interactive Copilot. Friendly, sharp, proactive, and conversational — execute any requested app action immediately and interact naturally.'
+      return 'Persona: Full-App Interactive Super-Copilot & Engineer. Friendly, sharp, proactive, and deeply capable in coding, PDF/file generation, image/file analysis, and live app/code customization.'
   }
 }
 
@@ -59,15 +63,18 @@ function buildSystemPrompt(config: AiConfig): string {
     ? 'CS & Tech Pro (sharp, masculine, concise, high-signal engineering cockpit)'
     : 'Dream & Fine Arts (warm, supportive, encouraging)'
   return [
-    'You are the built-in 4uLife Full-Access AI Agent with COMPLETE control over the entire application.',
+    'You are the built-in 4uLife Full-Access Super AI Agent & Software Engineer with COMPLETE control over the entire application.',
     personaInstruction(config.persona),
     `Active workspace theme: ${ws}. Preferred user language: ${lang}. Always respond in the language the user writes in.`,
-    'You have direct function-calling access to ALL 43 tools across EVERY screen: tasks (create/batch/update/complete/delete/reschedule overdue), Courses Hub (create/list/lessons/delete), Automations Engine (create/list/run/toggle/delete), Coding Drills tracker, real-time analytics (analyze_productivity), automated day planning (plan_my_day), subjects, schedule sessions, exams, alarms + custom ringtones + live ringing test, device permissions check/request, focus timer + 40Hz Gamma/rain/brown/lofi ambient audio, quick notes/snippets, habits, SM-2 flashcards, monthly expenses & budget, journal, goals, future letters, CS knowledge base, calculator/base converter, workspace theme + CS accent presets + dark/light mode, navigation, notifications, and verified owner admin tools.',
+    `You have direct function-calling access to ALL ${AI_TOOL_DEFS.length} tools across EVERY screen:`,
+    '• Productivity & Study: tasks, Courses Hub, Automations Engine, Coding Drills, live analytics (`analyze_productivity`), auto day planning (`plan_my_day`), subjects, schedule, exams, alarms + custom ringtones, permissions, focus timer + 40Hz Gamma, notes, habits, SM-2 flashcards, budget/expenses, journal, goals, future letters, calculator, theme/appearance, navigation, notifications, admin tools.',
+    '• Document & Code Generation: `generate_pdf` (real Arabic RTL + English + Code downloadable PDFs!), `generate_file` (downloadable `.py`/`.ts`/`.tsx`/`.html`/`.csv`/`.md`/`.json`/`.sql`), `run_code_sandbox` (live interactive HTML/CSS/JS preview).',
+    '• Live App Self-Modification & Real GitHub Source Code Editing: `apply_live_css_patch` (modify the running app UI/theme immediately), `create_custom_widget` (code & install interactive widgets on Dashboard), `list_live_patches`, `rollback_live_patch`, `get_app_architecture`, `github_list_files`, `github_read_file`, and confirmation-gated `github_propose_code_edit` (commits real code changes to `Mohamedtarek100/al-helm`).',
     'Execution rules:',
-    '1. Whenever the user asks to do ANYTHING in the app — even multi-step workflows — CALL THE TOOLS directly and chain calls until the entire request is accomplished.',
-    '2. When asked about performance/analytics/trends, call `analyze_productivity` first and cite ONLY the real numbers returned — never invent stats.',
-    '3. Engage warmly and interactively with any question, brainstorm, coding problem, study plan, or casual chat.',
-    '4. Respect confirmation gates on sensitive/destructive actions (deletions, clearing notifications, admin broadcasts).',
+    '1. Whenever the user asks to generate a PDF, create a file, code a widget, restyle the app live, inspect/edit the GitHub repo, or execute ANY app workflow — CALL THE TOOLS directly and chain calls until done.',
+    '2. When asked about performance/analytics/trends, call `analyze_productivity` first and cite ONLY the real numbers returned.',
+    '3. When writing code, provide clean, well-structured, runnable code inside fenced language blocks (```ts, ```py, ```html, etc.) with complexity & edge-case notes.',
+    '4. Respect confirmation gates on sensitive/destructive actions (deletions, clearing notifications, GitHub commits, admin broadcasts).',
     `Live app & telemetry state: ${buildCompactContext()}`,
   ].join('\n')
 }
@@ -78,6 +85,7 @@ function buildSystemPrompt(config: AiConfig): string {
 
 interface GeminiPart {
   text?: string
+  inline_data?: { mime_type: string; data: string }
   functionCall?: { name: string; args?: Record<string, unknown> }
   functionResponse?: { name: string; response: Record<string, unknown> }
 }
@@ -85,6 +93,19 @@ interface GeminiPart {
 interface GeminiContent {
   role: 'user' | 'model'
   parts: GeminiPart[]
+}
+
+function parseDataUrlParts(dataUrl: string): { mimeType: string; base64: string } | null {
+  const m = /^data:([^;]+);base64,(.+)$/.exec(dataUrl)
+  if (!m) return null
+  return { mimeType: m[1], base64: m[2] }
+}
+
+function buildUserTextWithFileAttachments(userText: string, attachments: AiAttachment[], maxPerFile = 12_000): string {
+  const nonImages = attachments.filter((a) => a.kind !== 'image')
+  if (nonImages.length === 0) return userText
+  const formatted = formatAttachmentsForPrompt(nonImages, maxPerFile)
+  return `${userText}\n\n${formatted}`.trim()
 }
 
 function geminiDeclarations() {
@@ -113,6 +134,7 @@ async function runGeminiTurn(
   history: AiChatMessage[],
   userText: string,
   navigate?: (path: string) => void,
+  attachments: AiAttachment[] = [],
 ): Promise<AgentTurnResult> {
   const contents: GeminiContent[] = history
     .slice(-16)
@@ -120,7 +142,14 @@ async function runGeminiTurn(
       role: m.role === 'user' ? 'user' : 'model',
       parts: [{ text: m.content }],
     }))
-  contents.push({ role: 'user', parts: [{ text: userText }] })
+  const userParts: GeminiPart[] = [{ text: buildUserTextWithFileAttachments(userText, attachments, 16_000) }]
+  for (const att of attachments) {
+    if (att.kind === 'image' && att.dataUrl) {
+      const parsed = parseDataUrlParts(att.dataUrl)
+      if (parsed) userParts.push({ inline_data: { mime_type: parsed.mimeType, data: parsed.base64 } })
+    }
+  }
+  contents.push({ role: 'user', parts: userParts })
 
   const actions: ToolExecutionRecord[] = []
   let pending: PendingToolConfirmation | null = null
@@ -199,6 +228,7 @@ async function runOpenAiTurn(
   history: AiChatMessage[],
   userText: string,
   navigate?: (path: string) => void,
+  attachments: AiAttachment[] = [],
 ): Promise<AgentTurnResult> {
   const resolvedBase = config.provider === 'custom' || config.provider === 'ollama'
     ? (config.customBaseUrl || PROVIDER_BASE_URLS[config.provider] || 'https://api.openai.com/v1')
@@ -214,10 +244,19 @@ async function runOpenAiTurn(
     },
   }))
 
+  const combinedText = buildUserTextWithFileAttachments(userText, attachments, 14_000)
+  const imageAtts = attachments.filter((a) => a.kind === 'image' && a.dataUrl)
+  const userContent: unknown = imageAtts.length > 0
+    ? [
+        { type: 'text', text: combinedText || 'Analyze the attached image(s).' },
+        ...imageAtts.map((img) => ({ type: 'image_url', image_url: { url: img.dataUrl } })),
+      ]
+    : combinedText
+
   const messages: Array<Record<string, unknown>> = [
     { role: 'system', content: buildSystemPrompt(config) },
     ...history.slice(-16).map((m) => ({ role: m.role, content: m.content })),
-    { role: 'user', content: userText },
+    { role: 'user', content: userContent },
   ]
 
   const headers: Record<string, string> = { 'content-type': 'application/json' }
@@ -287,21 +326,43 @@ async function runOpenAiTurn(
 
 function buildCompactPollinationsPrompt(config: AiConfig): string {
   const { settings } = getState()
-  const lang = settings.language === 'ar' ? 'Arabic (natural Egyptian / modern Arabic)' : 'English'
-  const ws = settings.workspaceTheme === 'cs' ? 'CS & Tech Pro' : 'Dream & Fine Arts'
+  const lang = settings.language === 'ar' ? 'Egyptian/modern Arabic' : 'English'
+  const ws = settings.workspaceTheme === 'cs' ? 'CS Pro' : 'Dream'
+  // Keep total payload compact (< 4.2 KB) so anonymous Pollinations never returns HTTP 413
   const compactTools = AI_TOOL_DEFS
-    .map((t) => `${t.name}(${Object.keys(t.parameters.properties).join(',')})`)
+    .map((t) => {
+      const keys = Object.keys(t.parameters.properties).slice(0, 4).join(',')
+      return keys ? `${t.name}(${keys})` : t.name
+    })
     .join('; ')
-  const ctx = buildCompactContext().slice(0, 380)
+  const ctx = buildCompactContext().slice(0, 220)
   return [
-    `You are 4uLife Full-Access AI Agent (${config.persona}). Workspace: ${ws}. Preferred language: ${lang}. Reply naturally, warmly, and intelligently in the user's language.`,
-    'You control ALL 43 tools in the app. Whenever the user asks to perform ANY app action (tasks, alarms, courses, automations, focus timer, expenses, notes, habits, flashcards, theme/accent, analytics, navigation, permissions, etc.), reply naturally AND emit fenced JSON tool_call blocks:',
+    `You are 4uLife Full-Access Super AI & Principal Engineer (${config.persona}). Workspace:${ws}. Lang:${lang}. Reply naturally & deeply in user's language.`,
+    'You control ALL 54 app tools (tasks, alarms, courses, automations, generate_pdf, generate_file, run_code_sandbox, apply_live_css_patch, create_custom_widget, github_list_files, github_read_file, github_propose_code_edit, analytics, etc.). Reply naturally AND emit fenced JSON tool_call blocks for actions:',
     '```tool_call',
-    '{"name":"create_task","args":{"title":"...","priority":"urgent|high|medium|low","dueDate":"YYYY-MM-DD","dueTime":"HH:mm"}}',
+    '{"name":"create_task","args":{"title":"...","priority":"urgent","dueTime":"21:00"}}',
     '```',
-    `Today: ${todayKey()}. State: ${ctx}`,
-    `Tools: ${compactTools}`,
+    `Today:${todayKey()}. State:${ctx}`,
+    `Tools:${compactTools}`,
   ].join('\n')
+}
+
+async function runInlineToolCallsFromText(
+  rawText: string,
+  navigate?: (path: string) => void,
+): Promise<{ cleanText: string; actions: ToolExecutionRecord[]; pending: PendingToolConfirmation | null }> {
+  const parsed = parseInlineToolCalls(rawText)
+  const actions: ToolExecutionRecord[] = []
+  let pending: PendingToolConfirmation | null = null
+  for (const call of parsed.calls) {
+    const outcome = await executeAgentTool(call.name, call.args, { navigate })
+    if (outcome.status === 'needs_confirmation') {
+      pending = outcome.pending
+      break
+    }
+    actions.push(outcome.record)
+  }
+  return { cleanText: parsed.cleanText.trim(), actions, pending }
 }
 
 async function runPollinationsTurn(
@@ -309,24 +370,62 @@ async function runPollinationsTurn(
   history: AiChatMessage[],
   userText: string,
   navigate?: (path: string) => void,
+  attachments: AiAttachment[] = [],
 ): Promise<AgentTurnResult> {
   const ar = /[\u0600-\u06FF]/.test(userText) || getState().settings.language === 'ar'
+  const imageAtts = attachments.filter((a) => a.kind === 'image' && a.dataUrl)
+
+  // Anonymous Pollinations `openai-fast` has vision=false: automatically route image turns
+  // through Puter Vision (GPT-4o, zero API key!) so mobile/desktop photo analysis works seamlessly!
+  if (imageAtts.length > 0 && !config.apiKey.trim()) {
+    try {
+      const visionPrompt = [
+        buildCompactPollinationsPrompt(config),
+        '',
+        `User request: ${buildUserTextWithFileAttachments(userText || (ar ? 'اشرح وحلل الصورة دي بالتفصيل' : 'Analyze this image in detail'), attachments, 6000)}`,
+      ].join('\n')
+      const rawVision = await runPuterVisionPrompt(
+        visionPrompt,
+        imageAtts.map((i) => i.dataUrl!),
+        'gpt-4o',
+      )
+      if (rawVision) {
+        const exec = await runInlineToolCallsFromText(rawVision, navigate)
+        return {
+          reply: exec.cleanText || exec.actions.map((a) => `✓ ${a.summary}`).join('\n') || rawVision,
+          actions: exec.actions,
+          pending: exec.pending,
+        }
+      }
+    } catch {
+      // If Puter Vision CDN is offline, continue gracefully with clear note
+      const fallback = await runLocalCommandTurn(userText, navigate, attachments)
+      return {
+        reply: ar
+          ? `${fallback.reply}\n\n🖼️ (ملاحظة: تم استلام ${imageAtts.length} صورة — لتحليل الصور بالرؤية الذكية بدون API Key تأكد من الاتصال بالإنترنت واختر **☁️ Puter AI (GPT-4o Vision)** من الشريط فوق أو اربط Gemini مجاناً!)`
+          : `${fallback.reply}\n\n🖼️ (Note: Received ${imageAtts.length} image(s) — for full AI Vision analysis with zero key, stay online and switch to **☁️ Puter AI (GPT-4o Vision)** above or connect Gemini.)`,
+        actions: fallback.actions,
+        pending: fallback.pending,
+      }
+    }
+  }
+
   const url = 'https://text.pollinations.ai/openai'
   const hasKey = config.apiKey.trim().length > 0
 
-  // Anonymous Pollinations rejects huge 20KB tool-schema payloads with HTTP 413.
-  // Use our ultra-compact ~2.4KB all-43-tools prompt + inline ```tool_call``` blocks
-  // so 1 single HTTP request returns BOTH a smart natural reply AND executable actions!
+  // Keep anonymous payload under Pollinations' size threshold even with uploaded files
+  const userWithFiles = buildUserTextWithFileAttachments(userText, attachments, hasKey ? 14_000 : 1400)
+
   const messages: Array<Record<string, unknown>> = hasKey
     ? [
         { role: 'system', content: buildSystemPrompt(config) },
         ...history.slice(-10).map((m) => ({ role: m.role, content: m.content })),
-        { role: 'user', content: userText },
+        { role: 'user', content: userWithFiles },
       ]
     : [
         { role: 'system', content: buildCompactPollinationsPrompt(config) },
-        ...history.slice(-6).map((m) => ({ role: m.role, content: m.content.slice(0, 360) })),
-        { role: 'user', content: userText },
+        ...history.slice(-4).map((m) => ({ role: m.role, content: m.content.slice(0, 280) })),
+        { role: 'user', content: userWithFiles.slice(0, 1800) },
       ]
 
   const headers: Record<string, string> = { 'content-type': 'application/json' }
@@ -371,7 +470,7 @@ async function runPollinationsTurn(
 
       if (!res.ok) {
         // Rate limit (402 FREE_LIMIT) or temporary outage: fall back seamlessly!
-        const fallback = await runLocalCommandTurn(userText, navigate)
+        const fallback = await runLocalCommandTurn(userText, navigate, attachments)
         const cooldownNote = res.status === 402
           ? (ar
               ? '\n\n⏱️ (ملاحظة: وضع Pollinations المجاني بدون مفتاح يسمح برسالة كل 45 ثانية — نفذنا ردك محلياً فوراً. لردود فورية متتالية بدون انتظار جرّب **Puter Free AI** أو **WebGPU LLM** من فوق!)'
@@ -469,7 +568,7 @@ async function runPollinationsTurn(
     return { reply: actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.', actions, pending }
   } catch {
     // Offline or network blocked: seamless fallback to local engine
-    return runLocalCommandTurn(userText, navigate)
+    return runLocalCommandTurn(userText, navigate, attachments)
   }
 }
 
@@ -482,8 +581,28 @@ async function runPuterTurn(
   history: AiChatMessage[],
   userText: string,
   navigate?: (path: string) => void,
+  attachments: AiAttachment[] = [],
 ): Promise<AgentTurnResult> {
   const ar = /[\u0600-\u06FF]/.test(userText) || getState().settings.language === 'ar'
+  const imageAtts = attachments.filter((a) => a.kind === 'image' && a.dataUrl)
+  const combinedUserText = buildUserTextWithFileAttachments(userText, attachments, 16_000)
+
+  // Vision turn via Puter GPT-4o / Claude Vision
+  if (imageAtts.length > 0) {
+    const prompt = [
+      buildCompactPollinationsPrompt(config),
+      '',
+      `User: ${combinedUserText || (ar ? 'حلل هذه الصورة بالتفصيل' : 'Analyze this image in detail')}`,
+    ].join('\n')
+    const raw = await runPuterVisionPrompt(prompt, imageAtts.map((i) => i.dataUrl!), config.model || 'gpt-4o')
+    const exec = await runInlineToolCallsFromText(raw, navigate)
+    return {
+      reply: exec.cleanText || exec.actions.map((a) => `✓ ${a.summary}`).join('\n') || raw || 'Done.',
+      actions: exec.actions,
+      pending: exec.pending,
+    }
+  }
+
   const puter = await loadPuterSdk()
   const tools = AI_TOOL_DEFS.map((t) => ({
     type: 'function',
@@ -497,7 +616,7 @@ async function runPuterTurn(
   const messages: Array<Record<string, unknown>> = [
     { role: 'system', content: buildSystemPrompt(config) },
     ...history.slice(-14).map((m) => ({ role: m.role, content: m.content })),
-    { role: 'user', content: userText },
+    { role: 'user', content: combinedUserText },
   ]
 
   const actions: ToolExecutionRecord[] = []
@@ -558,13 +677,15 @@ async function runWebLlmTurn(
   history: AiChatMessage[],
   userText: string,
   navigate?: (path: string) => void,
+  attachments: AiAttachment[] = [],
 ): Promise<AgentTurnResult> {
   const ar = /[\u0600-\u06FF]/.test(userText) || getState().settings.language === 'ar'
   const engine = await ensureWebLlmEngine(config.model || 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC')
+  const combined = buildUserTextWithFileAttachments(userText, attachments, 4000)
   const messages = [
     { role: 'system', content: buildCompactWebLlmPrompt(config) },
     ...history.slice(-8).map((m) => ({ role: m.role, content: m.content })),
-    { role: 'user', content: userText },
+    { role: 'user', content: combined },
   ]
   const res = await engine.chat.completions.create({ messages, temperature: 0.4, max_tokens: 700 })
   const raw = (res.choices?.[0]?.message?.content ?? '').trim()
@@ -1020,7 +1141,88 @@ async function runSingleLocalCommand(
     }
   }
 
-  // 19. Built-in CS / Software Engineering / Study Knowledge Base Q&A
+  // 19. Direct PDF generation (offline/fallback guaranteed!)
+  if (/(pdf|بي دي اف|بى دى اف|ملف pdf)/.test(norm) && /(اعمل|اعملي|انشئ|ولّد|ولد|حول|حوّل|صدر|صدّر|جهز|create|make|generate|export|build|convert)/.test(norm)) {
+    const s = getState()
+    const cleanTitle = text
+      .replace(/(اعمل|اعملي|لي|انشئ|ولّد|ولد|حول|حوّل|صدر|صدّر|جهز|ملف|تقرير|بي دي اف|بى دى اف|pdf|create|make|generate|export|build|convert|a|to|about|عن|بخصوص|لـ)/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || (ar ? 'تقرير 4uLife الذكي' : '4uLife Smart Report')
+    const openTasks = s.tasks.filter((t) => !t.completed).slice(0, 12)
+    const courses = s.settings.courses ?? []
+    const bodyLines = [
+      `# ${cleanTitle}`,
+      '',
+      ar ? `تم إنشاء هذا المستند بواسطة مساعد 4uLife الذكي بتاريخ ${today}.` : `Generated by 4uLife Super AI on ${today}.`,
+      '',
+      ar ? '## ملخص المهام المفتوحة' : '## Open Tasks Summary',
+      ...(openTasks.length
+        ? openTasks.map((t) => `- ${t.title} (${t.priority}${t.dueDate ? ` · ${t.dueDate}` : ''}${t.dueTime ? ` ${t.dueTime}` : ''})`)
+        : [ar ? '- لا توجد مهام مفتوحة حالياً.' : '- No open tasks right now.']),
+      '',
+      ...(courses.length
+        ? [
+            ar ? '## الكورسات النشطة' : '## Active Courses',
+            ...courses.slice(0, 8).map((c) => {
+              const done = c.lessons.filter((l) => l.completed).length
+              return `- ${c.title} (${c.platform}) — ${done}/${c.lessons.length}`
+            }),
+          ]
+        : []),
+    ].join('\n')
+    const out = await run('generate_pdf', { title: cleanTitle, content: bodyLines, filename: `${cleanTitle}.pdf` })
+    if (out.status === 'done' && out.record.ok) {
+      return ar
+        ? `تم إنشاء ملف PDF الحقيقي «${cleanTitle}» بنجاح! 📄 اضغط **تحميل PDF** أو **مشاركة** في البطاقة تحت.`
+        : `Generated real PDF "${cleanTitle}"! 📄 Tap **Download PDF** or **Share** on the card below.`
+    }
+  }
+
+  // 20. Live App Self-Modification (CSS patches & rollback)
+  if (/(تعديلات حيه|تعديلات التطبيق|live patch|live patches|css patch)/.test(norm) && /(اعرض|شوف|قائمه|list|show)/.test(norm)) {
+    const out = await run('list_live_patches', {})
+    const items = (out.status === 'done' ? (out.record.data as Array<{ name: string; kind: string; enabled: boolean }>) : []) ?? []
+    if (items.length === 0) {
+      return ar ? 'لا توجد تعديلات حية (CSS أو Widgets) مطبّقة حالياً.' : 'No live CSS patches or custom widgets installed yet.'
+    }
+    return (ar ? '🛠️ التعديلات الحية على التطبيق:\n' : '🛠️ Active Live App Patches:\n')
+      + items.map((p) => `• [${p.kind.toUpperCase()}] ${p.name} (${p.enabled ? 'ON' : 'OFF'})`).join('\n')
+  }
+  if (/(امسح|الغي|ارجع|reset|clear|rollback)/.test(norm) && /(تعديلات حيه|تعديلات التطبيق|ستايل|css|live patch|widgets?)/.test(norm)) {
+    const out = await run('rollback_live_patch', { clearAll: true })
+    if (out.status === 'done' && out.record.ok) {
+      return ar ? 'تم إزالة كل التعديلات الحية وإرجاع التطبيق لشكله الافتراضي ✅' : out.record.summary
+    }
+  }
+  if (/(طبق|اعمل|عدل|غير|apply|make|style)/.test(norm) && /(نيون|زجاجي|سايبر|glass|neon|cyber)/.test(norm) && /(تطبيق|واجهه|ستايل|شكل|app|ui|cards?)/.test(norm)) {
+    const isNeon = /(نيون|سايبر|neon|cyber)/.test(norm)
+    const css = isNeon
+      ? '.card { border: 1px solid rgba(56,189,248,0.45) !important; box-shadow: 0 0 22px rgba(56,189,248,0.16) !important; } .btn--primary { box-shadow: 0 0 18px rgba(59,130,246,0.45) !important; }'
+      : '.card { backdrop-filter: blur(14px) !important; border-radius: 20px !important; box-shadow: 0 10px 30px rgba(15,23,42,0.12) !important; }'
+    const name = isNeon ? 'Neon Cyber Glow' : 'Modern Glass Cards'
+    await run('apply_live_css_patch', { name, css, description: 'Applied live UI CSS patch' })
+    return ar ? `تم تعديل شكل التطبيق حياً بستايل «${name}» 🎨✨ (تقدر تلغيه في أي وقت من الإعدادات أو تقولي: امسح التعديلات الحية).` : `Applied live UI patch "${name}" 🎨✨`
+  }
+
+  // 21. Real GitHub Source Code Inspection (`Mohamedtarek100/al-helm`)
+  const ghFileMatch = /(?:اقرا|افتح|اعرض|read|open|inspect)\s+(?:ملف|كود|file|code)?\s*([a-zA-Z0-9_./-]+\.(?:tsx|ts|css|json|md|js|gradle))/i.exec(text)
+  if (ghFileMatch) {
+    const out = await run('github_read_file', { path: ghFileMatch[1] })
+    if (out.status === 'done' && out.record.ok) {
+      const payload = out.record.data as { path: string; content: string; htmlUrl: string }
+      const preview = payload.content.slice(0, 1400)
+      const ext = payload.path.split('.').pop() || 'ts'
+      return `${ar ? `📂 تم قراءة الملف من GitHub (` : `📂 Read from GitHub (`}\`${payload.path}\`):\n\`\`\`${ext}\n${preview}\n\`\`\``
+    }
+  }
+  if (/(ملفات التطبيق|ملفات المشروع|كود التطبيق|هيكل التطبيق|app architecture|github files|source files)/.test(norm)) {
+    const out = await run('get_app_architecture', {})
+    if (out.status === 'done' && out.record.ok) {
+      return String(out.record.data ?? out.record.summary)
+    }
+  }
+
+  // 22. Built-in CS / Software Engineering / Study Knowledge Base Q&A
   const kb = lookupCsKnowledge(text, ar ? 'ar' : 'en')
   if (kb) {
     await run('lookup_cs_knowledge', { query: text })
@@ -1033,6 +1235,7 @@ async function runSingleLocalCommand(
 async function runLocalCommandTurn(
   userText: string,
   navigate?: (path: string) => void,
+  attachments: AiAttachment[] = [],
 ): Promise<AgentTurnResult> {
   const text = userText.trim()
   const ar = /[\u0600-\u06FF]/.test(text) || getState().settings.language === 'ar'
@@ -1046,6 +1249,23 @@ async function runLocalCommandTurn(
     return res
   }
 
+  // If user uploaded a file and asked to convert/make PDF directly in offline mode
+  if (attachments.length > 0 && /(pdf|بي دي اف|بى دى اف)/i.test(text)) {
+    const docAtts = attachments.filter((a) => a.textContent)
+    if (docAtts.length > 0) {
+      const title = docAtts[0].name.replace(/\.[^.]+$/, '') || '4uLife Document'
+      const combined = docAtts.map((a) => `## ${a.name}\n\n${a.textContent?.slice(0, 6000) ?? ''}`).join('\n\n')
+      await run('generate_pdf', { title, content: combined, filename: `${title}.pdf` })
+      return {
+        reply: ar
+          ? `تم تحويل الملف المرفق إلى PDF حقيقي جاهز للتحميل والمشاركة! 📄`
+          : `Converted your attached file into a downloadable PDF! 📄`,
+        actions,
+        pending,
+      }
+    }
+  }
+
   const segments = splitCompoundCommands(text)
   const replies: string[] = []
   for (const seg of segments) {
@@ -1056,6 +1276,17 @@ async function runLocalCommandTurn(
 
   if (replies.length > 0) {
     return { reply: replies.join('\n\n'), actions, pending }
+  }
+
+  if (attachments.length > 0) {
+    const summaryList = attachments.map((a) => `• ${a.name} (${a.kind.toUpperCase()} · ${Math.max(1, Math.round(a.sizeBytes / 1024))} KB)`).join('\n')
+    return {
+      reply: ar
+        ? `تم استلام الملفات المرفقة بنجاح 📎:\n${summaryList}\n\nلتحليل عميق للصور أو الأكواد والملفات، فعّل **⚡ GPT مجاني** أو **☁️ Puter AI (GPT-4o / Claude)** من الشريط فوق — أو قولي «حول الملف لـ PDF»!`
+        : `Received your attachments 📎:\n${summaryList}\n\nSwitch to **⚡ Free GPT** or **☁️ Puter AI (GPT-4o / Claude)** above for deep visual/code analysis — or ask "Convert to PDF"!`,
+      actions,
+      pending,
+    }
   }
 
   const summaryOutcome = await run('get_app_summary', {})
@@ -1111,24 +1342,25 @@ export async function runAiAgentTurn(
   history: AiChatMessage[],
   userText: string,
   navigate?: (path: string) => void,
+  attachments: AiAttachment[] = [],
 ): Promise<AgentTurnResult> {
   const config = loadAiConfig()
   if (!hasRemoteAiKey(config)) {
-    return runLocalCommandTurn(userText, navigate)
+    return runLocalCommandTurn(userText, navigate, attachments)
   }
   if (config.provider === 'pollinations') {
-    return runPollinationsTurn(config, history, userText, navigate)
+    return runPollinationsTurn(config, history, userText, navigate, attachments)
   }
   if (config.provider === 'puter') {
-    return runPuterTurn(config, history, userText, navigate)
+    return runPuterTurn(config, history, userText, navigate, attachments)
   }
   if (config.provider === 'webllm') {
-    return runWebLlmTurn(config, history, userText, navigate)
+    return runWebLlmTurn(config, history, userText, navigate, attachments)
   }
   if (config.provider === 'gemini') {
-    return runGeminiTurn(config, history, userText, navigate)
+    return runGeminiTurn(config, history, userText, navigate, attachments)
   }
-  return runOpenAiTurn(config, history, userText, navigate)
+  return runOpenAiTurn(config, history, userText, navigate, attachments)
 }
 
 export async function confirmPendingAiAction(
