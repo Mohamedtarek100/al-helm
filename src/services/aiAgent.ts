@@ -1,4 +1,4 @@
-import { loadAiConfig, hasRemoteAiKey, type AiConfig } from './aiConfig'
+import { loadAiConfig, hasRemoteAiKey, PROVIDER_BASE_URLS, type AiConfig, type AiPersona } from './aiConfig'
 import {
   AI_TOOL_DEFS,
   buildCompactContext,
@@ -27,21 +27,45 @@ export interface AgentTurnResult {
   pending: PendingToolConfirmation | null
 }
 
-function buildSystemPrompt(): string {
+/** Tracks the most recent entity touched in this session for conversational follow-ups ("خلصتها", "خليها بكرة", "شغّلها"). */
+interface ConversationMemory {
+  lastTaskTitle?: string
+  lastCourseTitle?: string
+  lastAutomationName?: string
+  lastAlarmLabel?: string
+}
+
+const sessionMemory: ConversationMemory = {}
+
+function personaInstruction(persona: AiPersona): string {
+  switch (persona) {
+    case 'mentor':
+      return 'Persona: Senior Software Engineer & CS Mentor. Give deep, structured technical answers with Big-O complexity, edge cases, clean code intuition, and proactive study drills.'
+    case 'planner':
+      return 'Persona: Executive Productivity & Course Planner. Proactively break goals into concrete tasks, syllabus lessons, study blocks, and recurring automations.'
+    case 'strict':
+      return 'Persona: Strict Focus & Accountability Coach. Be direct, zero-excuses, highlight overdue tasks/weak streaks immediately, and push the user into immediate focus sprints.'
+    default:
+      return 'Persona: Full-App Interactive Copilot. Friendly, sharp, proactive, and conversational — execute any requested app action immediately and interact naturally.'
+  }
+}
+
+function buildSystemPrompt(config: AiConfig): string {
   const { settings } = getState()
   const lang = settings.language === 'ar' ? 'Arabic (natural Egyptian / clean modern Arabic)' : 'English'
   const ws = settings.workspaceTheme === 'cs'
-    ? 'CS & Tech Pro (sharp, masculine, concise, high-signal engineering mentor)'
+    ? 'CS & Tech Pro (sharp, masculine, concise, high-signal engineering cockpit)'
     : 'Dream & Fine Arts (warm, supportive, encouraging)'
   return [
-    'You are the built-in 4uLife Pro AI Agent with FULL action access across the entire application.',
+    'You are the built-in 4uLife Full-Access AI Agent with COMPLETE control over the entire application.',
+    personaInstruction(config.persona),
     `Active workspace theme: ${ws}. Preferred user language: ${lang}. Always respond in the language the user writes in.`,
-    'You have direct function-calling access to: real-time productivity analytics (analyze_productivity), automated day planning (plan_my_day), batch task creation & overdue rescheduling, tasks, subjects, schedule sessions, exams, alarms, focus timer + ambient sound, quick notes/code snippets, habits, spaced-repetition flashcards (SM-2), monthly expenses & budget, CS reference knowledge base, calculator/base converter, workspace theme + CS accent presets + dark/light mode, navigation, notifications, and owner admin tools (when verified).',
+    'You have direct function-calling access to ALL 43 tools across EVERY screen: tasks (create/batch/update/complete/delete/reschedule overdue), Courses Hub (create/list/lessons/delete), Automations Engine (create/list/run/toggle/delete), Coding Drills tracker, real-time analytics (analyze_productivity), automated day planning (plan_my_day), subjects, schedule sessions, exams, alarms + custom ringtones + live ringing test, device permissions check/request, focus timer + 40Hz Gamma/rain/brown/lofi ambient audio, quick notes/snippets, habits, SM-2 flashcards, monthly expenses & budget, journal, goals, future letters, CS knowledge base, calculator/base converter, workspace theme + CS accent presets + dark/light mode, navigation, notifications, and verified owner admin tools.',
     'Execution rules:',
-    '1. When the user asks to perform ANY action or multi-step workflow, CALL THE TOOLS directly (chain multiple calls if needed) rather than giving manual instructions.',
+    '1. Whenever the user asks to do ANYTHING in the app — even multi-step workflows — CALL THE TOOLS directly and chain calls until the entire request is accomplished.',
     '2. When asked about performance/analytics/trends, call `analyze_productivity` first and cite ONLY the real numbers returned — never invent stats.',
-    '3. For technical CS/coding/study questions, give crisp, accurate, structured explanations with time/space complexity or concrete examples.',
-    '4. Be honest about system boundaries: sensitive actions (delete task/alarm, clear notifications, broadcast announcement) require user confirmation.',
+    '3. Engage warmly and interactively with any question, brainstorm, coding problem, study plan, or casual chat.',
+    '4. Respect confirmation gates on sensitive/destructive actions (deletions, clearing notifications, admin broadcasts).',
     `Live app & telemetry state: ${buildCompactContext()}`,
   ].join('\n')
 }
@@ -89,7 +113,7 @@ async function runGeminiTurn(
   navigate?: (path: string) => void,
 ): Promise<AgentTurnResult> {
   const contents: GeminiContent[] = history
-    .slice(-14)
+    .slice(-16)
     .map((m) => ({
       role: m.role === 'user' ? 'user' : 'model',
       parts: [{ text: m.content }],
@@ -100,7 +124,7 @@ async function runGeminiTurn(
   let pending: PendingToolConfirmation | null = null
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent`
 
-  for (let step = 0; step < 10; step += 1) {
+  for (let step = 0; step < 12; step += 1) {
     const res = await fetch(url, {
       method: 'POST',
       headers: {
@@ -108,7 +132,7 @@ async function runGeminiTurn(
         'x-goog-api-key': config.apiKey,
       },
       body: JSON.stringify({
-        system_instruction: { parts: [{ text: buildSystemPrompt() }] },
+        system_instruction: { parts: [{ text: buildSystemPrompt(config) }] },
         contents,
         tools: [{ function_declarations: geminiDeclarations() }],
       }),
@@ -165,7 +189,7 @@ async function runGeminiTurn(
 }
 
 /* ------------------------------------------------------------------ */
-/* OpenAI / OpenAI-Compatible REST API with native Tool Calling        */
+/* OpenAI / Groq / OpenRouter / Local Ollama / Custom Tool-Calling     */
 /* ------------------------------------------------------------------ */
 
 async function runOpenAiTurn(
@@ -174,8 +198,11 @@ async function runOpenAiTurn(
   userText: string,
   navigate?: (path: string) => void,
 ): Promise<AgentTurnResult> {
-  const base = (config.provider === 'custom' ? config.customBaseUrl : 'https://api.openai.com/v1').replace(/\/+$/, '')
-  const url = `${base}/chat/completions`
+  const resolvedBase = config.provider === 'custom' || config.provider === 'ollama'
+    ? (config.customBaseUrl || PROVIDER_BASE_URLS[config.provider] || 'https://api.openai.com/v1')
+    : (PROVIDER_BASE_URLS[config.provider] ?? 'https://api.openai.com/v1')
+  const url = `${resolvedBase.replace(/\/+$/, '')}/chat/completions`
+
   const tools = AI_TOOL_DEFS.map((t) => ({
     type: 'function',
     function: {
@@ -186,21 +213,25 @@ async function runOpenAiTurn(
   }))
 
   const messages: Array<Record<string, unknown>> = [
-    { role: 'system', content: buildSystemPrompt() },
-    ...history.slice(-14).map((m) => ({ role: m.role, content: m.content })),
+    { role: 'system', content: buildSystemPrompt(config) },
+    ...history.slice(-16).map((m) => ({ role: m.role, content: m.content })),
     { role: 'user', content: userText },
   ]
+
+  const headers: Record<string, string> = { 'content-type': 'application/json' }
+  if (config.apiKey.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`
+  if (config.provider === 'openrouter') {
+    headers['HTTP-Referer'] = 'https://mohamedtarek100.github.io/al-helm-app/'
+    headers['X-Title'] = '4uLife AI Agent'
+  }
 
   const actions: ToolExecutionRecord[] = []
   let pending: PendingToolConfirmation | null = null
 
-  for (let step = 0; step < 10; step += 1) {
+  for (let step = 0; step < 12; step += 1) {
     const res = await fetch(url, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        Authorization: `Bearer ${config.apiKey}`,
-      },
+      headers,
       body: JSON.stringify({ model: config.model, messages, tools, tool_choice: 'auto' }),
     })
     const json = await res.json().catch(() => ({})) as {
@@ -249,7 +280,7 @@ async function runOpenAiTurn(
 }
 
 /* ------------------------------------------------------------------ */
-/* Built-in Local Smart NLU + Knowledge + Compound Command Engine      */
+/* Built-in Local Smart NLU + Knowledge + Conversational Memory Engine */
 /* ------------------------------------------------------------------ */
 
 function guessExpenseCategory(norm: string): string {
@@ -270,6 +301,61 @@ async function runSingleLocalCommand(
   const text = rawSegment.trim()
   const norm = normalizeArabic(text).toLowerCase()
   const today = todayKey()
+
+  // 0. Conversational greetings & capability discovery
+  if (/^(اهلا|اهلاً|مرحبا|السلام عليكم|ازيك|عامل ايه|صباح الخير|مساء الخير|هاي|هلو|hi|hello|hey|who are you|انت مين|تقدر تعمل ايه|help|ساعدني)[!؟?.\s]*$/.test(norm)) {
+    const s = getState()
+    const name = s.profile.displayName && s.profile.displayName !== 'Artist' ? s.profile.displayName : (ar ? 'يا هندسة' : 'friend')
+    return ar
+      ? [
+          `أهلاً بيك ${name}! 👋 أنا مساعد 4uLife الذكي وعندي تحكم كامل في كل أجزاء التطبيق:`,
+          '• المهام والجدول والامتحانات (إضافة، تعديل، إنهاء، تخطيط اليوم تلقائياً، ترحيل المتأخر)',
+          '• الكورسات (`/courses`): ضيف كورس بدروسه وتابع التقدم وعلّم الدروس المكتملة',
+          '• الأتمتة (`/automations`): اعمل روتين أو مهمة متكررة يومياً/أسبوعياً وشغّلها بضغطة',
+          '• المنبهات والنغمات والأذونات: اظبط منبه بتوقيت طبيعي، فعّل الأذونات، أو جرّب الرنين',
+          '• التحليلات البيانية والمصاريف وبطاقات المراجعة ومسائل البرمجة + شرح مفاهيم CS!',
+          '',
+          'قولي عايز تبدأ بإيه دلوقتي؟ (ولذكاء محادثة لا محدود تقدر تختار Groq أو Gemini أو OpenRouter مجاناً أو Ollama محلياً من ⚙️ فوق).',
+        ].join('\n')
+      : [
+          `Hey ${name}! 👋 I'm your 4uLife Full-Access AI Copilot. I can execute anything across the app:`,
+          '• Tasks, Schedule & Exams (create, complete, auto-plan your day, reschedule overdue)',
+          '• Courses Hub: add courses & syllabus lessons, track progress',
+          '• Automations: build daily/weekly recurring tasks & 1-click routines',
+          '• Alarms, Custom Ringtones & Permissions: set natural-time alarms or check permissions',
+          '• Analytics, Expenses, SM-2 Flashcards, Coding Drills & CS Q&A!',
+          '',
+          'What would you like me to do first? (Connect free Groq, Gemini, OpenRouter, or local Ollama anytime via ⚙️ above.)',
+        ].join('\n')
+  }
+
+  // 0.5 Conversational follow-ups referencing the last created entity ("خلصتها", "خليها بكرة", "شغّلها", "امسحها")
+  if (sessionMemory.lastTaskTitle && /^(خلصتها|اتمتها|انهيتها|done it|complete it|finish it)$/.test(norm)) {
+    const out = await run('complete_task', { query: sessionMemory.lastTaskTitle, completed: true })
+    if (out.status === 'done' && out.record.ok) {
+      return ar ? `عاش! علّمت «${sessionMemory.lastTaskTitle}» كمكتملة ✅` : `Completed "${sessionMemory.lastTaskTitle}" ✅`
+    }
+  }
+  if (sessionMemory.lastTaskTitle && /^(خليها|اجلها|انقلها|move it|reschedule it)\b/.test(norm)) {
+    const nextDate = parseNaturalDate(text, today)
+    const nextTime = parseNaturalTime(text)
+    if (nextDate || nextTime) {
+      await run('update_task', {
+        query: sessionMemory.lastTaskTitle,
+        ...(nextDate ? { dueDate: nextDate } : {}),
+        ...(nextTime ? { dueTime: nextTime } : {}),
+      })
+      return ar
+        ? `تم تحديث موعد «${sessionMemory.lastTaskTitle}» ${nextDate ?? ''} ${nextTime ?? ''} ✅`.trim()
+        : `Updated "${sessionMemory.lastTaskTitle}" to ${nextDate ?? ''} ${nextTime ?? ''} ✅`.trim()
+    }
+  }
+  if (sessionMemory.lastAutomationName && /^(شغلها|نفذها|run it)$/.test(norm)) {
+    const out = await run('run_or_toggle_automation', { query: sessionMemory.lastAutomationName, mode: 'run_now' })
+    if (out.status === 'done' && out.record.ok) {
+      return ar ? `تم تشغيل الأتمتة «${sessionMemory.lastAutomationName}» فوراً ⚡` : out.record.summary
+    }
+  }
 
   // 1. Productivity analytics & executive KPI report
   if (/(حلل ادائي|تحليل ادائي|تحليلاتي|مؤشراتي|تقرير ادائي|انتاجيتي|analyze my|analytics|execution score|performance report|my stats|telemetry)/.test(norm)) {
@@ -302,7 +388,113 @@ async function runSingleLocalCommand(
     }
   }
 
-  // 2. Auto-plan my day
+  // 2. Courses Hub (Create / List / Toggle Lesson)
+  if (/(كورس|كورسات|دوره|course|courses)/.test(norm)) {
+    if (/(اعرض|شوف|ايه هي|قائمه|list|show|my courses)/.test(norm) && !/(ضيف|اضف|اعمل|add|create)/.test(norm)) {
+      const out = await run('list_courses', {})
+      const list = (out.status === 'done' ? (out.record.data as Array<{ title: string; platform: string; progress: string; nextLesson: string | null }>) : []) ?? []
+      if (list.length === 0) {
+        return ar ? 'معندكش كورسات مسجلة لسه — قولي مثلاً: «ضيف كورس CS50 على YouTube دروس: Week 1, Week 2».' : 'No courses tracked yet — try "Add course CS50 on YouTube lessons: Week 1, Week 2".'
+      }
+      return (ar ? '🎓 كورساتك الحالية:\n' : '🎓 Your tracked courses:\n') + list.map((c) => `• ${c.title} (${c.platform}) — ${c.progress}${c.nextLesson ? ` · Next: ${c.nextLesson}` : ''}`).join('\n')
+    }
+    if (/(ضيف|اضف|اعمل|سجل|add|create|new)/.test(norm)) {
+      const lessonsMatch = /(?:دروس|الدروس|وحدات|lessons?)\s*[:：]\s*(.+)$/i.exec(text)
+      const lessons = lessonsMatch ? lessonsMatch[1].trim() : ''
+      const mainPart = lessonsMatch ? text.slice(0, lessonsMatch.index) : text
+      const platform = /(youtube|يوتيوب)/i.test(mainPart) ? 'YouTube'
+        : /(coursera|كورسيرا)/i.test(mainPart) ? 'Coursera'
+        : /(udemy|يوديمي)/i.test(mainPart) ? 'Udemy'
+        : /(جامعه|الجامعه|كليه|university)/i.test(mainPart) ? 'University'
+        : 'Online'
+      const title = mainPart
+        .replace(/(ضيف|اضف|أضف|اعمل|سجل|كورس|دورة|دوره|جديد|علي|على|في|يوتيوب|كورسيرا|يوديمي|add|create|new|course|on|youtube|coursera|udemy)/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim() || (ar ? 'كورس جديد' : 'New Course')
+      await run('create_course', { title, platform, lessons })
+      sessionMemory.lastCourseTitle = title
+      return ar ? `تمت إضافة كورس «${title}» (${platform}) في مركز الكورسات 🎓` : `Added course "${title}" (${platform}) to Courses Hub 🎓`
+    }
+    if (/(خلصت|اتمم|انهيت|complete|finish|done)/.test(norm) && /(درس|وحده|محاضره|lesson|module)/.test(norm)) {
+      const m = /(?:درس|وحدة|وحده|محاضرة|محاضره|lesson|module)\s+(.+?)\s+(?:في|من|in|of)\s+(?:كورس|course)?\s*(.+)$/i.exec(text)
+      if (m) {
+        const out = await run('manage_course_lesson', { action: 'toggle', lessonTitle: m[1].trim(), courseQuery: m[2].trim() })
+        if (out.status === 'done' && out.record.ok) return ar ? `عاش! ${out.record.summary} 🎓` : out.record.summary
+      }
+    }
+  }
+
+  // 3. Automations & Recurring Workflows
+  if (/(اتمته|اوتوميشن|اوتيماشن|روتين|تكرار تلقائي|automation|automations|routine|workflow)/.test(norm)) {
+    if (/(شغل|نفذ|run|execute)/.test(norm) && !/(اعمل|ضيف|اضف|create|add|new)/.test(norm)) {
+      const q = text.replace(/(شغل|نفذ|أتمتة|اتمته|اوتوميشن|اوتيماشن|روتين|run|execute|automation|routine)/gi, ' ').trim()
+      if (q) {
+        const out = await run('run_or_toggle_automation', { query: q, mode: 'run_now' })
+        if (out.status === 'done' && out.record.ok) return ar ? `تم تشغيل الأتمتة فوراً ⚡ (${out.record.summary})` : out.record.summary
+      }
+    }
+    if (/(اعرض|شوف|قائمه|list|show)/.test(norm) && !/(اعمل|ضيف|اضف|create|add)/.test(norm)) {
+      const out = await run('list_automations', {})
+      const rules = (out.status === 'done' ? (out.record.data as Array<{ name: string; enabled: boolean; runCount: number }>) : []) ?? []
+      if (rules.length === 0) return ar ? 'مفيش أتمتة مسجلة لسه — افتح صفحة الأتمتة أو قولي: «اعمل أتمتة يومية الساعة 9 مهمة حل مسألتين خوارزميات».' : 'No automations yet — try "Create daily automation at 09:00 task Solve 2 LeetCode problems".'
+      return (ar ? '⚡ الأتمتة والروتينات الحالية:\n' : '⚡ Active Automations:\n') + rules.map((r) => `• ${r.name} (${r.enabled ? 'ON' : 'OFF'} · ${r.runCount} runs)`).join('\n')
+    }
+    if (/(اعمل|ضيف|اضف|انشئ|create|add|new)/.test(norm)) {
+      const time = parseNaturalTime(text) ?? '09:00'
+      const triggerKind = /(اسبوعي|اسبوعيه|weekly)/.test(norm) ? 'weekly'
+        : /(عند فتح|app open)/.test(norm) ? 'on_app_open'
+        : /(بعد التركيز|focus complete)/.test(norm) ? 'on_focus_complete'
+        : /(يدوي|manual|بضغطه)/.test(norm) ? 'manual'
+        : 'daily'
+      const actionType = /(تركيز|focus)/.test(norm) ? 'start_focus'
+        : /(مصروف|expense)/.test(norm) ? 'log_expense'
+        : /(اشعار|تنبيه|notify)/.test(norm) ? 'notify'
+        : 'create_task'
+      const cleanName = text
+        .replace(/(?:الساعة|الساعه)\s+\d{1,2}(?::\d{2})?/gi, ' ')
+        .replace(/(اعمل|ضيف|اضف|أضف|انشئ|أتمتة|اتمته|اوتوميشن|اوتيماشن|روتين|يومية|يوميه|يومي|أسبوعية|اسبوعيه|مهمة|مهمه|create|add|new|automation|routine|daily|weekly|task|at\s+\d{1,2}(:\d{2})?|\d{1,2}:\d{2})/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim() || (ar ? 'أتمتة يومية' : 'Daily Automation')
+      await run('create_automation', {
+        name: cleanName,
+        triggerKind,
+        time,
+        actionType,
+        actionTitle: cleanName,
+      })
+      sessionMemory.lastAutomationName = cleanName
+      return ar ? `تم إنشاء الأتمتة «${cleanName}» (${triggerKind === 'daily' ? `يومياً ${time}` : triggerKind}) ⚡` : `Created automation "${cleanName}" (${triggerKind}) ⚡`
+    }
+  }
+
+  // 4. Coding Drills / LeetCode Tracker
+  if (/(مساله|مسأله|ليت كود|leetcode|codeforces|coding problem)/.test(norm) && /(ضيف|اضف|سجل|add|log|create)/.test(norm)) {
+    const difficulty = /(صعب|صعبه|hard)/.test(norm) ? 'hard' : /(سهل|سهله|easy)/.test(norm) ? 'easy' : 'medium'
+    const patternMatch = /(?:نمط|pattern)\s+([a-zA-Z0-9\s\u0600-\u06FF]+?)(?:\s+(?:صعوبة|صعوبه|difficulty|easy|medium|hard)|$)/i.exec(text)
+    const pattern = patternMatch ? patternMatch[1].trim() : 'Algorithms'
+    const title = text
+      .replace(/(ضيف|اضف|أضف|سجل|مسألة|مسالة|مساله|برمجة|برمجه|ليت كود|صعوبة|صعوبه|سهل|سهلة|متوسط|صعب|صعبة|نمط|add|log|create|coding|problem|leetcode|difficulty|easy|medium|hard|pattern)/gi, ' ')
+      .replace(pattern, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || 'Algorithm Problem'
+    await run('add_coding_problem', { title, difficulty, pattern, solved: /(حللت|حليت|solved)/.test(norm) })
+    return ar ? `تم تسجيل مسألة «${title}» (${difficulty} · ${pattern}) في متتبع البرمجة 💻` : `Logged "${title}" (${difficulty} · ${pattern}) in Coding Drills 💻`
+  }
+
+  // 5. Permissions & Live Ringing Alarm Test
+  if (/(اذونات|اذن|صلاحيات|permissions?)/.test(norm) && /(فعل|اطلب|فحص|شيك|grant|request|check|enable)/.test(norm)) {
+    const request = /(فعل|اطلب|grant|request|enable)/.test(norm)
+    const out = await run('check_or_request_permissions', { request })
+    return out.status === 'done'
+      ? (ar ? `حالة أذونات التطبيق: ${out.record.summary} 🔔` : out.record.summary)
+      : null
+  }
+  if (/(جرب|اختبر|test)/.test(norm) && /(رنين|منبه|نغمه|alarm|ringtone)/.test(norm)) {
+    await run('test_alarm_ring', { label: ar ? 'تجربة منبه 4uLife' : '4uLife Alarm Test' })
+    return ar ? 'تم تشغيل شاشة رنين المنبه التجريبية الآن 🔔' : 'Live ringing alarm screen triggered 🔔'
+  }
+
+  // 6. Auto-plan my day
   if (/(خطط يومي|رتب يومي|رتب جدولي|نظم يومي|plan my day|auto schedule|schedule my tasks)/.test(norm)) {
     const out = await run('plan_my_day', { maxBlocks: 3 })
     if (out.status === 'done' && out.record.ok) {
@@ -316,7 +508,7 @@ async function runSingleLocalCommand(
     }
   }
 
-  // 3. Reschedule overdue tasks
+  // 7. Reschedule overdue tasks
   if (/(اجل|رحل|انقل|reschedule|move)/.test(norm) && /(متاخر|متاخره|القديمه|overdue)/.test(norm)) {
     const targetDate = parseNaturalDate(text, today) ?? today
     const out = await run('reschedule_overdue_tasks', { targetDate })
@@ -328,7 +520,7 @@ async function runSingleLocalCommand(
     }
   }
 
-  // 4. Budget & Expenses ("صرفت 150 مواصلات", "spent 80 coffee", "حدد الميزانية 4000")
+  // 8. Budget & Expenses
   if (/(ميزانيه|الميزانيه|budget)/.test(norm) && /\d+/.test(norm)) {
     const m = /(\d+(?:\.\d+)?)/.exec(norm)
     if (m) {
@@ -350,7 +542,7 @@ async function runSingleLocalCommand(
     }
   }
 
-  // 5. Flashcards ("ضيف بطاقة مراجعة: السؤال | الإجابة")
+  // 9. Flashcards
   if (/(بطاقه|بطاقة|فلاش كارد|flashcard)/.test(norm) && /(ضيف|اضف|اعمل|add|create|new)/.test(norm)) {
     const cleaned = text.replace(/^.*?(?:بطاقة|بطاقه|فلاش كارد|flashcard)\s*(?:مراجعة|مراجعه)?\s*[:：-]?\s*/i, '').trim()
     const parts = cleaned.split(/\s*(?:\||::|->|=>|الإجابة:|الاجابه:|answer:)\s*/i)
@@ -360,7 +552,7 @@ async function runSingleLocalCommand(
     }
   }
 
-  // 6. Theme / Workspace / CS Accent / Language switching
+  // 10. Theme / Workspace / CS Accent / Language switching
   if (/(ثيم|theme|شباب|حاسبات|حسابات|بنات|الحلم|دارك|ليلي|فاتح|dark|light|عربي|انجليزي|english|arabic|لون|accent|emerald|اخضر|cyan|سيان|violet|بنفسجي|amber|عنبر|ازرق|cobalt)/.test(norm)
       && /(حول|غير|شغل|فعل|لون|ثيم|switch|change|set|mode|theme|accent)/.test(norm)) {
     const patch: Record<string, unknown> = {}
@@ -382,7 +574,7 @@ async function runSingleLocalCommand(
     }
   }
 
-  // 7. Alarms (supports natural dates + natural times)
+  // 11. Alarms
   if (/(منبه|تنبيه|فكرني|alarm|remind)/.test(norm)) {
     const time = parseNaturalTime(text)
     if (time) {
@@ -392,13 +584,14 @@ async function runSingleLocalCommand(
         .replace(/\s+/g, ' ')
         .trim() || (ar ? 'منبه جديد' : 'New alarm')
       await run('create_alarm', { label, time, ...(date && date !== today ? { date } : {}), tone: 'alarm' })
+      sessionMemory.lastAlarmLabel = label
       return ar
         ? `تم ضبط المنبه «${label}» الساعة ${time}${date && date !== today ? ` (${date})` : ''} ✅`
         : `Alarm "${label}" set for ${time}${date && date !== today ? ` on ${date}` : ''} ✅`
     }
   }
 
-  // 8. Focus Timer + Ambient Sound
+  // 12. Focus Timer + Ambient Sound (including 40Hz Gamma)
   if (/(تركيز|مؤقت|بومودورو|focus|pomodoro|timer)/.test(norm) && !/(اشرح|يعني ايه|ايه هو|explain|what is)/.test(norm)) {
     if (/(وقف|ايقاف|pause|stop)/.test(norm)) {
       await run('control_focus_timer', { action: 'pause' })
@@ -410,15 +603,19 @@ async function runSingleLocalCommand(
     }
     const minMatch = /(\d{1,3})\s*(دقيقه|دقايق|دقائق|min|m\b)/.exec(norm)
     const minutes = minMatch ? Number(minMatch[1]) : undefined
-    const ambient = /(مطر|rain)/.test(norm) ? 'rain' : /(بني|ضوضاء|brown)/.test(norm) ? 'brown' : /(لوفي|دافئ|lofi)/.test(norm) ? 'lofi' : undefined
+    const ambient = /(جاما|40hz|gamma)/.test(norm) ? 'gamma40'
+      : /(مطر|rain)/.test(norm) ? 'rain'
+      : /(بني|ضوضاء|brown)/.test(norm) ? 'brown'
+      : /(لوفي|دافئ|lofi)/.test(norm) ? 'lofi'
+      : undefined
     await run('control_focus_timer', { action: 'start', kind: 'focus', minutes, ...(ambient ? { ambient } : {}) })
     await run('navigate_to', { route: '/focus' })
     return ar
-      ? `بدأنا جلسة تركيز${minutes ? ` لمدة ${minutes} دقيقة` : ''} 🎯`
-      : `Started focus session${minutes ? ` for ${minutes} min` : ''} 🎯`
+      ? `بدأنا جلسة تركيز${minutes ? ` لمدة ${minutes} دقيقة` : ''}${ambient === 'gamma40' ? ' مع تردد 40Hz Gamma' : ''} 🎯`
+      : `Started focus session${minutes ? ` for ${minutes} min` : ''}${ambient === 'gamma40' ? ' with 40Hz Gamma' : ''} 🎯`
   }
 
-  // 9. Create task (with natural date + natural time + priority)
+  // 13. Create task
   if (/(مهمه|تاسك|task|todo)/.test(norm) && /(ضيف|اضف|اعمل|جديده|جديد|add|create|new)/.test(norm)) {
     const dueTime = parseNaturalTime(text) ?? ''
     const dueDate = parseNaturalDate(text, today) ?? today
@@ -428,12 +625,13 @@ async function runSingleLocalCommand(
       .replace(/\s+/g, ' ')
       .trim() || (ar ? 'مهمة جديدة' : 'New task')
     await run('create_task', { title, dueDate, dueTime, priority })
+    sessionMemory.lastTaskTitle = title
     return ar
       ? `تمت إضافة المهمة «${title}» (${dueDate}${dueTime ? ` · ${dueTime}` : ''}) ✅`
       : `Task "${title}" added (${dueDate}${dueTime ? ` · ${dueTime}` : ''}) ✅`
   }
 
-  // 10. Complete task
+  // 14. Complete task
   if (/(خلصت|اتمم|انهيت|complete|finish|done)/.test(norm) && /(مهمه|تاسك|task)/.test(norm)) {
     const query = text.replace(/(خلصت|اتمم|أتمم|انهيت|أنهيت|مهمة|مهمه|تاسك|complete|finish|done|task)/gi, ' ').trim()
     if (query) {
@@ -444,7 +642,7 @@ async function runSingleLocalCommand(
     }
   }
 
-  // 11. Quick note / habit
+  // 15. Quick note / habit
   if (/(ملاحظه|نوت|كود|note|snippet)/.test(norm) && /(ضيف|احفظ|سجل|save|add|create)/.test(norm)) {
     const body = text.replace(/(ضيف|احفظ|سجل|ملاحظة|ملاحظه|نوت|كود|save|add|create|note|snippet)/gi, ' ').trim()
     await run('create_quick_note', { title: body.slice(0, 40) || 'Note', body })
@@ -459,7 +657,7 @@ async function runSingleLocalCommand(
     }
   }
 
-  // 12. Calculator / Base converter
+  // 16. Calculator / Base converter
   if (/(احسب|حاسبه|حول|calc|compute|convert|hex|bin|binary|oct)/.test(norm)) {
     const baseNum = /\b(0x[0-9a-f]+|0b[01]+|\d+)\b/i.exec(text)
     if (/(hex|bin|binary|oct|باينري|ثنائي|سادس عشر|هيكس)/.test(norm) && baseNum) {
@@ -475,7 +673,7 @@ async function runSingleLocalCommand(
     }
   }
 
-  // 13. Notifications read/clear
+  // 17. Notifications read/clear
   if (/(اشعارات|notifications)/.test(norm) && /(اقرا|مقروء|read|امسح|مسح|clear)/.test(norm)) {
     const isClear = /(امسح|مسح|clear|حذف)/.test(norm)
     await run('manage_notifications', { action: isClear ? 'clear_all' : 'mark_all_read' })
@@ -484,12 +682,14 @@ async function runSingleLocalCommand(
       : (ar ? 'تم تعليم كل الإشعارات كمقروءة ✅' : 'Marked all notifications as read ✅')
   }
 
-  // 14. Navigation
+  // 18. Navigation
   const routeMap: Array<[RegExp, string, string]> = [
-    [/(ادوات|tools|حاسبه|gpa|فلاش|بطاقات|ميزانيه|cheatsheet)/, '/tools', ar ? 'مركز الأدوات' : 'Tools Hub'],
+    [/(كورس|كورسات|courses)/, '/courses', ar ? 'مركز الكورسات' : 'Courses Hub'],
+    [/(اتمته|اوتوميشن|اوتيماشن|روتين|automations)/, '/automations', ar ? 'الأتمتة والروتينات' : 'Automations'],
+    [/(ادوات|tools|حاسبه|gpa|فلاش|بطاقات|ميزانيه|cheatsheet|markdown|cron)/, '/tools', ar ? 'مركز الأدوات' : 'Tools Hub'],
     [/(مرسم|سبوره|رسم|studio|canvas|whiteboard)/, '/studio', ar ? 'المرسم / السبورة' : 'Studio'],
     [/(ادمن|تحكم|admin)/, '/admin', ar ? 'لوحة الأدمن' : 'Admin Console'],
-    [/(اعدادات|settings)/, '/settings', ar ? 'الإعدادات' : 'Settings'],
+    [/(اعدادات|settings|نغمات|اذونات)/, '/settings', ar ? 'الإعدادات' : 'Settings'],
     [/(اشعارات|notifications)/, '/notifications', ar ? 'الإشعارات' : 'Notifications'],
     [/(جدول|schedule)/, '/schedule', ar ? 'الجدول' : 'Schedule'],
     [/(تقويم|calendar)/, '/calendar', ar ? 'التقويم' : 'Calendar'],
@@ -507,7 +707,7 @@ async function runSingleLocalCommand(
     }
   }
 
-  // 15. Built-in CS / Software Engineering / Study Knowledge Base Q&A
+  // 19. Built-in CS / Software Engineering / Study Knowledge Base Q&A
   const kb = lookupCsKnowledge(text, ar ? 'ar' : 'en')
   if (kb) {
     await run('lookup_cs_knowledge', { query: text })
@@ -533,7 +733,6 @@ async function runLocalCommandTurn(
     return res
   }
 
-  // Support compound multi-action commands in one message!
   const segments = splitCompoundCommands(text)
   const replies: string[] = []
   for (const seg of segments) {
@@ -546,7 +745,6 @@ async function runLocalCommandTurn(
     return { reply: replies.join('\n\n'), actions, pending }
   }
 
-  // Fallback: Live summary + upgraded command showcase
   const summaryOutcome = await run('get_app_summary', {})
   const data = summaryOutcome.status === 'done' ? (summaryOutcome.record.data as {
     openTasks?: Array<{ title: string; dueDate: string }>
@@ -556,20 +754,22 @@ async function runLocalCommandTurn(
   const openCount = data?.openTasks?.length ?? 0
   const activeAlarms = (data?.alarms ?? []).filter((a) => a.enabled).length
   const unread = data?.unreadNotifications ?? 0
+  const coursesCount = (getState().settings.courses ?? []).length
+  const autoCount = (getState().settings.automations ?? []).length
 
   if (ar) {
     return {
       reply: [
-        `ملخص وضعك الآن: ${openCount} مهام مفتوحة · ${activeAlarms} منبهات نشطة · ${unread} إشعارات غير مقروءة.`,
+        `ملخص وضعك الآن: ${openCount} مهام مفتوحة · ${coursesCount} كورسات · ${autoCount} أتمتة · ${activeAlarms} منبهات نشطة · ${unread} إشعارات غير مقروءة.`,
         '',
-        'تقدر تطلب مني أوامر مركّبة أو أسئلة تقنية مباشرة، زي:',
+        'جرب تقولي أوامر مباشرة زي:',
+        '• «ضيف كورس CS50 على YouTube دروس: Week 1, Week 2, Week 3»',
+        '• «اعمل أتمتة يومية الساعة 9 مهمة حل مسألتين خوارزميات»',
         '• «حلل أدائي وإنتاجيتي» أو «خطط يومي تلقائياً»',
-        '• «حول لثيم حاسبات ولون أخضر واضف مهمة مراجعة OS بكرة الساعة 8 ونص بالليل»',
-        '• «صرفت 150 مواصلات» أو «حدد الميزانية 4000»',
-        '• «اشرحلي الفرق بين BFS و DFS» أو «ايه هي مبادئ SOLID»',
-        '• «أجّل المهام المتأخرة لليوم» أو «احسب 2^10 + 0xFF»',
+        '• «جرّب رنين المنبه» أو «فعّل الأذونات»',
+        '• «اشرحلي الفرق بين BFS و DFS» أو «ابدأ تركيز 45 دقيقة جاما»',
         '',
-        'وللمحادثات الحرة والبرمجة العميقة، أضف مفتاح Gemini أو OpenAI من أيقونة ⚙️ فوق.',
+        'وللمحادثات الحرة والبرمجة المفتوحة بدون حدود: اربط **Groq (مجاني فائق السرعة)** أو **Gemini** أو **OpenRouter (DeepSeek R1 مجاني)** أو **Ollama محلياً** من ⚙️ فوق!',
       ].join('\n'),
       actions,
       pending,
@@ -578,16 +778,16 @@ async function runLocalCommandTurn(
 
   return {
     reply: [
-      `Live status: ${openCount} open tasks · ${activeAlarms} active alarms · ${unread} unread notifications.`,
+      `Live status: ${openCount} open tasks · ${coursesCount} courses · ${autoCount} automations · ${activeAlarms} active alarms · ${unread} unread notices.`,
       '',
-      'Try compound actions or CS questions right here:',
+      'Try direct actions right now:',
+      '• "Add course CS50 on YouTube lessons: Week 1, Week 2, Week 3"',
+      '• "Create daily automation at 09:00 task Solve 2 LeetCode problems"',
       '• "Analyze my productivity" or "Plan my day automatically"',
-      '• "Switch to CS emerald dark theme and add urgent task OS revision tomorrow at 8:30 pm"',
-      '• "Spent 150 transport" or "Set budget 4000"',
-      '• "Explain BFS vs DFS" or "What is ACID in databases?"',
-      '• "Reschedule overdue tasks to today" or "Convert 255 to hex & binary"',
+      '• "Test alarm ring" or "Check permissions"',
+      '• "Explain BFS vs DFS" or "Start focus 45 min gamma"',
       '',
-      'For deep open-ended reasoning, add your Gemini or OpenAI API key via ⚙️ above.',
+      'For unlimited open-ended chat & coding, pick free **Groq**, **Gemini**, **OpenRouter (DeepSeek R1)**, or **Local Ollama** via ⚙️ above!',
     ].join('\n'),
     actions,
     pending,

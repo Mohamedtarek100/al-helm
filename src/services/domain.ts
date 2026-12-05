@@ -8,7 +8,11 @@
 
 import type {
   AppData,
+  AutomationRule,
+  CodingProblemItem,
+  CourseItem,
   CsAccentPreset,
+  CustomAlarmTone,
   DrawingChallenge,
   ExpenseItem,
   FlashcardItem,
@@ -127,6 +131,10 @@ export const defaultSettings: Settings = {
   flashcards: [],
   expenses: [],
   monthlyBudget: 0,
+  customTones: [],
+  courses: [],
+  automations: [],
+  codingProblems: [],
   notificationsOptIn: false,
   storage: 'local',
 }
@@ -243,7 +251,7 @@ export function hydrateReminders(stored: Settings['reminders'] | undefined | nul
       ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
       : template?.time ?? null
     if (!validTime) continue
-    const tone = typeof item.tone === 'string' && VALID_REMINDER_TONES.has(item.tone as ReminderTone)
+    const tone = typeof item.tone === 'string' && (VALID_REMINDER_TONES.has(item.tone as ReminderTone) || /^custom:[a-zA-Z0-9_-]{2,64}$/.test(item.tone))
       ? (item.tone as ReminderTone)
       : undefined
     const date = typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date.trim())
@@ -339,6 +347,102 @@ function hydrateExpenses(stored: unknown): ExpenseItem[] {
     }))
 }
 
+function hydrateCustomTones(stored: unknown): CustomAlarmTone[] {
+  if (!Array.isArray(stored)) return []
+  return stored
+    .filter((item): item is CustomAlarmTone => Boolean(item) && typeof item === 'object'
+      && typeof (item as CustomAlarmTone).id === 'string'
+      && typeof (item as CustomAlarmTone).name === 'string'
+      && Boolean((item as CustomAlarmTone).name.trim()))
+    .map((item) => ({
+      id: item.id.trim().slice(0, 64),
+      name: item.name.trim().slice(0, 80),
+      mime: typeof item.mime === 'string' ? item.mime.slice(0, 64) : 'audio/mpeg',
+      size: Number.isFinite(Number(item.size)) ? Math.max(0, Math.round(Number(item.size))) : 0,
+      createdAt: typeof item.createdAt === 'string' ? item.createdAt : nowIso(),
+    }))
+}
+
+function hydrateCourses(stored: unknown): CourseItem[] {
+  if (!Array.isArray(stored)) return []
+  return stored
+    .filter((item): item is CourseItem => Boolean(item) && typeof item === 'object'
+      && typeof (item as CourseItem).id === 'string'
+      && typeof (item as CourseItem).title === 'string'
+      && Boolean((item as CourseItem).title.trim()))
+    .map((item) => ({
+      id: item.id,
+      title: item.title.trim().slice(0, 120),
+      platform: typeof item.platform === 'string' && item.platform.trim() ? item.platform.trim().slice(0, 48) : 'Online',
+      instructor: typeof item.instructor === 'string' ? item.instructor.trim().slice(0, 80) : '',
+      url: typeof item.url === 'string' ? item.url.trim().slice(0, 400) : '',
+      track: typeof item.track === 'string' && item.track.trim() ? item.track.trim().slice(0, 48) : 'CS Core',
+      status: item.status === 'planned' || item.status === 'completed' ? item.status : 'active',
+      notes: typeof item.notes === 'string' ? item.notes.slice(0, 2000) : '',
+      lessons: Array.isArray(item.lessons)
+        ? item.lessons
+            .filter((l): l is CourseItem['lessons'][number] => Boolean(l) && typeof l === 'object' && typeof l.id === 'string' && typeof l.title === 'string' && Boolean(l.title.trim()))
+            .map((l) => ({
+              id: l.id,
+              title: l.title.trim().slice(0, 140),
+              completed: l.completed === true,
+              ...(Number.isFinite(Number(l.durationMinutes)) && Number(l.durationMinutes) > 0 ? { durationMinutes: Math.round(Number(l.durationMinutes)) } : {}),
+            }))
+        : [],
+      createdAt: typeof item.createdAt === 'string' ? item.createdAt : nowIso(),
+      updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : nowIso(),
+    }))
+}
+
+const VALID_TRIGGER_KINDS = new Set(['daily', 'weekly', 'interval', 'on_focus_complete', 'on_task_complete', 'on_app_open', 'manual'])
+
+function hydrateAutomations(stored: unknown): AutomationRule[] {
+  if (!Array.isArray(stored)) return []
+  return stored
+    .filter((item): item is AutomationRule => Boolean(item) && typeof item === 'object'
+      && typeof (item as AutomationRule).id === 'string'
+      && typeof (item as AutomationRule).name === 'string'
+      && Boolean((item as AutomationRule).name.trim())
+      && Boolean((item as AutomationRule).trigger)
+      && VALID_TRIGGER_KINDS.has((item as AutomationRule).trigger.kind))
+    .map((item) => ({
+      id: item.id,
+      name: item.name.trim().slice(0, 100),
+      enabled: item.enabled !== false,
+      trigger: {
+        kind: item.trigger.kind,
+        ...(typeof item.trigger.time === 'string' && /^\d{2}:\d{2}$/.test(item.trigger.time) ? { time: item.trigger.time } : {}),
+        ...(Array.isArray(item.trigger.weekdays) ? { weekdays: item.trigger.weekdays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) } : {}),
+        ...(Number.isFinite(Number(item.trigger.intervalHours)) && Number(item.trigger.intervalHours) > 0 ? { intervalHours: Math.min(168, Math.max(1, Math.round(Number(item.trigger.intervalHours)))) } : {}),
+      },
+      actions: Array.isArray(item.actions) ? item.actions.filter((a) => Boolean(a) && typeof a === 'object' && typeof a.type === 'string') : [],
+      lastRunAt: typeof item.lastRunAt === 'string' ? item.lastRunAt : null,
+      runCount: Number.isFinite(Number(item.runCount)) ? Math.max(0, Math.round(Number(item.runCount))) : 0,
+      createdAt: typeof item.createdAt === 'string' ? item.createdAt : nowIso(),
+    }))
+}
+
+function hydrateCodingProblems(stored: unknown): CodingProblemItem[] {
+  if (!Array.isArray(stored)) return []
+  return stored
+    .filter((item): item is CodingProblemItem => Boolean(item) && typeof item === 'object'
+      && typeof (item as CodingProblemItem).id === 'string'
+      && typeof (item as CodingProblemItem).title === 'string'
+      && Boolean((item as CodingProblemItem).title.trim()))
+    .map((item) => ({
+      id: item.id,
+      title: item.title.trim().slice(0, 120),
+      platform: typeof item.platform === 'string' && item.platform.trim() ? item.platform.trim().slice(0, 40) : 'LeetCode',
+      difficulty: item.difficulty === 'easy' || item.difficulty === 'hard' ? item.difficulty : 'medium',
+      pattern: typeof item.pattern === 'string' ? item.pattern.trim().slice(0, 48) : 'General',
+      complexity: typeof item.complexity === 'string' ? item.complexity.trim().slice(0, 48) : '',
+      solved: item.solved === true,
+      notes: typeof item.notes === 'string' ? item.notes.slice(0, 1500) : '',
+      url: typeof item.url === 'string' ? item.url.trim().slice(0, 400) : '',
+      updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : nowIso(),
+    }))
+}
+
 /** Defaults for a task field that older records (or partial cloud rows) lack. */
 export function hydrateTask<T extends { priority?: unknown; category?: unknown; estimatedMinutes?: unknown; dueTime?: unknown }>(task: T): T {
   // A null/garbage entry from a corrupted snapshot must never crash startup:
@@ -420,6 +524,10 @@ export function hydrateData(stored: Partial<AppData> | null): AppData {
       monthlyBudget: Number.isFinite(Number(stored.settings?.monthlyBudget)) && Number(stored.settings?.monthlyBudget) >= 0
         ? Number(stored.settings?.monthlyBudget)
         : 0,
+      customTones: hydrateCustomTones(stored.settings?.customTones),
+      courses: hydrateCourses(stored.settings?.courses),
+      automations: hydrateAutomations(stored.settings?.automations),
+      codingProblems: hydrateCodingProblems(stored.settings?.codingProblems),
     },
     subjects: (stored.subjects ?? base.subjects).map((subject) => {
       // `name_key` is derived and owned by the database. It is stripped here so

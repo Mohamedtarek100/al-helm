@@ -71,6 +71,78 @@ export interface HabitItem {
   createdAt: string
 }
 
+export interface CustomAlarmTone {
+  id: Id
+  name: string
+  mime: string
+  size: number
+  createdAt: string
+}
+
+export interface CourseLesson {
+  id: Id
+  title: string
+  completed: boolean
+  durationMinutes?: number
+}
+
+export interface CourseItem {
+  id: Id
+  title: string
+  platform: string
+  instructor: string
+  url: string
+  track: string
+  status: 'active' | 'planned' | 'completed'
+  notes: string
+  lessons: CourseLesson[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AutomationTrigger {
+  kind: 'daily' | 'weekly' | 'interval' | 'on_focus_complete' | 'on_task_complete' | 'on_app_open' | 'manual'
+  /** HH:mm for daily / weekly triggers */
+  time?: string
+  /** 0..6 (Sun..Sat) for weekly triggers */
+  weekdays?: number[]
+  /** Hours between runs for interval triggers */
+  intervalHours?: number
+}
+
+export type AutomationAction =
+  | { type: 'create_task'; title: string; priority?: TaskPriority; estimatedMinutes?: number }
+  | { type: 'start_focus'; minutes?: number; ambient?: 'off' | 'rain' | 'brown' | 'lofi' | 'gamma40' }
+  | { type: 'toggle_habit'; title: string }
+  | { type: 'notify'; title: string; body: string }
+  | { type: 'switch_theme'; workspaceTheme?: WorkspaceTheme; theme?: ThemePreference; csAccent?: CsAccentPreset }
+  | { type: 'log_expense'; amount: number; category: string; note?: string }
+  | { type: 'create_journal'; title: string; body: string }
+
+export interface AutomationRule {
+  id: Id
+  name: string
+  enabled: boolean
+  trigger: AutomationTrigger
+  actions: AutomationAction[]
+  lastRunAt: string | null
+  runCount: number
+  createdAt: string
+}
+
+export interface CodingProblemItem {
+  id: Id
+  title: string
+  platform: string
+  difficulty: 'easy' | 'medium' | 'hard'
+  pattern: string
+  complexity: string
+  solved: boolean
+  notes: string
+  url: string
+  updatedAt: string
+}
+
 export interface Profile {
   displayName: string
   /** Optional short self-description shown on the dream board. */
@@ -107,7 +179,7 @@ export interface ReminderPreference {
  * audio is bundled or redistributed — the licensing question does not arise.
  * `default` uses whatever tone the user selected in Android settings.
  */
-export type ReminderTone = 'default' | 'chime' | 'bell' | 'alarm' | 'notification'
+export type ReminderTone = 'default' | 'chime' | 'bell' | 'alarm' | 'notification' | `custom:${string}`
 
 export interface Settings {
   theme: ThemePreference
@@ -139,6 +211,14 @@ export interface Settings {
   expenses?: ExpenseItem[]
   /** Optional monthly spending budget target (0 = unset). */
   monthlyBudget?: number
+  /** Optional metadata for user-uploaded custom alarm ringtones (audio blob stored in IndexedDB). */
+  customTones?: CustomAlarmTone[]
+  /** Optional Courses & Learning Hub records. */
+  courses?: CourseItem[]
+  /** Optional recurring Automation rules & workflows. */
+  automations?: AutomationRule[]
+  /** Optional Coding Drills / LeetCode tracker records. */
+  codingProblems?: CodingProblemItem[]
   /** Whether these preferences currently live locally or in the cloud. */
   storage: 'local' | 'cloud'
 }

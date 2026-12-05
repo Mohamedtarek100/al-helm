@@ -1,31 +1,51 @@
 import { todayKey } from './date'
 import {
+  addCourseLesson,
   clearNotifications,
   createAlarm,
+  createAutomation,
+  createCodingProblem,
+  createCourse,
   createExam,
   createExpense,
   createFlashcard,
   createGoal,
   createHabit,
   createJournalEntry,
+  createLetter,
   createQuickNote,
   createSession,
   createSubject,
   createTask,
   deleteAlarm,
+  deleteAutomation,
+  deleteCourse,
+  deleteExam,
+  deleteExpense,
+  deleteQuickNote,
+  deleteSession,
+  deleteSubject,
   deleteTask,
   getState,
   markAllNotificationsRead,
+  setGoalCompleted,
   setMonthlyBudget,
   setTaskCompleted,
+  toggleAutomation,
+  toggleCodingProblemSolved,
+  toggleCourseLesson,
   toggleHabitDate,
   updateAlarm,
+  updateCourse,
   updateProfile,
   updateSettings,
   updateTask,
 } from './store'
 import { computeProductivityAnalytics } from './analytics'
 import { lookupCsKnowledge } from './aiKnowledge'
+import { runAutomationRule } from './automations'
+import { getPermissionsSnapshot, requestAllCorePermissions } from './permissions'
+import { triggerAlarmRinging } from '../components/AlarmRingingModal'
 import { syncReminders } from './reminders'
 import {
   getFocusSnapshot,
@@ -249,7 +269,7 @@ export const AI_TOOL_DEFS: AgentToolDef[] = [
         action: { type: 'string', description: 'Timer action', enum: ['start', 'pause', 'reset'] },
         kind: { type: 'string', description: 'Mode', enum: ['focus', 'shortBreak', 'longBreak'] },
         minutes: { type: 'number', description: 'Optional duration in minutes (1..120)' },
-        ambient: { type: 'string', description: 'Optional ambient focus sound', enum: ['off', 'rain', 'brown', 'lofi'] },
+        ambient: { type: 'string', description: 'Optional ambient focus sound', enum: ['off', 'rain', 'brown', 'lofi', 'gamma40'] },
       },
       required: ['action'],
     },
@@ -423,6 +443,170 @@ export const AI_TOOL_DEFS: AgentToolDef[] = [
     },
   },
   {
+    name: 'list_courses',
+    description: 'List all courses in the Courses Hub with progress percentages and next unfinished lesson.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'create_course',
+    description: 'Add a new course to the Courses Hub with optional syllabus lessons separated by newlines or commas.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Course title' },
+        platform: { type: 'string', description: 'Platform (YouTube, Coursera, Udemy, University, MIT OCW, Other)' },
+        instructor: { type: 'string', description: 'Instructor name' },
+        track: { type: 'string', description: 'Track (CS Core, Web Dev, Backend & DB, AI & ML, Mobile, Systems & OS)' },
+        url: { type: 'string', description: 'Optional course URL' },
+        lessons: { type: 'string', description: 'Optional lessons separated by newlines or commas' },
+        notes: { type: 'string', description: 'Optional notes' },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'manage_course_lesson',
+    description: 'Add a lesson to a course OR mark a lesson completed/incomplete, matched by course name.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', description: 'add or toggle', enum: ['add', 'toggle'] },
+        courseQuery: { type: 'string', description: 'Course title or id' },
+        lessonTitle: { type: 'string', description: 'Lesson title (to add or match)' },
+      },
+      required: ['action', 'courseQuery', 'lessonTitle'],
+    },
+  },
+  {
+    name: 'delete_course',
+    description: 'Delete a course from Courses Hub (requires confirmation).',
+    sensitive: true,
+    parameters: {
+      type: 'object',
+      properties: { query: { type: 'string', description: 'Course title or id' } },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'list_automations',
+    description: 'List all recurring automation rules and 1-click routines.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'create_automation',
+    description: 'Create a recurring automation rule (daily, weekly, interval, on_focus_complete, on_task_complete, on_app_open, or manual).',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Automation name' },
+        triggerKind: { type: 'string', description: 'Trigger type', enum: ['daily', 'weekly', 'interval', 'on_focus_complete', 'on_task_complete', 'on_app_open', 'manual'] },
+        time: { type: 'string', description: 'HH:mm time for daily/weekly trigger' },
+        actionType: { type: 'string', description: 'Action type', enum: ['create_task', 'start_focus', 'toggle_habit', 'notify', 'switch_theme', 'log_expense', 'create_journal'] },
+        actionTitle: { type: 'string', description: 'Title / habit / note for the action' },
+        actionMinutes: { type: 'number', description: 'Duration in minutes (for task or focus)' },
+        actionAmount: { type: 'number', description: 'Amount (for log_expense)' },
+      },
+      required: ['name', 'triggerKind', 'actionType'],
+    },
+  },
+  {
+    name: 'run_or_toggle_automation',
+    description: 'Run an automation immediately or enable/disable it by name or id.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Automation name or id' },
+        mode: { type: 'string', description: 'run_now, enable, or disable', enum: ['run_now', 'enable', 'disable'] },
+      },
+      required: ['query', 'mode'],
+    },
+  },
+  {
+    name: 'delete_automation',
+    description: 'Delete an automation rule (requires confirmation).',
+    sensitive: true,
+    parameters: {
+      type: 'object',
+      properties: { query: { type: 'string', description: 'Automation name or id' } },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'add_coding_problem',
+    description: 'Log a coding / algorithm drill (e.g. LeetCode, Codeforces) in the Coding Drills tracker.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Problem title' },
+        platform: { type: 'string', description: 'LeetCode, Codeforces, HackerRank, etc.' },
+        difficulty: { type: 'string', description: 'easy, medium, or hard', enum: ['easy', 'medium', 'hard'] },
+        pattern: { type: 'string', description: 'Algorithmic pattern (Two Pointers, DP, Graph, Sliding Window, HashMap, etc.)' },
+        complexity: { type: 'string', description: 'Time/Space complexity (e.g. O(n) / O(1))' },
+        solved: { type: 'boolean', description: 'Whether already solved' },
+        notes: { type: 'string', description: 'Optional intuition notes' },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'create_future_letter',
+    description: 'Write a Future Milestone / Future Letter to open on a future date.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Letter title' },
+        body: { type: 'string', description: 'Letter body' },
+        openOn: { type: 'string', description: 'YYYY-MM-DD future date to open' },
+      },
+      required: ['title', 'body'],
+    },
+  },
+  {
+    name: 'complete_goal',
+    description: 'Mark a personal/technical goal as completed or open by title or id.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Goal title or id' },
+        completed: { type: 'boolean', description: 'true to complete' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'check_or_request_permissions',
+    description: 'Inspect or request device permissions for Notifications, Exact Alarms, and Microphone.',
+    parameters: {
+      type: 'object',
+      properties: {
+        request: { type: 'boolean', description: 'true to actively trigger system permission prompts' },
+      },
+    },
+  },
+  {
+    name: 'test_alarm_ring',
+    description: 'Trigger the live Ringing Alarm preview modal immediately using a chosen built-in or custom ringtone.',
+    parameters: {
+      type: 'object',
+      properties: {
+        label: { type: 'string', description: 'Preview alarm label' },
+      },
+    },
+  },
+  {
+    name: 'delete_entity',
+    description: 'Delete a subject, schedule session, exam, quick note, or expense by title/note query (requires confirmation).',
+    sensitive: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        entityType: { type: 'string', description: 'Entity kind', enum: ['subject', 'session', 'exam', 'quick_note', 'expense'] },
+        query: { type: 'string', description: 'Title, name, or id substring' },
+      },
+      required: ['entityType', 'query'],
+    },
+  },
+  {
     name: 'navigate_to',
     description: 'Open any screen in the app.',
     parameters: {
@@ -431,7 +615,7 @@ export const AI_TOOL_DEFS: AgentToolDef[] = [
         route: {
           type: 'string',
           description: 'Route path',
-          enum: ['/', '/tasks', '/schedule', '/calendar', '/focus', '/studio', '/tools', '/progress', '/review', '/exams', '/notifications', '/settings', '/admin'],
+          enum: ['/', '/tasks', '/schedule', '/calendar', '/focus', '/courses', '/automations', '/studio', '/tools', '/progress', '/review', '/exams', '/notifications', '/settings', '/admin'],
         },
       },
       required: ['route'],
@@ -522,6 +706,10 @@ export function buildCompactContext(): string {
       habits: (s.settings.habits ?? []).length,
       flashcards: (s.settings.flashcards ?? []).length,
       expenses: (s.settings.expenses ?? []).length,
+      courses: (s.settings.courses ?? []).length,
+      automations: (s.settings.automations ?? []).length,
+      codingProblems: (s.settings.codingProblems ?? []).length,
+      customTones: (s.settings.customTones ?? []).length,
       unreadNotifications: s.notifications.filter((n) => !n.read).length,
     },
     focusTimer: { running: focus.running, kind: focus.kind, remainingSeconds: focus.remaining },
@@ -702,7 +890,8 @@ export async function executeAgentTool(
       case 'create_alarm': {
         const label = String(args.label ?? '').trim()
         const time = String(args.time ?? '').trim()
-        const tone = (['default', 'chime', 'bell', 'alarm', 'notification'].includes(String(args.tone)) ? String(args.tone) : 'alarm') as ReminderTone
+        const rawTone = String(args.tone ?? 'alarm')
+        const tone = (['default', 'chime', 'bell', 'alarm', 'notification'].includes(rawTone) || rawTone.startsWith('custom:') ? rawTone : 'alarm') as ReminderTone
         const date = typeof args.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.date) ? args.date : null
         const created = await createAlarm({ label, time, date, tone, enabled: true })
         await syncReminders(getState().settings.reminders).catch(() => undefined)
@@ -730,7 +919,7 @@ export async function executeAgentTool(
         const action = String(args.action ?? 'start')
         const kind = (['focus', 'shortBreak', 'longBreak'].includes(String(args.kind)) ? String(args.kind) : undefined) as FocusKind | undefined
         const minutes = Number(args.minutes) > 0 ? Math.min(120, Math.round(Number(args.minutes))) : undefined
-        if (typeof args.ambient === 'string' && ['off', 'rain', 'brown', 'lofi'].includes(args.ambient)) {
+        if (typeof args.ambient === 'string' && ['off', 'rain', 'brown', 'lofi', 'gamma40'].includes(args.ambient)) {
           setFocusAmbient(args.ambient as AmbientKind)
         }
         if (action === 'start') startFocusTimer({ kind, minutes })
@@ -1058,6 +1247,221 @@ export async function executeAgentTool(
             },
           },
         }
+      }
+
+      case 'list_courses': {
+        const list = getState().settings.courses ?? []
+        const summary = list.map((c) => {
+          const done = c.lessons.filter((l) => l.completed).length
+          return {
+            id: c.id,
+            title: c.title,
+            platform: c.platform,
+            status: c.status,
+            progress: `${done}/${c.lessons.length}`,
+            nextLesson: c.lessons.find((l) => !l.completed)?.title ?? null,
+          }
+        })
+        return { status: 'done', record: { tool: name, ok: true, summary: `Found ${list.length} course(s)`, data: summary } }
+      }
+
+      case 'create_course': {
+        const lessons = typeof args.lessons === 'string'
+          ? args.lessons.split(/[\n,،]+/).map((s) => s.trim()).filter(Boolean)
+          : []
+        const created = await createCourse({
+          title: String(args.title ?? ''),
+          platform: typeof args.platform === 'string' ? args.platform : 'Online',
+          instructor: typeof args.instructor === 'string' ? args.instructor : '',
+          track: typeof args.track === 'string' ? args.track : 'CS Core',
+          url: typeof args.url === 'string' ? args.url : '',
+          notes: typeof args.notes === 'string' ? args.notes : '',
+          lessons,
+        })
+        return { status: 'done', record: { tool: name, ok: true, summary: `Added course "${created.title}" (${created.lessons.length} lessons)`, data: created } }
+      }
+
+      case 'manage_course_lesson': {
+        const cq = String(args.courseQuery ?? '').trim().toLowerCase()
+        const lt = String(args.lessonTitle ?? '').trim()
+        const course = (getState().settings.courses ?? []).find((c) => c.id === args.courseQuery || c.title.toLowerCase().includes(cq))
+        if (!course) throw new Error(`Course not found: ${String(args.courseQuery ?? '')}`)
+        if (args.action === 'add') {
+          const added = await addCourseLesson(course.id, lt)
+          if (!added) throw new Error('Lesson title is required.')
+          return { status: 'done', record: { tool: name, ok: true, summary: `Added lesson "${added.title}" to "${course.title}"` } }
+        }
+        const lesson = course.lessons.find((l) => l.title.toLowerCase().includes(lt.toLowerCase()))
+        if (!lesson) throw new Error(`Lesson not found in "${course.title}": ${lt}`)
+        const nowDone = await toggleCourseLesson(course.id, lesson.id)
+        return { status: 'done', record: { tool: name, ok: true, summary: `${nowDone ? 'Completed' : 'Reopened'} "${lesson.title}" in "${course.title}"` } }
+      }
+
+      case 'delete_course': {
+        const q = String(args.query ?? '').trim().toLowerCase()
+        const course = (getState().settings.courses ?? []).find((c) => c.id === args.query || c.title.toLowerCase().includes(q))
+        if (!course) throw new Error(`Course not found: ${String(args.query ?? '')}`)
+        await deleteCourse(course.id)
+        return { status: 'done', record: { tool: name, ok: true, summary: `Deleted course "${course.title}"` } }
+      }
+
+      case 'list_automations': {
+        const rules = getState().settings.automations ?? []
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Found ${rules.length} automation rule(s)`,
+            data: rules.map((r) => ({ id: r.id, name: r.name, enabled: r.enabled, trigger: r.trigger, runCount: r.runCount })),
+          },
+        }
+      }
+
+      case 'create_automation': {
+        const triggerKind = String(args.triggerKind ?? 'daily') as 'daily' | 'weekly' | 'interval' | 'on_focus_complete' | 'on_task_complete' | 'on_app_open' | 'manual'
+        const actionType = String(args.actionType ?? 'create_task')
+        const actionTitle = String(args.actionTitle ?? args.name ?? 'Automated action').trim()
+        const minutes = Number(args.actionMinutes) > 0 ? Number(args.actionMinutes) : 30
+        const amount = Number(args.actionAmount) > 0 ? Number(args.actionAmount) : 100
+        let action: Parameters<typeof createAutomation>[0]['actions'][number]
+        switch (actionType) {
+          case 'start_focus': action = { type: 'start_focus', minutes, ambient: 'gamma40' }; break
+          case 'toggle_habit': action = { type: 'toggle_habit', title: actionTitle }; break
+          case 'notify': action = { type: 'notify', title: actionTitle, body: actionTitle }; break
+          case 'switch_theme': action = { type: 'switch_theme', workspaceTheme: 'cs', theme: 'dark' }; break
+          case 'log_expense': action = { type: 'log_expense', amount, category: 'Subscriptions', note: actionTitle }; break
+          case 'create_journal': action = { type: 'create_journal', title: actionTitle, body: actionTitle }; break
+          default: action = { type: 'create_task', title: actionTitle, priority: 'high', estimatedMinutes: minutes }
+        }
+        const created = await createAutomation({
+          name: String(args.name ?? actionTitle),
+          trigger: {
+            kind: triggerKind,
+            ...(typeof args.time === 'string' && /^\d{2}:\d{2}$/.test(args.time) ? { time: args.time } : triggerKind === 'daily' || triggerKind === 'weekly' ? { time: '09:00' } : {}),
+            ...(triggerKind === 'weekly' ? { weekdays: [0, 2, 4] } : {}),
+            ...(triggerKind === 'interval' ? { intervalHours: 6 } : {}),
+          },
+          actions: [action],
+          enabled: true,
+        })
+        return { status: 'done', record: { tool: name, ok: true, summary: `Created automation "${created.name}" (${triggerKind})`, data: created } }
+      }
+
+      case 'run_or_toggle_automation': {
+        const q = String(args.query ?? '').trim().toLowerCase()
+        const rule = (getState().settings.automations ?? []).find((r) => r.id === args.query || r.name.toLowerCase().includes(q))
+        if (!rule) throw new Error(`Automation not found: ${String(args.query ?? '')}`)
+        const mode = String(args.mode ?? 'run_now')
+        if (mode === 'run_now') {
+          const results = await runAutomationRule(rule)
+          return { status: 'done', record: { tool: name, ok: true, summary: `Ran "${rule.name}": ${results.join(', ')}` } }
+        }
+        const next = await toggleAutomation(rule.id, mode === 'enable')
+        return { status: 'done', record: { tool: name, ok: true, summary: `${next ? 'Enabled' : 'Disabled'} automation "${rule.name}"` } }
+      }
+
+      case 'delete_automation': {
+        const q = String(args.query ?? '').trim().toLowerCase()
+        const rule = (getState().settings.automations ?? []).find((r) => r.id === args.query || r.name.toLowerCase().includes(q))
+        if (!rule) throw new Error(`Automation not found: ${String(args.query ?? '')}`)
+        await deleteAutomation(rule.id)
+        return { status: 'done', record: { tool: name, ok: true, summary: `Deleted automation "${rule.name}"` } }
+      }
+
+      case 'add_coding_problem': {
+        const created = await createCodingProblem({
+          title: String(args.title ?? ''),
+          platform: typeof args.platform === 'string' ? args.platform : 'LeetCode',
+          difficulty: (args.difficulty === 'easy' || args.difficulty === 'hard' ? args.difficulty : 'medium'),
+          pattern: typeof args.pattern === 'string' ? args.pattern : 'General',
+          complexity: typeof args.complexity === 'string' ? args.complexity : '',
+          solved: args.solved === true,
+          notes: typeof args.notes === 'string' ? args.notes : '',
+        })
+        return { status: 'done', record: { tool: name, ok: true, summary: `Logged coding problem "${created.title}" (${created.difficulty})`, data: created } }
+      }
+
+      case 'create_future_letter': {
+        const created = await createLetter({
+          title: String(args.title ?? 'Future Milestone'),
+          body: String(args.body ?? ''),
+          openOn: typeof args.openOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.openOn) ? args.openOn : todayKey(),
+        })
+        return { status: 'done', record: { tool: name, ok: true, summary: `Saved future letter "${created.title}" (${created.openOn})` } }
+      }
+
+      case 'complete_goal': {
+        const q = String(args.query ?? '').trim().toLowerCase()
+        const goal = getState().goals.find((g) => g.id === args.query || g.title.toLowerCase().includes(q))
+        if (!goal) throw new Error(`Goal not found: ${String(args.query ?? '')}`)
+        const completed = args.completed !== false
+        await setGoalCompleted(goal.id, completed)
+        return { status: 'done', record: { tool: name, ok: true, summary: `${completed ? 'Completed' : 'Reopened'} goal "${goal.title}"` } }
+      }
+
+      case 'check_or_request_permissions': {
+        const snap = args.request ? await requestAllCorePermissions() : await getPermissionsSnapshot()
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Permissions (${snap.platform}): notifications=${snap.notifications}, exactAlarms=${snap.exactAlarms}, mic=${snap.microphone}`,
+            data: snap,
+          },
+        }
+      }
+
+      case 'test_alarm_ring': {
+        const label = String(args.label ?? '4uLife Test Alarm').trim() || '4uLife Test Alarm'
+        const custom = getState().settings.customTones?.[0]
+        triggerAlarmRinging({
+          id: 'ai-test',
+          label,
+          time: new Date().toTimeString().slice(0, 5),
+          tone: custom ? (`custom:${custom.id}` as ReminderTone) : 'alarm',
+        })
+        return { status: 'done', record: { tool: name, ok: true, summary: `Triggered live ringing alarm screen ("${label}")` } }
+      }
+
+      case 'delete_entity': {
+        const kind = String(args.entityType ?? '')
+        const q = String(args.query ?? '').trim().toLowerCase()
+        const s = getState()
+        if (kind === 'subject') {
+          const item = s.subjects.find((x) => x.id === args.query || x.name.toLowerCase().includes(q))
+          if (!item) throw new Error(`Subject not found: ${q}`)
+          await deleteSubject(item.id)
+          return { status: 'done', record: { tool: name, ok: true, summary: `Deleted subject "${item.name}"` } }
+        }
+        if (kind === 'session') {
+          const item = s.sessions.find((x) => x.id === args.query || x.title.toLowerCase().includes(q))
+          if (!item) throw new Error(`Session not found: ${q}`)
+          await deleteSession(item.id)
+          return { status: 'done', record: { tool: name, ok: true, summary: `Deleted session "${item.title}"` } }
+        }
+        if (kind === 'exam') {
+          const item = s.exams.find((x) => x.id === args.query || x.title.toLowerCase().includes(q))
+          if (!item) throw new Error(`Exam not found: ${q}`)
+          await deleteExam(item.id)
+          return { status: 'done', record: { tool: name, ok: true, summary: `Deleted exam "${item.title}"` } }
+        }
+        if (kind === 'quick_note') {
+          const item = (s.settings.quickNotes ?? []).find((x) => x.id === args.query || x.title.toLowerCase().includes(q))
+          if (!item) throw new Error(`Note not found: ${q}`)
+          await deleteQuickNote(item.id)
+          return { status: 'done', record: { tool: name, ok: true, summary: `Deleted note "${item.title}"` } }
+        }
+        if (kind === 'expense') {
+          const item = (s.settings.expenses ?? []).find((x) => x.id === args.query || x.note.toLowerCase().includes(q) || x.category.toLowerCase().includes(q))
+          if (!item) throw new Error(`Expense not found: ${q}`)
+          await deleteExpense(item.id)
+          return { status: 'done', record: { tool: name, ok: true, summary: `Deleted expense ${item.amount}` } }
+        }
+        void updateCourse
+        void toggleCodingProblemSolved
+        throw new Error(`Unsupported entityType: ${kind}`)
       }
 
       default:

@@ -111,6 +111,9 @@ function finishBlock(): void {
     }).then(() => {
       state = { ...state, lastEvent: { kind: finishedKind, recorded: true, at: Date.now() } }
       emit()
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('alhelm:automation-event', { detail: { kind: 'on_focus_complete' } }))
+      }
     }).catch((error: unknown) => {
       state = {
         ...state,

@@ -74,20 +74,20 @@ export function parseNaturalTime(raw: string, now = new Date()): string | null {
   const text = normalizeArabic(raw).toLowerCase()
 
   // 1. Explicit HH:mm ALWAYS takes priority (e.g. "صلاة الفجر الساعة 04:30")
-  const hhmm = /\b(\d{1,2}):(\d{2})\s*(am|pm|ص|م|صباحا|مساء|الصبح|بالليل|بليل)?\b/.exec(text)
+  const hhmm = /\b(\d{1,2}):(\d{2})(?:\s*(am|pm|صباحا|مساء|الصبح|بالليل|بليل|ص(?=$|\s)|م(?=$|\s)))?/i.exec(text)
   if (hhmm) {
     let h = Number(hhmm[1])
     const min = Number(hhmm[2])
     const suffix = hhmm[3] ?? ''
-    if (/(pm|م|مساء|بالليل|بليل)/.test(suffix) && h < 12) h += 12
-    if (/(am|ص|صباحا|الصبح)/.test(suffix) && h === 12) h = 0
+    if (/(pm|مساء|بالليل|بليل|^م$)/.test(suffix) && h < 12) h += 12
+    if (/(am|صباحا|الصبح|^ص$)/.test(suffix) && h === 12) h = 0
     if (h >= 0 && h <= 23 && min >= 0 && min <= 59) {
       return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`
     }
   }
 
   // 2. Spoken Arabic / English hour + fractions: "الساعة 8 ونص بالليل", "at 9 pm"
-  const spoken = /(?:الساعه|ساعه|at)\s+(\d{1,2})(?:\s*(ونص|ونصف|وربع|الا ربع))?(?:\s*(am|pm|ص|م|صباحا|مساء|الصبح|بالليل|بليل|الضهر|العصر))?/.exec(text)
+  const spoken = /(?:الساعه|ساعه|at)\s+(\d{1,2})(?:\s*(ونص|ونصف|وربع|الا ربع))?(?:\s*(am|pm|صباحا|مساء|الصبح|بالليل|بليل|الضهر|العصر|ص(?=$|\s)|م(?=$|\s)))?/i.exec(text)
   if (spoken) {
     let h = Number(spoken[1])
     let min = 0
@@ -96,8 +96,8 @@ export function parseNaturalTime(raw: string, now = new Date()): string | null {
     if (frac === 'ونص' || frac === 'ونصف') min = 30
     else if (frac === 'وربع') min = 15
     else if (frac === 'الا ربع') { min = 45; h = (h + 23) % 24 }
-    if (/(pm|م|مساء|بالليل|بليل|العصر)/.test(suffix) && h < 12) h += 12
-    if (/(am|ص|صباحا|الصبح)/.test(suffix) && h === 12) h = 0
+    if (/(pm|مساء|بالليل|بليل|العصر|^م$)/.test(suffix) && h < 12) h += 12
+    if (/(am|صباحا|الصبح|^ص$)/.test(suffix) && h === 12) h = 0
     if (h >= 0 && h <= 23) {
       return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`
     }
