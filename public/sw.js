@@ -5,7 +5,7 @@
  * cache-versioning strategy. No UI feature depends on this worker.
  */
 
-const CACHE = 'alhelm-shell-v9'
+const CACHE = 'alhelm-shell-v10'
 const SHELL = [
   './',
   './index.html',

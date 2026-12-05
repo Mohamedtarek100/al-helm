@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button } from './Button'
 import { CloseIcon, CogIcon, SparkIcon } from './icons'
 import { AiSettingsCard } from './AiSettingsCard'
+import { AiChatMarkdown } from './AiChatMarkdown'
 import { useI18n } from '../i18n/useI18n'
 import { useSettings } from '../services/store'
 import { hasRemoteAiKey, loadAiConfig, saveAiConfig, subscribeAiConfig, type AiProvider } from '../services/aiConfig'
@@ -10,6 +11,14 @@ import { getWebLlmProgress, subscribeWebLlmProgress } from '../services/webLlmEn
 import { ProgressBar } from './Display'
 import { confirmPendingAiAction, runAiAgentTurn, type AiChatMessage } from '../services/aiAgent'
 import type { PendingToolConfirmation } from '../services/aiTools'
+import { processUploadedFile, type AiAttachment } from '../services/aiAttachments'
+import {
+  downloadArtifact,
+  openPrintablePdfSheet,
+  shareOrDownloadArtifact,
+  type AiGeneratedArtifact,
+} from '../services/pdfGenerator'
+import { buildSandboxedHtmlDoc } from '../services/appLivePatch'
 
 const AI_HISTORY_KEY = 'alhelm.device.aiHistory.v1'
 
@@ -35,7 +44,23 @@ function loadPersistedHistory(): AiChatMessage[] {
 function savePersistedHistory(messages: AiChatMessage[]): void {
   if (typeof window === 'undefined') return
   try {
-    const compact = messages.slice(-60).map((m) => ({ ...m, pending: null }))
+    // Strip heavy base64 image blobs & in-memory blob URLs so localStorage never overflows
+    const compact = messages.slice(-60).map((m) => ({
+      ...m,
+      pending: null,
+      attachments: m.attachments?.map((a) => ({
+        id: a.id,
+        name: a.name,
+        mimeType: a.mimeType,
+        sizeBytes: a.sizeBytes,
+        kind: a.kind,
+      })),
+      actions: m.actions?.map((act) => ({
+        tool: act.tool,
+        summary: act.summary,
+        ok: act.ok,
+      })),
+    }))
     window.localStorage.setItem(AI_HISTORY_KEY, JSON.stringify(compact))
   } catch { /* quota exceeded or unavailable */ }
 }
@@ -44,7 +69,7 @@ function speakText(text: string): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
   try {
     window.speechSynthesis.cancel()
-    const clean = text.replace(/[•📊💡⚡🎯🎓💻🔥✅❌📘🎤🔊]/gu, ' ').slice(0, 600)
+    const clean = text.replace(/\p{Extended_Pictographic}|\uFE0F|•/gu, ' ').slice(0, 600)
     const utter = new SpeechSynthesisUtterance(clean)
     utter.lang = /[\u0600-\u06FF]/.test(clean) ? 'ar-EG' : 'en-US'
     utter.rate = 1.05
@@ -72,6 +97,57 @@ function getSpeechCtor(): (new () => SpeechRecognitionLike) | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null
 }
 
+function ArtifactDownloadCard({ artifact, en }: { artifact: AiGeneratedArtifact; en: boolean }) {
+  const [status, setStatus] = useState('')
+  const kb = Math.max(1, Math.round(artifact.sizeBytes / 1024))
+  const icon = artifact.kind === 'pdf' ? '📄' : artifact.kind === 'code' ? '💻' : '📝'
+
+  return (
+    <div className="ai-artifact-card">
+      <div className="ai-artifact-card__meta">
+        <span className="ai-artifact-card__icon" aria-hidden="true">{icon}</span>
+        <div style={{ minWidth: 0 }}>
+          <div className="ai-artifact-card__name">{artifact.filename}</div>
+          <div className="t-xs t-muted">{artifact.kind.toUpperCase()} · {kb} KB</div>
+        </div>
+      </div>
+      <div className="ai-artifact-card__actions">
+        <button
+          type="button"
+          className="ai-code-btn ai-code-btn--run"
+          onClick={() => {
+            const ok = downloadArtifact(artifact)
+            setStatus(ok ? (en ? 'Downloaded ✓' : 'تم التحميل ✓') : (en ? 'Unavailable' : 'غير متاح'))
+          }}
+        >
+          {en ? '⬇ Download' : '⬇ تحميل'}
+        </button>
+        <button
+          type="button"
+          className="ai-code-btn"
+          onClick={() => {
+            void shareOrDownloadArtifact(artifact).then((res) => {
+              setStatus(res === 'shared' ? (en ? 'Shared ✓' : 'تمت المشاركة ✓') : res === 'downloaded' ? (en ? 'Saved ✓' : 'تم الحفظ ✓') : '')
+            })
+          }}
+        >
+          {en ? '📤 Share' : '📤 مشاركة'}
+        </button>
+        {artifact.kind === 'pdf' && (
+          <button
+            type="button"
+            className="ai-code-btn"
+            onClick={() => openPrintablePdfSheet(artifact)}
+          >
+            {en ? '🖨 Print' : '🖨 طباعة'}
+          </button>
+        )}
+      </div>
+      {status && <span className="t-xs" style={{ color: 'var(--clay)', fontWeight: 700 }}>{status}</span>}
+    </div>
+  )
+}
+
 export function AiAgentDrawer({
   open,
   onClose,
@@ -87,16 +163,22 @@ export function AiAgentDrawer({
   const en = language === 'en'
   const settings = useSettings()
   const isCs = settings.workspaceTheme === 'cs'
+  const isDark = settings.theme === 'dark'
   const navigate = useNavigate()
 
   const [config, setConfig] = useState(loadAiConfig)
   const [webLlmProg, setWebLlmProg] = useState(getWebLlmProgress)
   const [showConfig, setShowConfig] = useState(false)
   const [input, setInput] = useState('')
+  const [pendingAttachments, setPendingAttachments] = useState<AiAttachment[]>([])
+  const [attaching, setAttaching] = useState(false)
+  const [dragActive, setDragActive] = useState(false)
   const [busy, setBusy] = useState(false)
   const [listening, setListening] = useState(false)
   const [messages, setMessages] = useState<AiChatMessage[]>(loadPersistedHistory)
   const listRef = useRef<HTMLDivElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const imageInputRef = useRef<HTMLInputElement>(null)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
   const speechSupported = Boolean(getSpeechCtor())
 
@@ -118,21 +200,69 @@ export function AiAgentDrawer({
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
   }, [messages, busy, open])
 
+  const handleFilesSelected = useCallback(async (fileList: FileList | File[] | null) => {
+    if (!fileList || fileList.length === 0) return
+    const files = Array.from(fileList).slice(0, 4)
+    setAttaching(true)
+    try {
+      const processed: AiAttachment[] = []
+      for (const f of files) {
+        try {
+          processed.push(await processUploadedFile(f))
+        } catch { /* skip unreadable file */ }
+      }
+      if (processed.length > 0) {
+        setPendingAttachments((prev) => [...prev, ...processed].slice(0, 5))
+      }
+    } finally {
+      setAttaching(false)
+    }
+  }, [])
+
+  const handlePaste = useCallback((e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items
+    if (!items) return
+    const files: File[] = []
+    for (let i = 0; i < items.length; i += 1) {
+      if (items[i].kind === 'file') {
+        const f = items[i].getAsFile()
+        if (f) files.push(f)
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault()
+      void handleFilesSelected(files)
+    }
+  }, [handleFilesSelected])
+
+  const handleDrop = useCallback((e: DragEvent<HTMLElement>) => {
+    e.preventDefault()
+    setDragActive(false)
+    if (e.dataTransfer?.files?.length) {
+      void handleFilesSelected(e.dataTransfer.files)
+    }
+  }, [handleFilesSelected])
+
   const send = useCallback(async (textOverride?: string) => {
     const prompt = (textOverride ?? input).trim()
-    if (!prompt || busy) return
+    const attached = textOverride ? [] : pendingAttachments
+    if ((!prompt && attached.length === 0) || busy) return
     setInput('')
+    if (!textOverride) setPendingAttachments([])
+
+    const displayPrompt = prompt || (en ? 'Analyze the attached file(s).' : 'حلل الملفات أو الصور المرفقة.')
     const userMsg: AiChatMessage = {
       id: `u_${Date.now()}`,
       role: 'user',
-      content: prompt,
+      content: displayPrompt,
+      attachments: attached.length > 0 ? attached : undefined,
       at: new Date().toISOString(),
     }
     const snapshotHistory = messages
     setMessages((prev) => [...prev, userMsg])
     setBusy(true)
     try {
-      const result = await runAiAgentTurn(snapshotHistory, prompt, (path) => navigate(path))
+      const result = await runAiAgentTurn(snapshotHistory, displayPrompt, (path) => navigate(path), attached)
       setMessages((prev) => [
         ...prev,
         {
@@ -160,7 +290,7 @@ export function AiAgentDrawer({
     } finally {
       setBusy(false)
     }
-  }, [busy, input, messages, navigate, t])
+  }, [busy, en, input, messages, navigate, pendingAttachments, t])
 
   useEffect(() => {
     if (!open || !queuedPrompt || busy) return
@@ -202,45 +332,45 @@ export function AiAgentDrawer({
   if (!open) return null
 
   const modeLabel = config.provider === 'pollinations'
-    ? `FREE REAL GPT · Pollinations`
+    ? `FREE REAL GPT · Pollinations · 54 Tools`
     : config.provider === 'puter'
       ? `FREE CLOUD AI · Puter (${config.model})`
       : config.provider === 'webllm'
         ? `OFFLINE GPU · WebLLM (${config.model.split('-')[0]})`
         : hasRemoteAiKey(config)
           ? `${config.provider.toUpperCase()} · ${config.model}`
-          : `${t('aiModeLocal')} · 43 Tools`
+          : `${t('aiModeLocal')} · 54 Tools`
 
   const suggestions = en
     ? (isCs
       ? [
-          'Add course CS50 on YouTube lessons: Week 1, Week 2, Week 3',
-          'Create daily automation at 09:00 task Solve 2 LeetCode problems',
+          'Generate a PDF study plan for Algorithms & Data Structures',
+          'Apply a Neon Cyber Glow live CSS style to the app',
+          'Build an interactive GPA & Grade Calculator widget on my dashboard',
+          'Read package.json from GitHub and explain the tech stack',
           'Analyze my productivity & execution score',
-          'Plan my day automatically',
-          'Explain BFS vs DFS complexity',
         ]
       : [
-          'Analyze my productivity',
-          'Plan my day automatically',
+          'Generate a PDF summary of my tasks and study plan',
+          'Apply a Modern Glass Cards live style to the app',
+          'Analyze my productivity & execution score',
           'Add course UI Design on Coursera lessons: Intro, Color, Layout',
           'Switch to CS & Tech dark theme',
-          'Test alarm ring',
         ])
     : (isCs
       ? [
-          'ضيف كورس CS50 على YouTube دروس: Week 1, Week 2, Week 3',
-          'اعمل أتمتة يومية الساعة 9 مهمة حل مسألتين خوارزميات',
+          'اعملي ملف PDF بخطة مذاكرة الخوارزميات وهياكل البيانات',
+          'طبّق ستايل نيون سايبر حي على التطبيق',
+          'اقرا ملف package.json من جيت هاب واشرحلي تقنيات التطبيق',
           'حلل أدائي وإنتاجيتي الآن',
-          'خطط يومي تلقائياً',
-          'اشرحلي الفرق بين BFS و DFS',
+          'اعمل أتمتة يومية الساعة 9 مهمة حل مسألتين خوارزميات',
         ]
       : [
+          'اعملي ملف PDF بملخص مهامي وخطة المذاكرة',
+          'طبّق ستايل زجاجي حديث حي على التطبيق',
           'حلل أدائي وإنتاجيتي الآن',
           'ضيف كورس رسم رقمي على YouTube دروس: الأساسيات, الظل والنور',
-          'اعمل أتمتة يومية الساعة 8 مهمة مراجعة اليوم',
           'حول لثيم حاسبات والوضع الليلي',
-          'جرّب رنين المنبه',
         ])
 
   const handleConfirm = async (msgId: string, pending: PendingToolConfirmation) => {
@@ -274,7 +404,13 @@ export function AiAgentDrawer({
 
   return (
     <div className="ai-drawer-backdrop" role="dialog" aria-modal="true" aria-label={t('aiTitle')} onClick={onClose}>
-      <aside className="ai-drawer" onClick={(e) => e.stopPropagation()}>
+      <aside
+        className={`ai-drawer ${dragActive ? 'ai-drawer--drag' : ''}`}
+        onClick={(e) => e.stopPropagation()}
+        onDragOver={(e) => { e.preventDefault(); setDragActive(true) }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={handleDrop}
+      >
         <header className="ai-drawer__head">
           <div className="ai-drawer__brand">
             <span className="ai-drawer__avatar" aria-hidden="true"><SparkIcon size={18} /></span>
@@ -348,6 +484,11 @@ export function AiAgentDrawer({
           {messages.length === 0 && (
             <div className="ai-msg ai-msg--assistant">
               <p style={{ fontWeight: 700, marginBottom: 4 }}>{t('aiSubtitle')}</p>
+              <p className="t-xs t-muted" style={{ marginBottom: 8 }}>
+                {en
+                  ? 'Upload images 🖼️ or PDF/code files 📎, generate Arabic/English PDFs 📄, code live widgets 💻, or inspect & patch the app live.'
+                  : 'ارفع صور 🖼️ أو ملفات PDF وأكواد 📎، اطلب إنشاء PDF 📄، برمج أدوات تفاعلية 💻، أو عدّل شكل وأكواد التطبيق مباشرة!'}
+              </p>
               <div className="ai-suggestions">
                 {suggestions.map((item) => (
                   <button key={item} type="button" className="ai-suggestion" onClick={() => { void send(item) }}>
@@ -360,17 +501,53 @@ export function AiAgentDrawer({
 
           {messages.map((msg) => (
             <div key={msg.id} className={`ai-msg ai-msg--${msg.role}`}>
-              <div>{msg.content}</div>
-              {msg.actions && msg.actions.length > 0 && (
-                <div className="ai-actions-list">
-                  {msg.actions.map((act, idx) => (
-                    <span key={`${act.tool}-${idx}`} className={`ai-action-chip ${act.ok ? '' : 'ai-action-chip--error'}`}>
-                      <span>{act.ok ? '✓' : '✕'}</span>
-                      <span>{act.summary}</span>
-                    </span>
+              {msg.attachments && msg.attachments.length > 0 && (
+                <div className="ai-msg-attachments">
+                  {msg.attachments.map((att) => (
+                    att.kind === 'image' && att.dataUrl ? (
+                      <img key={att.id} src={att.dataUrl} alt={att.name} className="ai-msg-thumb" />
+                    ) : (
+                      <span key={att.id} className="ai-msg-filepill">
+                        {att.kind === 'pdf' ? '📄' : att.kind === 'code' ? '💻' : '📎'} {att.name}
+                      </span>
+                    )
                   ))}
                 </div>
               )}
+
+              {msg.role === 'assistant' ? (
+                <AiChatMarkdown text={msg.content} en={en} />
+              ) : (
+                <div>{msg.content}</div>
+              )}
+
+              {msg.actions && msg.actions.length > 0 && (
+                <>
+                  <div className="ai-actions-list">
+                    {msg.actions.map((act, idx) => (
+                      <span key={`${act.tool}-${idx}`} className={`ai-action-chip ${act.ok ? '' : 'ai-action-chip--error'}`}>
+                        <span>{act.ok ? '✓' : '✕'}</span>
+                        <span>{act.summary}</span>
+                      </span>
+                    ))}
+                  </div>
+                  {msg.actions.filter((a) => a.artifact).map((act, idx) => (
+                    <ArtifactDownloadCard key={`art-${idx}-${act.artifact!.id}`} artifact={act.artifact!} en={en} />
+                  ))}
+                  {msg.actions.filter((a) => a.sandboxHtml).map((act, idx) => (
+                    <div key={`sb-${idx}`} className="ai-sandbox-wrap" style={{ marginTop: 8 }}>
+                      <iframe
+                        title={act.summary}
+                        sandbox="allow-scripts"
+                        srcDoc={buildSandboxedHtmlDoc(act.sandboxHtml!, isDark)}
+                        className="ai-sandbox-frame"
+                        style={{ height: 240 }}
+                      />
+                    </div>
+                  ))}
+                </>
+              )}
+
               {msg.pending && (
                 <div className="ai-confirm-card" style={{ marginTop: 8 }}>
                   <strong className="t-xs">{t('aiConfirmAction')}</strong>
@@ -393,10 +570,75 @@ export function AiAgentDrawer({
           )}
         </div>
 
+        {/* Pending Uploaded Files / Images Preview Bar */}
+        {(pendingAttachments.length > 0 || attaching) && (
+          <div className="ai-attach-bar">
+            {attaching && <span className="t-xs t-muted">{en ? 'Reading file…' : 'جاري قراءة الملف…'}</span>}
+            {pendingAttachments.map((att) => (
+              <span key={att.id} className="ai-attach-chip">
+                {att.kind === 'image' && att.dataUrl ? (
+                  <img src={att.dataUrl} alt={att.name} className="ai-attach-chip__img" />
+                ) : (
+                  <span>{att.kind === 'pdf' ? '📄' : att.kind === 'code' ? '💻' : '📎'}</span>
+                )}
+                <span className="ai-attach-chip__name">{att.name}</span>
+                <button
+                  type="button"
+                  className="ai-attach-chip__rm"
+                  aria-label={en ? 'Remove attachment' : 'إزالة المرفق'}
+                  onClick={() => setPendingAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
         <form
           className="ai-composer"
           onSubmit={(e) => { e.preventDefault(); void send() }}
         >
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            hidden
+            accept=".pdf,.txt,.md,.json,.csv,.html,.css,.js,.ts,.tsx,.jsx,.py,.cpp,.c,.h,.java,.cs,.sql,.xml,.yaml,.yml,.log,.sh,.ps1"
+            onChange={(e) => {
+              void handleFilesSelected(e.target.files)
+              e.target.value = ''
+            }}
+          />
+          <input
+            ref={imageInputRef}
+            type="file"
+            multiple
+            hidden
+            accept="image/*"
+            onChange={(e) => {
+              void handleFilesSelected(e.target.files)
+              e.target.value = ''
+            }}
+          />
+          <button
+            type="button"
+            className="ai-voice-btn"
+            aria-label={en ? 'Attach file or PDF' : 'رفع ملف أو PDF أو كود'}
+            title={en ? 'Attach file / PDF / code' : 'رفع ملف / PDF / كود'}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            📎
+          </button>
+          <button
+            type="button"
+            className="ai-voice-btn"
+            aria-label={en ? 'Upload image or photo' : 'إرسال صورة أو لقطة شاشة'}
+            title={en ? 'Upload image / camera' : 'إرسال صورة / كاميرا'}
+            onClick={() => imageInputRef.current?.click()}
+          >
+            🖼️
+          </button>
           {speechSupported && (
             <button
               type="button"
@@ -414,6 +656,7 @@ export function AiAgentDrawer({
             placeholder={listening ? t('aiVoiceListening') : t('aiPlaceholder')}
             aria-label={t('aiPlaceholder')}
             onChange={(e) => setInput(e.target.value)}
+            onPaste={handlePaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
@@ -421,7 +664,7 @@ export function AiAgentDrawer({
               }
             }}
           />
-          <Button type="submit" variant="primary" size="sm" loading={busy} disabled={!input.trim() || busy}>
+          <Button type="submit" variant="primary" size="sm" loading={busy} disabled={(!input.trim() && pendingAttachments.length === 0) || busy}>
             {t('aiSend')}
           </Button>
         </form>

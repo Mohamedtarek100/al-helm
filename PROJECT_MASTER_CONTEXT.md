@@ -8,7 +8,7 @@
 > the whole document.** This is the single source of truth for every future
 > developer and coding agent.
 
-**Last updated:** 2026-12-06 (1.8.1 Real Zero-Key Multi-Engine AI: Pollinations Default GPT + Puter.js + MLC WebLLM WebGPU)
+**Last updated:** 2026-12-06 (1.9.0 Multimodal Super-Agent: Real PDF Generator, Image/File Uploads, Principal Coder Mode, Live App Patcher & GitHub Source Code Bridge)
 
 ---
 
@@ -21,7 +21,7 @@
 | Distribution repository | `Mohamedtarek100/al-helm-app` (public artifacts only — never source) |
 | Main development branch | `master` |
 | Android application ID | `com.alhelm.studyplanner` |
-| Current version | **1.8.1** (versionCode **20**) — see §7 for the release state |
+| Current version | **1.9.0** (versionCode **21**) — see §7 for the release state |
 | Production Supabase project ref | `warepmhybetvjzgvpuqf` |
 | Production Supabase URL | `https://warepmhybetvjzgvpuqf.supabase.co` |
 | Firebase project | `ulife-e4b04` — **Android FCM only** (see §3.8) |
@@ -345,3 +345,12 @@ Baseline established by the previous agent. Known defects: silent alarms, unreli
 - **Puter.js (`HeyPuter/puter`) & WebLLM (`mlc-ai/web-llm`):** On-demand dynamically loaded SDKs (`puterEngine.ts`, `webLlmEngine.ts`) offering zero-key GPT-4o/Claude/Gemini/DeepSeek AND 100% offline WebGPU Qwen2.5/Llama 3.2 inference with live progress bar and a 1-click engine switcher bar inside `AiAgentDrawer`.
 
 - **2026-12-06** — 1.8.1 (versionCode 20). Verified via Vitest, TypeScript, i18n parity, oxlint, secret scan, production build, and live browser real-GPT verification.
+
+### 7.6 1.9.0 — versionCode 21 (Multimodal Super-Agent, Real PDF Generator, Coding Studio, Live App Patcher & GitHub Source Code Bridge)
+
+- **Real Arabic/English PDF 1.4 & File Generator (`pdfGenerator.ts`):** High-DPI canvas-to-PDF `/DCTDecode` engine preserving native OS Arabic RTL shaping, code blocks, headings, and pagination across Desktop & Android WebView, with interactive Download, Native Share, and Vector Print artifact cards in AI chat.
+- **Multimodal Image, PDF & Code Uploads (`aiAttachments.ts` + `AiAgentDrawer.tsx`):** Mobile camera/gallery, file picker, drag-and-drop, and clipboard paste; auto-compressed images routed automatically through Vision (`Puter GPT-4o Vision` / `Gemini` / `OpenAI`); PDF text extraction (`pdfjs-dist` CDN + offline parser) and code/text file ingestion.
+- **High-Capability Coding & 54 Tools (`AiChatMarkdown.tsx`, `aiTools.ts`, `aiAgent.ts`):** Added `coder` Principal Engineer persona, Markdown code blocks with Copy/Save/Live Sandbox Run (`<iframe sandbox="allow-scripts">`), and 11 new engineering tools (54 total).
+- **Two-Tier App & Code Self-Modification (`appLivePatch.ts`, `githubCodeBridge.ts`, `CustomWidgetsHost.tsx`, `DeveloperPatchCard.tsx`):** Instant persistent live CSS patching & sandboxed Dashboard custom widgets with `?safemode=1` recovery + real GitHub public source read & confirmation-gated branch commit bridge for `Mohamedtarek100/al-helm`.
+
+- **2026-12-06** — 1.9.0 (versionCode 21). Verified via Vitest, TypeScript (app + edge), i18n parity, oxlint, secret scan, migration check, production build, and live Desktop + Mobile browser E2E verification.

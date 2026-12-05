@@ -8,6 +8,7 @@ import { CheckIcon, CheckSquareIcon, ClockIcon, MonitorIcon, MoonIcon, PaletteIc
 import { WEEKDAY_SHORT, SUBJECT_COLOR_HEX, SESSION_TYPE_LABELS } from '../services/domain'
 import { computeProductivityAnalytics } from '../services/analytics'
 import { ActivityHeatmapSvg, SparklineSvg } from '../components/AnalyticsCharts'
+import { CustomWidgetsHost } from '../components/CustomWidgetsHost'
 import { formatMinutes, formatTime, todayKey } from '../services/date'
 import { useI18n } from '../i18n/useI18n'
 import { sessionsForDate } from '../services/selectors'
@@ -335,6 +336,7 @@ export function HomePage() {
           <Card className="dream-card"><div className="dream-card__mark"><PaletteIcon size={21}/></div><p className="dream-card__eyebrow">{t('studio')}</p><h3>{t('dreamStudioIntro')}</h3><p className="t-sm t-muted">{t('dreamStudioBody')}</p><Link to="/studio" className="text-link">{t('enterStudio')} →</Link></Card>
         </div>
       </div>
+      <CustomWidgetsHost />
     </PageFrame>
   )
 }

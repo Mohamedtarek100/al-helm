@@ -5,6 +5,18 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
+## 1.9.0 — versionCode 21
+
+### Multimodal Super-Agent, Real Arabic/English PDF Generator, High-Capability Coding & Live App/GitHub Code Editor
+- **Real Arabic RTL & English PDF Generator (`pdfGenerator.ts`):** Ask the AI to generate any report, study plan, summary, or code guide as a real downloadable multi-page `.pdf` (plus `.py`, `.ts`, `.html`, `.csv`, `.json`, `.sql`, `.md` files) with interactive **Download**, **Native Mobile/Android Share**, and **Print Vector PDF** artifact cards directly inside chat.
+- **Image, PDF & Code File Uploads (`aiAttachments.ts` + `AiAgentDrawer.tsx`):** Send photos/screenshots (Mobile camera/gallery, desktop picker, Drag & Drop, or `Ctrl+V` paste) and upload `.pdf`, `.ts`, `.tsx`, `.py`, `.cpp`, `.js`, `.html`, `.css`, `.json`, `.csv`, `.sql`, `.md`, `.txt` files directly to the AI. Images auto-route through Vision (`Puter GPT-4o Vision` / `Gemini` / `OpenAI`) with zero API key required.
+- **High-Capability Coding Studio (`AiChatMarkdown.tsx` + Principal Coder Mode):** Added `💻 Principal Software Engineer & App Architect` persona, syntax-styled Markdown code blocks with **1-Click Copy**, **Save File**, and **▶ Run Live Sandbox** preview (`<iframe sandbox="allow-scripts">`), plus expanded **54 full-app tools**.
+- **Two-Tier Safe App & Code Self-Modification (`appLivePatch.ts`, `githubCodeBridge.ts`, `CustomWidgetsHost.tsx`, `DeveloperPatchCard.tsx`):**
+  - **Live Runtime Patching (instant on Mobile & Desktop):** AI can apply persistent named live CSS styles (`apply_live_css_patch`) and code/install interactive HTML/CSS/JS widgets directly onto the Dashboard (`create_custom_widget`), with 1-click toggle/rollback in Settings and `?safemode=1` emergency kill-switch.
+  - **Real GitHub Source Code Bridge (`Mohamedtarek100/al-helm`):** AI can list and read real source files directly from GitHub with zero token, and commit real source edits to safe `ai-edit/...` branches after explicit user confirmation when an optional device-local GitHub Fine-Grained Token is configured in Settings.
+
+---
+
 ## 1.8.1 — versionCode 20
 
 ### Real Zero-Key AI Engine Upgrade

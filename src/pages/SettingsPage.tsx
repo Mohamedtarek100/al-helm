@@ -14,6 +14,7 @@ import { AuthPanel } from './AuthPanel'
 import { AppLockSettings } from '../components/AppLockSettings'
 import { ReminderSettings } from './ReminderSettings'
 import { AiSettingsCard } from '../components/AiSettingsCard'
+import { DeveloperPatchCard } from '../components/DeveloperPatchCard'
 import { PermissionsSettingsCard } from '../components/PermissionPromptBanner'
 
 export function SettingsPage() {
@@ -229,6 +230,8 @@ export function SettingsPage() {
           </Card>
 
           <AiSettingsCard />
+
+          <DeveloperPatchCard />
 
           <AuthPanel />
 
