@@ -1,10 +1,12 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Card } from './Card'
-import { ConfirmDialog } from './Modal'
+import { ConfirmDialog, Modal } from './Modal'
+import { Button } from './Button'
+import { Field, TextArea } from './Field'
 import { createArtwork, updateArtwork, useAppData } from '../services/store'
 import { todayKey } from '../services/date'
 import { useI18n } from '../i18n/useI18n'
-import { compositeLayers, createLayers, renderInkLayer, type InkLayers } from '../services/inkLayers'
+import { compositeLayers, createLayers, renderInkLayer, sampleColor, type InkLayers } from '../services/inkLayers'
 import {
   CANVAS_H, CANVAS_W, DEFAULT_LAYER_ID, PAPER_SWATCH, appendPoint, clearDraft, emptyDocument,
   loadDraft, parseDocument, pointFromClient, renderDocument, saveDraft,
@@ -16,7 +18,7 @@ import { StudioShell, type StudioSheet } from './studio/StudioShell'
 import { pushRecentColor, parseRecentColors } from '../services/drawingPalette'
 import { STUDIO_PALETTE_FLAT } from '../services/colorWheel'
 import {
-  DEFAULT_VIEWPORT, deleteElement, elementBounds, hitTest, moveElement, panBy, zoomAt,
+  DEFAULT_VIEWPORT, deleteElement, duplicateElement, elementBounds, hitTest, moveElement, panBy, zoomAt,
   type Bounds, type ElementRef, type Viewport,
 } from '../services/drawingGeometry'
 
@@ -62,17 +64,12 @@ export function SketchCanvas({ initialArtworkId = null }: SketchCanvasProps) {
     Object.fromEntries(BRUSH_PRESETS.map((preset) => [preset.id, preset.defaults])) as Record<BrushId, BrushSettings>
   ))
   const [color, setColor] = useState(PALETTE[0])
-  const [size, setSize] = useState(3)
   const activeBrush = presetById(brushId)
   const activeSettings = brushSettings[brushId]
-  /**
-   * Applies a settings change to the ACTIVE brush and mirrors the size into the
-   * shared `size` state, because the eraser and the shapes read that value.
-   */
+  /** Applies a settings change to the ACTIVE brush. */
   const patchBrush = useCallback((patch: Partial<BrushSettings>) => {
     setBrushSettings((current) => ({ ...current, [brushId]: clampSettings({ ...current[brushId], ...patch }) }))
-    if (patch.size !== undefined) setSize(Math.round(clampSettings({ ...activeSettings, ...patch }).size))
-  }, [brushId, activeSettings])
+  }, [brushId])
   const chooseBrush = useCallback((id: BrushId) => {
     setBrushId(id)
     // Choosing the eraser preset selects the eraser tool; choosing any paint
@@ -81,7 +78,13 @@ export function SketchCanvas({ initialArtworkId = null }: SketchCanvasProps) {
     else if (tool === 'eraser') setTool('pencil')
   }, [tool])
   const [layerToDelete, setLayerToDelete] = useState<string | null>(null)
-  const [shapeKind] = useState<ShapeKind>('rect')
+  const [shapeKind, setShapeKind] = useState<ShapeKind>('rect')
+  const [shapeFilled, setShapeFilled] = useState(false)
+  const [symmetry, setSymmetry] = useState(false)
+  const [textModal, setTextModal] = useState<{ x: number; y: number; layerId: string } | null>(null)
+  const [textDraft, setTextDraft] = useState('')
+  const [textSize, setTextSize] = useState(28)
+  const [textBold, setTextBold] = useState(false)
   /** Recently used custom colours, persisted per device (drawingPalette is pure). */
   const [recentColors, setRecentColors] = useState<string[]>(() => {
     try { return parseRecentColors(JSON.parse(localStorage.getItem('alhelm.v1.recentColors') || '[]')) } catch { return [] }
@@ -155,6 +158,11 @@ export function SketchCanvas({ initialArtworkId = null }: SketchCanvasProps) {
    */
   const layersRef = useRef<InkLayers | null>(null)
 
+  const mirrorStroke = useCallback((stroke: Stroke): Stroke => ({
+    ...stroke,
+    points: stroke.points.map((point) => ({ x: docRef.current.width - point.x, y: point.y })),
+  }), [])
+
   const paint = useCallback((live?: Stroke | null) => {
     const document = docRef.current
     if (!layersRef.current) {
@@ -165,11 +173,12 @@ export function SketchCanvas({ initialArtworkId = null }: SketchCanvasProps) {
     // The ink layer is ALWAYS rendered at 1:1 in document space. Pan/zoom is
     // applied only when compositing to the visible canvas, so the saved drawing
     // geometry is never affected by navigation.
-    renderInkLayer(layers.ink, document, { live: live ?? null, liveShape: pendingShapeRef.current, pixelRatio: dpr })
+    const liveMirror = live && symmetry && !live.eraser ? mirrorStroke(live) : null
+    renderInkLayer(layers.ink, document, { live: live ?? null, liveMirror, liveShape: pendingShapeRef.current, pixelRatio: dpr })
     // The SAME ratio is passed to the compositor so paper, ink and the visible
     // canvas share one coordinate space (a mismatch drew ink above the paper).
     compositeLayers(canvasRef.current, layers, document.paper, document.width, document.height, dpr)
-  }, [dpr])
+  }, [dpr, symmetry, mirrorStroke])
 
   // Apply the viewport to the visible canvas element only (CSS transform), so
   // export and hit-testing keep using document coordinates.
@@ -305,22 +314,28 @@ export function SketchCanvas({ initialArtworkId = null }: SketchCanvasProps) {
       return
     }
 
-    // Text: a tap places a text element; there is nothing to drag.
+    // Eyedropper: sample the pixel colour under the pointer and return to drawing.
+    if (tool === 'eyedropper') {
+      const at = toPoint(event)
+      const canvas = canvasRef.current
+      if (canvas) {
+        const ratio = canvas.width / docRef.current.width
+        const picked = sampleColor(canvas, at.x, at.y, ratio)
+        if (picked) {
+          setColor(picked)
+          rememberColor(picked)
+        }
+      }
+      setTool('pencil')
+      return
+    }
+
+    // Text: open an in-app modal (works cleanly on Android WebView + desktop).
     if (tool === 'text') {
       const at = toPoint(event)
-      const text = window.prompt(t('sketchTextPrompt'), '')
-      if (text && text.trim()) {
-        const element: TextElement = {
-          id: makeId('txt'),
-          layerId: activeLayer?.id ?? DEFAULT_LAYER_ID,
-          x: at.x,
-          y: at.y,
-          text: text.trim(),
-          color,
-          size: Math.max(12, size * 6),
-        }
-        updateDoc({ ...docRef.current, texts: [...(docRef.current.texts ?? []), element] })
-      }
+      setTextDraft('')
+      setTextSize(Math.max(16, Math.min(72, activeSettings.size * 3)))
+      setTextModal({ x: at.x, y: at.y, layerId: activeLayer?.id ?? DEFAULT_LAYER_ID })
       return
     }
 
@@ -334,7 +349,8 @@ export function SketchCanvas({ initialArtworkId = null }: SketchCanvasProps) {
         from,
         to: from,
         color,
-        size,
+        size: Math.max(1, activeSettings.size),
+        filled: shapeFilled,
       }
       setPendingShape(pendingShapeRef.current)
       setDrawing(true)
@@ -454,7 +470,10 @@ export function SketchCanvas({ initialArtworkId = null }: SketchCanvasProps) {
     if (event) {
       try { event.currentTarget.releasePointerCapture(event.pointerId) } catch { /* not captured */ }
     }
-    updateDoc({ ...docRef.current, strokes: [...docRef.current.strokes, live] })
+    const nextStrokes = symmetry && !live.eraser
+      ? [...docRef.current.strokes, live, mirrorStroke(live)]
+      : [...docRef.current.strokes, live]
+    updateDoc({ ...docRef.current, strokes: nextStrokes })
     paint(null)
   }
 
@@ -490,6 +509,48 @@ export function SketchCanvas({ initialArtworkId = null }: SketchCanvasProps) {
     if (!selected) return
     updateDoc(deleteElement(docRef.current, selected))
     setSelected(null)
+  }
+
+  const duplicateSelected = () => {
+    if (!selected) return
+    updateDoc(duplicateElement(docRef.current, selected))
+    setSelected(null)
+  }
+
+  const commitTextModal = () => {
+    if (!textModal || !textDraft.trim()) {
+      setTextModal(null)
+      return
+    }
+    const element: TextElement = {
+      id: makeId('txt'),
+      layerId: textModal.layerId,
+      x: textModal.x,
+      y: textModal.y,
+      text: textDraft.trim(),
+      color,
+      size: textSize,
+      bold: textBold,
+    }
+    updateDoc({ ...docRef.current, texts: [...(docRef.current.texts ?? []), element] })
+    setTextModal(null)
+    setTextDraft('')
+  }
+
+  const startNewCanvas = () => {
+    const fresh = emptyDocument(docRef.current.paper)
+    docRef.current = fresh
+    setDoc(fresh)
+    setUndoStack([])
+    setRedoStack([])
+    setSelected(null)
+    setSavedId(null)
+    savedIdRef.current = null
+    setTitle('')
+    titleRef.current = ''
+    setSaveState('saved')
+    setSaveError(null)
+    clearDraft(null)
   }
   // The selection delete action lives in the top bar; keep it reachable from
   // the keyboard for desktop users (Delete / Backspace removes the selection).
@@ -845,6 +906,50 @@ export function SketchCanvas({ initialArtworkId = null }: SketchCanvasProps) {
         canRedo={redoStack.length > 0}
         onClear={() => setConfirmClear(true)}
         canClear={doc.strokes.length > 0 || (doc.shapes?.length ?? 0) > 0 || (doc.texts?.length ?? 0) > 0}
+        onNewCanvas={startNewCanvas}
+        symmetry={symmetry}
+        onToggleSymmetry={() => setSymmetry((value) => !value)}
+        stageOverlay={(
+          <>
+            {tool === 'shape' && (
+              <div className="studio-subbar" role="toolbar" aria-label={t('sketchShape')}>
+                {([
+                  { id: 'rect', label: t('sketchShapeRect'), glyph: '▭' },
+                  { id: 'ellipse', label: t('sketchShapeEllipse'), glyph: '◯' },
+                  { id: 'triangle', label: t('sketchShapeTriangle'), glyph: '△' },
+                  { id: 'line', label: t('sketchShapeLine'), glyph: '╱' },
+                  { id: 'arrow', label: t('sketchShapeArrow'), glyph: '↗' },
+                ] as { id: ShapeKind; label: string; glyph: string }[]).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={shapeKind === item.id ? 'active' : undefined}
+                    onClick={() => setShapeKind(item.id)}
+                    title={item.label}
+                    aria-label={item.label}
+                  >
+                    {item.glyph} {item.label}
+                  </button>
+                ))}
+                {(shapeKind === 'rect' || shapeKind === 'ellipse' || shapeKind === 'triangle') && (
+                  <button
+                    type="button"
+                    className={shapeFilled ? 'active' : undefined}
+                    onClick={() => setShapeFilled((v) => !v)}
+                  >
+                    {shapeFilled ? t('sketchShapeFilled') : t('sketchShapeOutline')}
+                  </button>
+                )}
+              </div>
+            )}
+            {selected && (
+              <div className="studio-subbar" role="toolbar" aria-label={t('sketchSelect')}>
+                <button type="button" onClick={duplicateSelected}>{t('sketchDuplicate')}</button>
+                <button type="button" className="danger" onClick={deleteSelected}>{t('sketchDeleteSelected')}</button>
+              </div>
+            )}
+          </>
+        )}
         focusMode={focusMode}
         onToggleFocus={() => { void (focusMode ? exitFocus() : enterFocus()) }}
         doc={doc}
@@ -865,7 +970,10 @@ export function SketchCanvas({ initialArtworkId = null }: SketchCanvasProps) {
         brushSettings={activeSettings}
         onBrushSettings={patchBrush}
         color={color}
-        onColor={(hex) => { setColor(hex); if (tool !== 'eraser') setTool('pencil') }}
+        onColor={(hex) => {
+          setColor(hex)
+          if (tool === 'eraser' || tool === 'eyedropper') setTool('pencil')
+        }}
         onColorCommit={rememberColor}
         recentColors={recentColors}
         savedColors={savedColors}
@@ -914,19 +1022,30 @@ export function SketchCanvas({ initialArtworkId = null }: SketchCanvasProps) {
         <section className="studio-block">
           <h3 className="studio-block__title">{t('sketchBackground')}</h3>
           <div className="sketch-papers" role="radiogroup" aria-label={t('sketchBackground')}>
-            {(['white', 'cream', 'grid'] as PaperKind[]).map((paper) => (
-              <button
-                key={paper}
-                type="button"
-                role="radio"
-                aria-checked={doc.paper === paper}
-                aria-label={paper === 'white' ? t('sketchBgWhite') : paper === 'cream' ? t('sketchBgCream') : t('sketchBgGrid')}
-                title={paper === 'white' ? t('sketchBgWhite') : paper === 'cream' ? t('sketchBgCream') : t('sketchBgGrid')}
-                className={`sketch-paper ${doc.paper === paper ? 'sketch-paper--active' : ''} ${paper === 'grid' ? 'sketch-paper--grid' : ''}`}
-                style={{ '--paper-swatch': PAPER_SWATCH[paper] } as React.CSSProperties}
-                onClick={() => changePaper(paper)}
-              />
-            ))}
+            {(['white', 'cream', 'grid', 'dots', 'blueprint'] as PaperKind[]).map((paper) => {
+              const label = paper === 'white'
+                ? t('sketchBgWhite')
+                : paper === 'cream'
+                  ? t('sketchBgCream')
+                  : paper === 'grid'
+                    ? t('sketchBgGrid')
+                    : paper === 'dots'
+                      ? t('sketchBgDots')
+                      : t('sketchBgBlueprint')
+              return (
+                <button
+                  key={paper}
+                  type="button"
+                  role="radio"
+                  aria-checked={doc.paper === paper}
+                  aria-label={label}
+                  title={label}
+                  className={`sketch-paper ${doc.paper === paper ? 'sketch-paper--active' : ''} ${paper === 'grid' || paper === 'blueprint' ? 'sketch-paper--grid' : ''}`}
+                  style={{ '--paper-swatch': PAPER_SWATCH[paper] } as React.CSSProperties}
+                  onClick={() => changePaper(paper)}
+                />
+              )
+            })}
           </div>
         </section>
       </StudioShell>
@@ -973,6 +1092,42 @@ export function SketchCanvas({ initialArtworkId = null }: SketchCanvasProps) {
         onConfirm={deleteLayer}
         onCancel={() => setLayerToDelete(null)}
       />
+      <Modal
+        open={textModal !== null}
+        onClose={() => setTextModal(null)}
+        title={t('sketchTextAdd')}
+        footer={(
+          <>
+            <Button variant="ghost" onClick={() => setTextModal(null)}>{t('cancel')}</Button>
+            <Button variant="primary" onClick={commitTextModal} disabled={!textDraft.trim()}>{t('sketchTextAdd')}</Button>
+          </>
+        )}
+      >
+        <div className="form-grid">
+          <Field label={t('sketchTextPrompt')} className="form-grid__full">
+            <TextArea
+              autoFocus
+              rows={3}
+              value={textDraft}
+              onChange={(event) => setTextDraft(event.target.value)}
+              placeholder={t('sketchTextPrompt')}
+            />
+          </Field>
+          <Field label={`${t('sketchTextSize')}: ${textSize}px`} className="form-grid__full">
+            <input
+              type="range"
+              min={12}
+              max={96}
+              value={textSize}
+              onChange={(event) => setTextSize(Number(event.target.value))}
+            />
+          </Field>
+          <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+            <input type="checkbox" checked={textBold} onChange={(event) => setTextBold(event.target.checked)} />
+            <span className="t-sm">{t('sketchTextBold')}</span>
+          </label>
+        </div>
+      </Modal>
     </div>
   )
 }

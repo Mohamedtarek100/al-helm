@@ -40,14 +40,21 @@ export function paintPaper(
   ctx.globalAlpha = 1
   ctx.fillStyle = PAPER_BACKGROUND[paper]
   ctx.fillRect(0, 0, width, height)
-  if (paper === 'grid') {
-    ctx.strokeStyle = 'rgba(52,49,47,0.09)'
+  if (paper === 'grid' || paper === 'blueprint') {
+    ctx.strokeStyle = paper === 'blueprint' ? 'rgba(56,189,248,0.16)' : 'rgba(52,49,47,0.09)'
     ctx.lineWidth = 1
     for (let x = 0; x <= width; x += 30) {
       ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, height); ctx.stroke()
     }
     for (let y = 0; y <= height; y += 30) {
       ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(width, y + 0.5); ctx.stroke()
+    }
+  } else if (paper === 'dots') {
+    ctx.fillStyle = 'rgba(51,65,85,0.22)'
+    for (let x = 20; x < width; x += 24) {
+      for (let y = 20; y < height; y += 24) {
+        ctx.beginPath(); ctx.arc(x, y, 1.3, 0, Math.PI * 2); ctx.fill()
+      }
     }
   }
   ctx.restore()
@@ -116,7 +123,7 @@ export function createLayers(width: number, height: number): InkLayers | null {
 export function renderInkLayer(
   inkCanvas: HTMLCanvasElement | null,
   doc: DrawingDocument,
-  options: { live?: Stroke | null; liveShape?: Shape | null; pixelRatio?: number } = {},
+  options: { live?: Stroke | null; liveMirror?: Stroke | null; liveShape?: Shape | null; pixelRatio?: number } = {},
 ): void {
   if (!inkCanvas) return
   const ctx = inkCanvas.getContext('2d')
@@ -152,6 +159,7 @@ export function renderInkLayer(
       if ((element.layerId ?? fallbackLayerId) === layerId) drawText(target, element)
     }
     if (preview && options.live) paintInkStroke(target, options.live)
+    if (preview && options.liveMirror) paintInkStroke(target, options.liveMirror)
     if (preview && options.liveShape) {
       target.globalCompositeOperation = 'source-over'
       drawShape(target, options.liveShape)

@@ -95,12 +95,14 @@ async function saveLocally(tasks: unknown[]) {
 
 describe('a locally saved task survives a cold start after a rejected cloud write', () => {
   it('keeps the device-only task visible when the server has other content', async () => {
+    const recentServer = new Date(Date.now() - 2 * 3600_000).toISOString()
+    const recentPending = new Date(Date.now() - 1 * 3600_000).toISOString()
     // The server already holds one task (so the account is NOT treated as new).
-    cloud.remote = serverSnapshot([task('tsk_server', 'Server task', '2026-11-01T09:00:00.000Z')])
+    cloud.remote = serverSnapshot([task('tsk_server', 'Server task', recentServer)])
     // The user adds a second task while the server write fails.
     await saveLocally([
-      task('tsk_server', 'Server task', '2026-11-01T09:00:00.000Z'),
-      task('tsk_pending', 'Never reached the server', '2026-11-02T10:00:00.000Z'),
+      task('tsk_server', 'Server task', recentServer),
+      task('tsk_pending', 'Never reached the server', recentPending),
     ])
 
     const state = await coordinator.authenticate('user-qa')
@@ -111,10 +113,12 @@ describe('a locally saved task survives a cold start after a rejected cloud writ
   })
 
   it('reports the queued record so the UI can say "waiting to sync"', async () => {
-    cloud.remote = serverSnapshot([task('tsk_server', 'Server task', '2026-11-01T09:00:00.000Z')])
+    const recentServer = new Date(Date.now() - 2 * 3600_000).toISOString()
+    const recentPending = new Date(Date.now() - 1 * 3600_000).toISOString()
+    cloud.remote = serverSnapshot([task('tsk_server', 'Server task', recentServer)])
     await saveLocally([
-      task('tsk_server', 'Server task', '2026-11-01T09:00:00.000Z'),
-      task('tsk_pending', 'Waiting', '2026-11-02T10:00:00.000Z'),
+      task('tsk_server', 'Server task', recentServer),
+      task('tsk_pending', 'Waiting', recentPending),
     ])
     const state = await coordinator.authenticate('user-qa')
     expect(coordinator.pendingUploadCount()).toBe(1)

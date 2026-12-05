@@ -226,8 +226,9 @@ export async function syncReminders(
       continue
     }
 
-    // Android captures the title and tone in the scheduled notification.
-    const signature = `${when.toISOString()}|${reminder.label}|${toneById(reminder.tone).channelId}`
+    // Android captures the title, tone, and repeat cadence in the scheduled notification.
+    const isDaily = !reminder.date
+    const signature = `${when.toISOString()}|${isDaily ? 'daily' : 'once'}|${reminder.label}|${toneById(reminder.tone).channelId}`
     if (stored[reminder.id] === signature) {
       next[reminder.id] = signature
       scheduled += 1
@@ -251,13 +252,16 @@ export async function syncReminders(
         notifications: [
           {
             id: hashId(reminder.id),
-            schedule: { at: when, allowWhileIdle: true },
+            schedule: isDaily
+              ? { at: when, repeats: true, every: 'day', allowWhileIdle: true }
+              : { at: when, allowWhileIdle: true },
             // The reminder's custom title is what the user sees in the shade.
             title: reminder.label,
             body: reminder.label,
             channelId: toneById(reminder.tone).channelId,
-            smallIcon: 'ic_stat_icon_config_sample',
-            iconColor: '#8B5CF6',
+            smallIcon: 'ic_stat_4ulife',
+            iconColor: '#2563EB',
+            extra: { reminderId: reminder.id, dated: Boolean(reminder.date) },
             autoCancel: true,
           },
         ],
@@ -302,8 +306,8 @@ export async function sendTestNotification(tone?: ReminderTone | null): Promise<
           body: 'Test alarm — if you can hear this, alarms are working.',
           channelId: toneById(tone).channelId,
           // A visible, dismissible notification on every launcher.
-          smallIcon: 'ic_stat_icon_config_sample',
-          iconColor: '#8B5CF6',
+          smallIcon: 'ic_stat_4ulife',
+          iconColor: '#2563EB',
           autoCancel: true,
         },
       ],
@@ -322,6 +326,50 @@ export async function sendTestNotification(tone?: ReminderTone | null): Promise<
  */
 export async function stopRinging(): Promise<void> {
   await cancelNativeIds([TEST_NOTIFICATION_ID])
+}
+
+/**
+ * Startup bootstrap for Android local alarms:
+ * - ensures legacy 1.5.7 channels carry bundled audio;
+ * - re-syncs any enabled reminders so OS reboots/updates never drop alarms;
+ * - listens for delivered/tapped alarms so the app logs them and disables
+ *   completed one-off dated alarms.
+ */
+export async function initializeLocalAlarms(
+  reminders: ReminderPreference[],
+  onAlarmTriggered?: (info: { reminderId?: string; title: string; dated: boolean }) => void,
+): Promise<() => void> {
+  if (!isNative()) return () => undefined
+  await ensureLegacyChannelsAudible().catch(() => undefined)
+  if (reminders.some((item) => item.enabled)) {
+    await syncReminders(reminders).catch(() => undefined)
+  }
+  const handles: Array<{ remove: () => Promise<void> }> = []
+  try {
+    const received = await LocalNotifications.addListener('localNotificationReceived', (notification) => {
+      const extra = (notification.extra ?? {}) as { reminderId?: string; dated?: boolean }
+      onAlarmTriggered?.({
+        reminderId: typeof extra.reminderId === 'string' ? extra.reminderId : undefined,
+        title: notification.title || notification.body || '4uLife',
+        dated: Boolean(extra.dated),
+      })
+    })
+    const action = await LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
+      const extra = (notification.extra ?? {}) as { reminderId?: string; dated?: boolean }
+      onAlarmTriggered?.({
+        reminderId: typeof extra.reminderId === 'string' ? extra.reminderId : undefined,
+        title: notification.title || notification.body || '4uLife',
+        dated: Boolean(extra.dated),
+      })
+      if (typeof window !== 'undefined') window.location.hash = '/notifications'
+    })
+    handles.push(received, action)
+  } catch {
+    /* listener registration unsupported in test stub */
+  }
+  return () => {
+    for (const handle of handles) void handle.remove().catch(() => undefined)
+  }
 }
 
 /** Tones available to the UI, in display order. */

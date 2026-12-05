@@ -24,9 +24,10 @@ import type { TranslationKey } from '../i18n/translations'
  *  - a failed schedule keeps the switch off and shows the real error.
  */
 
-type Section = 'study' | 'review' | 'studio'
+type Section = 'custom' | 'study' | 'review' | 'studio'
 
 const SECTIONS: { id: Section; key: TranslationKey }[] = [
+  { id: 'custom', key: 'reminderSection_custom' },
   { id: 'study', key: 'reminderSection_study' },
   { id: 'review', key: 'reminderSection_review' },
   { id: 'studio', key: 'reminderSection_studio' },
@@ -38,6 +39,10 @@ const SECTION_OF: Record<string, Section> = {
   rem_evening: 'review',
   rem_studio: 'studio',
   rem_break: 'studio',
+}
+
+function sectionForReminder(id: string): Section {
+  return SECTION_OF[id] ?? 'custom'
 }
 
 const LABEL_KEY: Record<string, TranslationKey> = {
@@ -265,7 +270,7 @@ export function ReminderSettings() {
 
   const statusFor = (enabled: boolean) => {
     if (!enabled) return { tone: 'off', text: t('reminderDisabled') }
-    if (!supported) return { tone: 'off', text: t('reminderDeliveryWeb') }
+    if (!supported) return { tone: 'on', text: t('alarmWebActive') }
     if (lastResult?.error === 'permission_denied') return { tone: 'error', text: t('reminderDeliveryDenied') }
     if (lastResult?.error) return { tone: 'error', text: lastResult.error }
     return { tone: 'on', text: t('reminderDeliveryNative') }
@@ -399,7 +404,7 @@ export function ReminderSettings() {
       <p className="alert alert--info">{supported ? t('alarmAndroidLimit') : t('alarmWebLimit')}</p>
 
       {SECTIONS.map((section) => {
-        const rows = reminders.filter((reminder) => SECTION_OF[reminder.id] === section.id)
+        const rows = reminders.filter((reminder) => sectionForReminder(reminder.id) === section.id)
         if (rows.length === 0) return null
         return (
           <section className="reminder-group" key={section.id}>
@@ -415,6 +420,7 @@ export function ReminderSettings() {
                         {/* The stored name wins; a blank/legacy record falls
                             back to the translated default. */}
                         {reminder.label || defaultLabel(reminder.id, t, t('reminders'))}
+                        {reminder.date && <span className="t-xs t-muted" style={{ marginInlineStart: 8 }}>({reminder.date})</span>}
                       </p>
                       <p className={`reminder-row__status reminder-row__status--${status.tone}`}>
                         <i aria-hidden="true" />
@@ -433,7 +439,7 @@ export function ReminderSettings() {
                     <Toggle
                       label={reminder.enabled ? t('reminderEnabled') : t('reminderDisabled')}
                       checked={reminder.enabled}
-                      disabled={busy || !supported}
+                      disabled={busy}
                       onChange={(checked) => { void toggle(reminder.id, checked) }}
                       className="reminder-row__toggle"
                     />
@@ -476,7 +482,7 @@ export function ReminderSettings() {
         )
       })}
 
-      {supported && (
+      {supported ? (
         <div className="reminder-panel__footer">
           <Button variant="secondary" loading={testing} onClick={() => { void runTest() }}>{t('testNotification')}</Button>
           <p className="t-xs t-muted">{t('reminderCardHint')}</p>
@@ -484,6 +490,12 @@ export function ReminderSettings() {
           {lastResult?.error && lastResult.error !== 'permission_denied' && (
             <p className="alert alert--danger">{t('reminderScheduleFailed', { error: lastResult.error })}</p>
           )}
+        </div>
+      ) : (
+        <div className="reminder-panel__footer">
+          <Button variant="secondary" loading={testing} onClick={() => { void audition('chime') }}>{t('alarmPreview')}</Button>
+          <p className="t-xs t-muted">{t('reminderCardHint')}</p>
+          {testResult && <p className="alert alert--info">{testResult}</p>}
         </div>
       )}
 

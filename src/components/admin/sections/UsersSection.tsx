@@ -6,6 +6,7 @@ import {
   getAdminUser,
   getAdminUsers,
   logAdminAction,
+  sendDirectAnnouncement,
   type AdminActivityFilter,
   type AdminPushFilter,
   type AdminUserDetail,
@@ -58,6 +59,9 @@ export function UsersSection({ userId, pageSize }: { userId: string | null; page
   const [page, setPage] = useState(1)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
+  const [directTitle, setDirectTitle] = useState('')
+  const [directBody, setDirectBody] = useState('')
+  const [sendingDirect, setSendingDirect] = useState(false)
 
   // Debounced server search. `page` is reset in the same timeout so the two
   // state updates cannot disagree about which page is being requested.
@@ -82,7 +86,7 @@ export function UsersSection({ userId, pageSize }: { userId: string | null; page
 
   const { state, retry } = useAdminResource<AdminUsersPage>(
     () => getAdminUsers(query),
-    [userId, pageSize, search, activity, push, sort],
+    [userId, page, pageSize, search, activity, push, sort],
   )
 
   // A null id resolves to null WITHOUT a request: a closed drawer must not
@@ -267,7 +271,7 @@ export function UsersSection({ userId, pageSize }: { userId: string | null; page
               empty={
                 <AdminEmptyState
                   title={t('adminNoUsers')}
-                  description={filtersActive ? (en ? 'Try removing a filter.' : 'جرّبي تشيلي فلتر.') : undefined}
+                  description={filtersActive ? (en ? 'Try removing a filter.' : 'جرّب تشيل فلتر.') : undefined}
                 />
               }
             />
@@ -333,6 +337,50 @@ export function UsersSection({ userId, pageSize }: { userId: string | null; page
                 },
               ]}
             />
+            <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--ac-border)' }}>
+              <p className="ac-card__hint" style={{ marginBottom: 8 }}>{t('acDirectTitle')}</p>
+              <div className="ac-form">
+                <input
+                  className="ac-input"
+                  value={directTitle}
+                  disabled={sendingDirect}
+                  maxLength={120}
+                  placeholder={t('adminTitlePlaceholder')}
+                  onChange={(e) => setDirectTitle(e.target.value)}
+                />
+                <textarea
+                  className="ac-input ac-textarea"
+                  rows={3}
+                  value={directBody}
+                  disabled={sendingDirect}
+                  maxLength={2000}
+                  placeholder={t('adminMessagePlaceholder')}
+                  onChange={(e) => setDirectBody(e.target.value)}
+                />
+                <AdminButton
+                  size="sm"
+                  variant="primary"
+                  loading={sendingDirect}
+                  disabled={sendingDirect || !directTitle.trim() || !directBody.trim()}
+                  onClick={async () => {
+                    setSendingDirect(true)
+                    try {
+                      await sendDirectAnnouncement(detailUser.id, directTitle.trim(), directBody.trim(), crypto.randomUUID())
+                      setDirectTitle('')
+                      setDirectBody('')
+                      notify(t('acDirectSent'), 'success')
+                      detail.retry()
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : t('adminSendFailed'), 'danger')
+                    } finally {
+                      setSendingDirect(false)
+                    }
+                  }}
+                >
+                  {t('acSendDirect')}
+                </AdminButton>
+              </div>
+            </div>
             <p className="ac-footnote" style={{ marginTop: 12 }}>
               {en
                 ? 'Only identity and messaging metadata are shown. Journal entries, tasks, drawings and private notes are protected by row-level security and are never readable from this console.'

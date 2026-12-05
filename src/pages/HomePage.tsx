@@ -29,8 +29,32 @@ function SketchHero() {
   )
 }
 
+function TechHero() {
+  return (
+    <div className="hero-art" aria-hidden="true">
+      <div className="hero-art__wash" />
+      <svg viewBox="0 0 240 240" fill="none" role="presentation">
+        <rect x="26" y="42" width="188" height="134" rx="16" fill="var(--paper-sunk)" stroke="var(--clay)" strokeWidth="2" />
+        <line x1="26" y1="68" x2="214" y2="68" stroke="var(--line-strong)" strokeWidth="1.5" />
+        <circle cx="44" cy="55" r="4" fill="var(--danger)" opacity=".85" />
+        <circle cx="58" cy="55" r="4" fill="var(--amber)" opacity=".85" />
+        <circle cx="72" cy="55" r="4" fill="var(--sage)" opacity=".85" />
+        <path d="M52 94l-12 12 12 12M74 94l12 12-12 12M66 90l-6 32" stroke="var(--clay)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+        <rect x="102" y="92" width="76" height="8" rx="4" fill="var(--dusty-blue)" opacity=".8" />
+        <rect x="102" y="110" width="52" height="8" rx="4" fill="var(--sage)" opacity=".85" />
+        <rect x="44" y="138" width="108" height="7" rx="3.5" fill="var(--ink-4)" opacity=".5" />
+        <rect x="44" y="153" width="68" height="7" rx="3.5" fill="var(--plum)" opacity=".6" />
+        <path d="M88 196h64M120 176v20" stroke="var(--ink-3)" strokeWidth="3" strokeLinecap="round" />
+        <circle cx="192" cy="144" r="14" stroke="var(--sage)" strokeWidth="2" strokeDasharray="3 4" />
+        <circle cx="192" cy="144" r="5" fill="var(--sage)" />
+      </svg>
+    </div>
+  )
+}
+
 export function HomePage() {
   const settings = useSettings()
+  const isCs = settings.workspaceTheme === 'cs'
   const themeIcon = settings.theme === 'dark' ? <MoonIcon size={18} /> : settings.theme === 'system' ? <MonitorIcon size={18} /> : <SunIcon size={18} />
   const data = useAppData()
   const { notify } = useToast()
@@ -58,7 +82,15 @@ export function HomePage() {
     <PageFrame className="page-stack">
       <section className="hero-card">
         <div className="hero-card__content">
-          <p className="hero-card__greeting">{greeting}, {data.profile.displayName || (language === 'en' ? 'artist' : 'يا فنانة')} ✨</p>
+          <p className="hero-card__greeting">
+            {greeting}, {(() => {
+              const raw = data.profile.displayName.trim()
+              if (isCs && (!raw || raw === 'Artist' || raw === 'فنانة')) {
+                return language === 'en' ? 'Engineer' : 'يا هندسة'
+              }
+              return raw || (language === 'en' ? 'artist' : 'يا فنانة')
+            })()} {isCs ? '⚡' : '✨'}
+          </p>
           <h1 className="hero-card__title">{t('dreamGreeting')}</h1>
           <p className="hero-card__tagline">{t('tagline')}</p>
           <p className="hero-card__date">{formattedDate}</p>
@@ -74,9 +106,10 @@ export function HomePage() {
           <div className="hero-card__actions">
             <Link to="/tasks"><Button variant="primary" leadingIcon={<PlusIcon size={17} />}>{t('taskNew')}</Button></Link>
             <Link to="/focus"><Button variant="secondary" leadingIcon={<TimerIcon size={17} />}>{t('focusTitle')}</Button></Link>
+            <Link to="/tools"><Button variant="secondary" leadingIcon={<SparkIcon size={17} />}>{t('toolsNav')}</Button></Link>
           </div>
         </div>
-        <SketchHero />
+        {isCs ? <TechHero /> : <SketchHero />}
       </section>
 
       <div className="dashboard-grid">
@@ -92,7 +125,7 @@ export function HomePage() {
           </Card>
 
           <Card>
-            <CardHeader title={t('tasksToday')} subtitle={todaysTasks.length ? `${formatNumber(todaysTasks.length)} ${language === 'en' ? 'tasks are waiting' : 'مهام لسه مستنياكي'}` : t('completedOf')} icon={<CheckSquareIcon size={19} />} action={<Link className="text-link" to="/tasks">{t('tasks')} →</Link>} />
+            <CardHeader title={t('tasksToday')} subtitle={todaysTasks.length ? `${formatNumber(todaysTasks.length)} ${language === 'en' ? 'tasks are waiting' : isCs ? 'مهام لسه مستنياك' : 'مهام لسه مستنياكي'}` : t('completedOf')} icon={<CheckSquareIcon size={19} />} action={<Link className="text-link" to="/tasks">{t('tasks')} →</Link>} />
             {todaysTasks.length ? <div>{todaysTasks.slice(0,5).map((task) => <div key={task.id} className="task-row">
               <button
                 className="task-check"

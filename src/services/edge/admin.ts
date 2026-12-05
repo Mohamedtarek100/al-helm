@@ -278,6 +278,23 @@ export function sendAnnouncement(
   return adminFetch<SendResult>('send', { title, message, audience, requestId })
 }
 
+export function sendDirectAnnouncement(
+  targetUserId: string,
+  title: string,
+  message: string,
+  requestId: string,
+): Promise<SendResult> {
+  return adminFetch<SendResult>('send', { title, message, audience: 'user', targetUserId, requestId })
+}
+
+export function sendSelfTestAnnouncement(
+  title: string,
+  message: string,
+  requestId: string,
+): Promise<SendResult> {
+  return adminFetch<SendResult>('send', { title, message, audience: 'self', requestId })
+}
+
 export function retryAnnouncementPush(announcementId: string): Promise<{ ok: true; announcementId: string; push: SendResult['push'] }> {
   return adminFetch<{ ok: true; announcementId: string; push: SendResult['push'] }>('push:retry', { announcementId })
 }

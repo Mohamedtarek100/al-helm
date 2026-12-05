@@ -20,3 +20,5 @@
 @import './admin.css';
 /* Dream Studio workspace redesign — `.studio-*` selectors only. */
 @import './studio.css';
+/* v1.6: CS & Tech workspace theme, Tools Hub, AI Agent & Studio extras. */
+@import './workspace-cs.css';

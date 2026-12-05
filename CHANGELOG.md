@@ -5,7 +5,35 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
-## 1.5.10 — unreleased (in progress)
+## 1.6.0 — versionCode 17
+
+### New features
+- **CS & Tech Pro workspace theme:** Switchable anytime from Settings alongside the classic Dream & Fine Arts theme (both support Light, Dark, and System modes). Transforms the design tokens, hero art, and Arabic/English copy for CS students and tech work while leaving existing users on the classic theme by default.
+- **Full-access AI Agent (all themes):** Accessible via the floating AI Agent button and topbar across every screen. Supports direct personal **Google Gemini**, **OpenAI**, or **Custom OpenAI-compatible** API keys stored strictly on-device (never synced to cloud or backups), plus a built-in offline Arabic/English command engine out of the box. Can read app context and execute actions across tasks, subjects, schedule, exams, alarms, focus timer, notes, habits, calculator/base converter, appearance, navigation, and authorized owner tools, with explicit confirmation prompts for sensitive/destructive actions.
+- **Tools Hub (`/tools`):** CS/Scientific Calculator (safe expression parser), Programmer Base Converter (`BIN / OCT / DEC / HEX`), Quick Notes & Code Snippets (synced), Daily Habit & Streak Tracker (synced), 4.0 GPA Calculator, and Precision Stopwatch with laps.
+
+### Fixes & upgrades
+- **Alarms & reminders repaired:**
+  - Fixed `hydrateReminders` wiping custom user-created alarms and stripping `tone`/`date` on reload.
+  - Fixed `ReminderSettings` hiding all custom alarms by adding a dedicated Custom Alarms section.
+  - Fixed missing Android status-bar notification icon (`ic_stat_icon_config_sample` → bundled `ic_stat_4ulife.xml`).
+  - Fixed daily Android alarms to repeat daily (`repeats: true, every: 'day'`) and synced reminders on app boot.
+  - Added an active-tab Web Alarm Runner so alarms work and ring audibly while open in browsers too.
+- **Notifications & Web Push:**
+  - Configured production Web Push (`VAPID_*` secrets on Supabase + `VITE_VAPID_PUBLIC_KEY`).
+  - Added foreground FCM push refresh listener and Notification Center category filters.
+- **Dream Studio & Focus tools repaired & expanded:**
+  - Fixed the broken Studio brush size slider (previously forced to 1px) and brush library switching bug.
+  - Added multi-shape picker (Rectangle, Ellipse, Triangle, Line, Arrow + Filled/Outline), in-app Text modal (replacing `window.prompt`), Eyedropper tool, Mirror Symmetry mode, Selection Duplicate/Delete bar, 3 new brushes (Marker, Highlighter, Charcoal), Dot-grid & Blueprint dark papers, and New Blank Canvas button.
+  - Lifted the Focus timer into a persistent app-wide store with a live topbar countdown pill, audible completion chime, and offline synthesized ambient focus sounds.
+- **Admin Control Center:**
+  - Fixed user directory pagination (`page` dependency) and analytics `24h` recency bucket (`min: 0`).
+  - Synced Admin console language selector with app i18n.
+  - Added 1-click update broadcast templates, owner self-test notification, direct single-user messaging, and live published OTA/APK version status.
+
+---
+
+## 1.5.10 — versionCode 16
 
 ### Security (critical)
 - **Application lock can no longer be bypassed.** "Forgot PIN" used to clear the

@@ -23,8 +23,10 @@ import type {
   FocusSession,
   FutureLetter,
   ExamDate,
+  HabitItem,
   JournalEntry,
   Profile,
+  QuickNote,
   ReminderPreference,
   ReminderTone,
   Settings,
@@ -32,6 +34,7 @@ import type {
   Subject,
   Task,
   Timestamped,
+  WorkspaceTheme,
 } from '../types'
 import { dataAdapter } from './persistence/adapter'
 import { cloudAdapter, supabase } from './persistence/supabase'
@@ -468,7 +471,7 @@ export async function initStore(force = false): Promise<void> {
     state=hydrateData(null)
     state.settings.storage='local'
   }
-  applyTheme(state.settings.theme)
+  applyTheme(state.settings.theme, state.settings.workspaceTheme)
   emit()
 }
 
@@ -507,7 +510,7 @@ export async function authenticateCloudUser(userId: string): Promise<void> {
   // Entering or switching to a cloud account starts from a clean cloud state:
   // a pending error from a *different* account must never be shown here.
   if (next.mode === 'cloud') pendingCloudError = null
-  applyTheme(state.settings.theme)
+  applyTheme(state.settings.theme, state.settings.workspaceTheme)
   emit()
 }
 
@@ -535,7 +538,7 @@ export async function logoutCloudUser(): Promise<void> {
   // Nothing is pending against an account we are no longer signed in to.
   pendingCloudError = null
   pendingAnnouncementDismissalError = null
-  applyTheme(state.settings.theme)
+  applyTheme(state.settings.theme, state.settings.workspaceTheme)
   emit()
 }
 
@@ -617,8 +620,10 @@ export async function updateProfile(patch: Partial<Profile>): Promise<void> {
 }
 
 let systemThemeQuery: MediaQueryList | null = null
-function applyTheme(theme: Settings['theme']): void {
+function applyTheme(theme: Settings['theme'], workspaceTheme?: WorkspaceTheme): void {
   if (typeof document === 'undefined') return
+  const workspace: WorkspaceTheme = workspaceTheme === 'cs' ? 'cs' : 'dream'
+  document.documentElement.dataset.workspace = workspace
   // Some webviews and test environments expose no matchMedia; without it the
   // 'system' preference simply has nothing to follow, so skip quietly rather
   // than throwing during startup.
@@ -662,9 +667,91 @@ export async function updateSettings(patch: Partial<Settings>): Promise<void> {
   // milliseconds after the toggle was pressed. Theme is a pure CSS-variable
   // swap on `document.documentElement`, so it costs nothing and must lead.
   // The write still happens; it simply no longer gates the repaint.
-  if (patch.theme !== undefined) applyTheme(next.theme)
+  if (patch.theme !== undefined || patch.workspaceTheme !== undefined) {
+    applyTheme(next.theme, next.workspaceTheme)
+  }
   await commitAndPersist({ ...state, settings:next })
-  if (patch.theme === undefined) applyTheme(next.theme)
+  if (patch.theme === undefined && patch.workspaceTheme === undefined) {
+    applyTheme(next.theme, next.workspaceTheme)
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Quick notes & Habits (Tools Hub, persisted in settings JSONB)       */
+/* ------------------------------------------------------------------ */
+
+export async function createQuickNote(input: { title: string; body: string; language?: string }): Promise<QuickNote> {
+  const title = input.title.trim().slice(0, 120) || 'Untitled note'
+  const note: QuickNote = {
+    id: createId('qnt'),
+    title,
+    body: input.body.slice(0, 8000),
+    language: (input.language || 'text').slice(0, 24),
+    pinned: false,
+    updatedAt: nowIso(),
+  }
+  const quickNotes = [note, ...(state.settings.quickNotes ?? [])]
+  await commitAndPersist({ ...state, settings: { ...state.settings, quickNotes } })
+  return note
+}
+
+export async function updateQuickNote(id: string, patch: Partial<Omit<QuickNote, 'id'>>): Promise<void> {
+  const list = state.settings.quickNotes ?? []
+  if (!list.some((item) => item.id === id)) return
+  const quickNotes = list.map((item) => (
+    item.id === id
+      ? {
+          ...item,
+          ...(patch.title !== undefined ? { title: patch.title.trim().slice(0, 120) || item.title } : {}),
+          ...(patch.body !== undefined ? { body: patch.body.slice(0, 8000) } : {}),
+          ...(patch.language !== undefined ? { language: patch.language.slice(0, 24) } : {}),
+          ...(patch.pinned !== undefined ? { pinned: Boolean(patch.pinned) } : {}),
+          updatedAt: nowIso(),
+        }
+      : item
+  ))
+  await commitAndPersist({ ...state, settings: { ...state.settings, quickNotes } })
+}
+
+export async function deleteQuickNote(id: string): Promise<void> {
+  const list = state.settings.quickNotes ?? []
+  const quickNotes = list.filter((item) => item.id !== id)
+  if (quickNotes.length === list.length) return
+  await commitAndPersist({ ...state, settings: { ...state.settings, quickNotes } })
+}
+
+export async function createHabit(title: string): Promise<HabitItem> {
+  const clean = title.trim().slice(0, 80)
+  if (!clean) throw new Error('Habit title is required.')
+  const habit: HabitItem = {
+    id: createId('hab'),
+    title: clean,
+    completedDates: [],
+    createdAt: nowIso(),
+  }
+  const habits = [...(state.settings.habits ?? []), habit]
+  await commitAndPersist({ ...state, settings: { ...state.settings, habits } })
+  return habit
+}
+
+export async function toggleHabitDate(id: string, dateKey: string): Promise<boolean> {
+  const list = state.settings.habits ?? []
+  const target = list.find((item) => item.id === id)
+  if (!target) return false
+  const has = target.completedDates.includes(dateKey)
+  const completedDates = has
+    ? target.completedDates.filter((d) => d !== dateKey)
+    : [...target.completedDates, dateKey].sort()
+  const habits = list.map((item) => (item.id === id ? { ...item, completedDates } : item))
+  await commitAndPersist({ ...state, settings: { ...state.settings, habits } })
+  return !has
+}
+
+export async function deleteHabit(id: string): Promise<void> {
+  const list = state.settings.habits ?? []
+  const habits = list.filter((item) => item.id !== id)
+  if (habits.length === list.length) return
+  await commitAndPersist({ ...state, settings: { ...state.settings, habits } })
 }
 
 /* ------------------------------------------------------------------ */

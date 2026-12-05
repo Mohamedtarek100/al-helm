@@ -1621,7 +1621,15 @@ Deno.serve(async (req) => {
   if (action === 'send') {
     const title = String((body as { title?: string }).title ?? '').trim()
     const message = String((body as { message?: string }).message ?? '').trim()
-    const audience = (body as { audience?: string }).audience === 'opted_in' ? 'opted_in' : 'all'
+    const rawAudience = String((body as { audience?: string }).audience ?? 'all')
+    const audience: 'all' | 'opted_in' | 'user' | 'self' = rawAudience === 'opted_in'
+      ? 'opted_in'
+      : rawAudience === 'user'
+        ? 'user'
+        : rawAudience === 'self'
+          ? 'self'
+          : 'all'
+    const targetUserId = String((body as { targetUserId?: string }).targetUserId ?? '').trim()
     const rawRequestId = String((body as { requestId?: string }).requestId ?? '').trim()
     const requestId = rawRequestId || crypto.randomUUID()
     if (!title || !message) return json({ error: 'Title and message are required.' }, 400)
@@ -1632,8 +1640,19 @@ Deno.serve(async (req) => {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
       return json({ error: 'A valid requestId is required.' }, 400)
     }
+    if (audience === 'user' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(targetUserId)) {
+      return json({ error: 'A valid targetUserId UUID is required for direct notifications.' }, 400)
+    }
 
-    const resolveRecipients = async (targetAudience: 'all' | 'opted_in'): Promise<{ recipients: string[] } | { error: string }> => {
+    const resolveRecipients = async (targetAudience: 'all' | 'opted_in' | 'user' | 'self'): Promise<{ recipients: string[] } | { error: string }> => {
+      if (targetAudience === 'self') {
+        return { recipients: [user.id] }
+      }
+      if (targetAudience === 'user') {
+        const { data: targetData, error: targetErr } = await admin.auth.admin.getUserById(targetUserId)
+        if (targetErr || !targetData?.user) return { error: 'Target user not found.' }
+        return { recipients: [targetData.user.id] }
+      }
       if (targetAudience === 'opted_in') {
         const ids = await pushSubscriberIds(admin)
         if (isFailure(ids)) return { error: safeDbError({ message: ids.error }, 'recipients') }
@@ -1671,7 +1690,13 @@ Deno.serve(async (req) => {
         push_expired?: number
       },
     ) => {
-      const targetAudience = savedAnnouncement.audience === 'opted_in' ? 'opted_in' : 'all'
+      const targetAudience = savedAnnouncement.audience === 'opted_in'
+        ? 'opted_in'
+        : savedAnnouncement.audience === 'user'
+          ? 'user'
+          : savedAnnouncement.audience === 'self'
+            ? 'self'
+            : 'all'
       const recipientResult = await resolveRecipients(targetAudience)
       if ('error' in recipientResult) return json({ error: recipientResult.error }, 500)
       const fanOutError = await persistDeliveryRows(savedAnnouncement.id, recipientResult.recipients)
@@ -1913,10 +1938,10 @@ Deno.serve(async (req) => {
 
     // Heartbeat arrival spread: how recently each tracked account reported.
     const recencyBuckets = [
-      { label: '24h', min: 1, max: 1 },
+      { label: '24h', min: 0, max: 1 },
       { label: '7d', min: 1, max: 7 },
-      { label: '30d', min: 1, max: 30 },
-      { label: '90d', min: 1, max: 90 },
+      { label: '30d', min: 7, max: 30 },
+      { label: '90d', min: 30, max: 90 },
     ].map((b) => ({
       label: b.label,
       value: (activityRows ?? []).filter((r: { last_seen_at: string }) => {

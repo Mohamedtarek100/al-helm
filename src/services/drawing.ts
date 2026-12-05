@@ -22,13 +22,13 @@ export const CANVAS_H = 620
 export const DRAWING_MODEL_VERSION = 4
 export const DEFAULT_LAYER_ID = 'layer_default'
 
-export type PaperKind = 'white' | 'cream' | 'grid'
+export type PaperKind = 'white' | 'cream' | 'grid' | 'dots' | 'blueprint'
 /**
- * Drawing tools. `shape` and `text` are v3 additions; documents that never use
- * them are byte-compatible with v2 (see parseDocument).
+ * Drawing tools. `shape` and `text` are v3 additions; `eyedropper` is v4.1;
+ * documents that never use them stay byte-compatible with earlier versions.
  */
-export type Tool = 'pencil' | 'eraser' | 'shape' | 'text' | 'select' | 'pan'
-export type ShapeKind = 'line' | 'rect' | 'ellipse'
+export type Tool = 'pencil' | 'eraser' | 'shape' | 'text' | 'select' | 'pan' | 'eyedropper'
+export type ShapeKind = 'line' | 'rect' | 'ellipse' | 'arrow' | 'triangle'
 
 /** A geometric shape, stored independently of freehand strokes. */
 export interface Shape {
@@ -39,6 +39,8 @@ export interface Shape {
   to: Point
   color: string
   size: number
+  /** Optional filled mode; absent/false renders an outline. */
+  filled?: boolean
 }
 
 /** A text element. `x`/`y` is the top-left of the drawn glyphs. */
@@ -50,6 +52,7 @@ export interface TextElement {
   text: string
   color: string
   size: number
+  bold?: boolean
 }
 
 export interface Point {
@@ -95,12 +98,16 @@ export const PAPER_BACKGROUND: Record<PaperKind, string> = {
   white: '#ffffff',
   cream: '#fdf8ef',
   grid: '#fdf8ef',
+  dots: '#f8fafc',
+  blueprint: '#0f172a',
 }
 
 export const PAPER_SWATCH: Record<PaperKind, string> = {
   white: '#ffffff',
   cream: '#fdf8ef',
   grid: '#f2ead9',
+  dots: '#e2e8f0',
+  blueprint: '#1e293b',
 }
 
 export function emptyDocument(paper: PaperKind = 'cream'): DrawingDocument {
@@ -122,7 +129,7 @@ export function emptyDocument(paper: PaperKind = 'cream'): DrawingDocument {
 function cleanShape(value: unknown): Shape | null {
   if (!value || typeof value !== 'object') return null
   const c = value as Partial<Shape>
-  const kind = c.kind === 'line' || c.kind === 'rect' || c.kind === 'ellipse' ? c.kind : null
+  const kind = c.kind === 'line' || c.kind === 'rect' || c.kind === 'ellipse' || c.kind === 'arrow' || c.kind === 'triangle' ? c.kind : null
   const from = c.from as Point | undefined
   const to = c.to as Point | undefined
   if (!kind || !Number.isFinite(from?.x) || !Number.isFinite(from?.y) || !Number.isFinite(to?.x) || !Number.isFinite(to?.y)) return null
@@ -135,6 +142,7 @@ function cleanShape(value: unknown): Shape | null {
     to: { x: Number(to!.x), y: Number(to!.y) },
     color: typeof c.color === 'string' && c.color ? c.color : '#34312f',
     size: Number.isFinite(size) && size > 0 ? Math.min(60, size) : 3,
+    ...(c.filled === true ? { filled: true } : {}),
   }
 }
 
@@ -153,6 +161,7 @@ function cleanText(value: unknown): TextElement | null {
     text: c.text.slice(0, 500),
     color: typeof c.color === 'string' && c.color ? c.color : '#34312f',
     size: Number.isFinite(size) && size >= 8 ? Math.min(160, size) : 28,
+    ...(c.bold === true ? { bold: true } : {}),
   }
 }
 
@@ -194,7 +203,7 @@ export function parseDocument(raw: string | null | undefined): DrawingDocument |
   const doc = parsed as Partial<DrawingDocument>
   if (!Array.isArray(doc.strokes)) return null
   const strokes = doc.strokes.map(cleanStroke).filter((s): s is Stroke => s !== null)
-  const paper: PaperKind = doc.paper === 'white' || doc.paper === 'grid' || doc.paper === 'cream' ? doc.paper : 'cream'
+  const paper: PaperKind = doc.paper === 'white' || doc.paper === 'grid' || doc.paper === 'cream' || doc.paper === 'dots' || doc.paper === 'blueprint' ? doc.paper : 'cream'
   // v3 optional collections. A v2 document has neither, and parses to empty
   // arrays — so reopening an old drawing never loses or invents content.
   const shapes = Array.isArray(doc.shapes) ? doc.shapes.map(cleanShape).filter((s): s is Shape => s !== null) : []
@@ -266,14 +275,21 @@ function drawPaper(ctx: Ctx, paper: PaperKind, width: number, height: number): v
   ctx.globalCompositeOperation = 'source-over'
   ctx.fillStyle = PAPER_BACKGROUND[paper]
   ctx.fillRect(0, 0, width, height)
-  if (paper === 'grid') {
-    ctx.strokeStyle = 'rgba(52,49,47,0.09)'
+  if (paper === 'grid' || paper === 'blueprint') {
+    ctx.strokeStyle = paper === 'blueprint' ? 'rgba(56,189,248,0.16)' : 'rgba(52,49,47,0.09)'
     ctx.lineWidth = 1
     for (let x = 0; x <= width; x += 30) {
       ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, height); ctx.stroke()
     }
     for (let y = 0; y <= height; y += 30) {
       ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(width, y + 0.5); ctx.stroke()
+    }
+  } else if (paper === 'dots') {
+    ctx.fillStyle = 'rgba(51,65,85,0.22)'
+    for (let x = 20; x < width; x += 24) {
+      for (let y = 20; y < height; y += 24) {
+        ctx.beginPath(); ctx.arc(x, y, 1.3, 0, Math.PI * 2); ctx.fill()
+      }
     }
   }
   ctx.restore()
@@ -386,11 +402,12 @@ export function renderDocument(
   ctx.globalCompositeOperation = 'source-over'
 }
 
-/** Draws one geometric shape (v3). Pure canvas; no state changes. */
+/** Draws one geometric shape (v3/v4.1). Pure canvas; no state changes. */
 export function drawShape(ctx: Ctx, shape: Shape): void {
   ctx.save()
   ctx.globalCompositeOperation = 'source-over'
   ctx.strokeStyle = shape.color
+  ctx.fillStyle = shape.color
   ctx.lineWidth = shape.size
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
@@ -398,17 +415,45 @@ export function drawShape(ctx: Ctx, shape: Shape): void {
   if (shape.kind === 'line') {
     ctx.moveTo(shape.from.x, shape.from.y)
     ctx.lineTo(shape.to.x, shape.to.y)
+    ctx.stroke()
+  } else if (shape.kind === 'arrow') {
+    const angle = Math.atan2(shape.to.y - shape.from.y, shape.to.x - shape.from.x)
+    const head = Math.max(12, shape.size * 3.5)
+    ctx.moveTo(shape.from.x, shape.from.y)
+    ctx.lineTo(shape.to.x, shape.to.y)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(shape.to.x, shape.to.y)
+    ctx.lineTo(shape.to.x - head * Math.cos(angle - Math.PI / 6), shape.to.y - head * Math.sin(angle - Math.PI / 6))
+    ctx.moveTo(shape.to.x, shape.to.y)
+    ctx.lineTo(shape.to.x - head * Math.cos(angle + Math.PI / 6), shape.to.y - head * Math.sin(angle + Math.PI / 6))
+    ctx.stroke()
+  } else if (shape.kind === 'triangle') {
+    const x1 = Math.min(shape.from.x, shape.to.x)
+    const x2 = Math.max(shape.from.x, shape.to.x)
+    const y1 = Math.min(shape.from.y, shape.to.y)
+    const y2 = Math.max(shape.from.y, shape.to.y)
+    const midX = (x1 + x2) / 2
+    ctx.moveTo(midX, y1)
+    ctx.lineTo(x2, y2)
+    ctx.lineTo(x1, y2)
+    ctx.closePath()
+    if (shape.filled) ctx.fill()
+    ctx.stroke()
   } else if (shape.kind === 'rect') {
     // Normalise so dragging in any direction produces the same rectangle.
     const x = Math.min(shape.from.x, shape.to.x)
     const y = Math.min(shape.from.y, shape.to.y)
     ctx.rect(x, y, Math.abs(shape.to.x - shape.from.x), Math.abs(shape.to.y - shape.from.y))
+    if (shape.filled) ctx.fill()
+    ctx.stroke()
   } else {
     const cx = (shape.from.x + shape.to.x) / 2
     const cy = (shape.from.y + shape.to.y) / 2
     ctx.ellipse(cx, cy, Math.abs(shape.to.x - shape.from.x) / 2, Math.abs(shape.to.y - shape.from.y) / 2, 0, 0, Math.PI * 2)
+    if (shape.filled) ctx.fill()
+    ctx.stroke()
   }
-  ctx.stroke()
   ctx.restore()
 }
 
@@ -417,7 +462,7 @@ export function drawText(ctx: Ctx, element: TextElement): void {
   ctx.save()
   ctx.globalCompositeOperation = 'source-over'
   ctx.fillStyle = element.color
-  ctx.font = `${element.size}px "Cairo", "Tajawal", system-ui, sans-serif`
+  ctx.font = `${element.bold ? '700 ' : ''}${element.size}px "Cairo", "Tajawal", system-ui, sans-serif`
   ctx.textBaseline = 'top'
   // Multi-line: each \n starts a new line, spaced by 1.25em.
   const lines = element.text.split('\n')

@@ -8,7 +8,7 @@
 > the whole document.** This is the single source of truth for every future
 > developer and coding agent.
 
-**Last updated:** 2026-11-02 (1.5.10 security + sync release)
+**Last updated:** 2026-12-05 (1.6.0 CS & Tech theme, AI Agent, Tools Hub, alarms/notifications & admin release)
 
 ---
 
@@ -21,7 +21,7 @@
 | Distribution repository | `Mohamedtarek100/al-helm-app` (public artifacts only — never source) |
 | Main development branch | `master` |
 | Android application ID | `com.alhelm.studyplanner` |
-| Current version | **1.5.9** (versionCode **15**) — see §8 for the release state |
+| Current version | **1.6.0** (versionCode **17**) — see §7 for the release state |
 | Production Supabase project ref | `warepmhybetvjzgvpuqf` |
 | Production Supabase URL | `https://warepmhybetvjzgvpuqf.supabase.co` |
 | Firebase project | `ulife-e4b04` — **Android FCM only** (see §3.8) |
@@ -221,8 +221,8 @@ running app before the fix: reload → locked; hash navigation with the same rec
 ### 5.3 Disabled / not configured
 
 - **Remote FCM** — `FCM_SERVICE_ACCOUNT_JSON` secret absent.
-- **Web Push** — `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` absent.
-- The client-side Firebase configuration exists; server-side sending does not.
+- **Web Push** — `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` configured on Supabase `warepmhybetvjzgvpuqf` (2026-12-05) and `VITE_VAPID_PUBLIC_KEY` added locally for production web builds.
+- The client-side Firebase configuration exists; server-side FCM sending remains absent until `FCM_SERVICE_ACCOUNT_JSON` is configured.
 
 ### 5.4 Outstanding production risks
 
@@ -310,3 +310,13 @@ Baseline established by the previous agent. Known defects: silent alarms, unreli
   it. Docs: AGENTS.md, docs/ARCHITECTURE.md, docs/PRODUCTION_OPERATIONS.md,
   docs/ANDROID_SIGNING_AND_RELEASE.md, docs/CUSTOMER_LAUNCH_CHECKLIST.md,
   CHANGELOG.md.
+
+### 7.2 1.6.0 — versionCode 17 (CS & Tech Pro theme, AI Agent, Tools Hub, alarms/admin fixes)
+
+- **Workspace themes:** Added switchable `CS & Tech Pro` workspace theme (`workspaceTheme: 'cs'`) alongside classic `Dream & Fine Arts` (`'dream'`, default for existing users), both supporting Light/Dark/System modes.
+- **Full-access AI Agent:** Device-local Gemini / OpenAI / Custom API key support + offline Arabic/English command engine executing real actions across the entire app with confirmation gates on sensitive operations.
+- **Alarms & Notifications:** Fixed custom alarm hydration wipe and UI invisibility, added `ic_stat_4ulife.xml` Android notification icon, daily repeating native alarms, startup alarm sync, active-tab Web Alarm Runner, Notification Center filters, foreground FCM refresh, and configured production Web Push (`VAPID_*`).
+- **Studio, Focus & Tools Hub:** Fixed Studio brush size slider, brush preset selection, and color-tool hijack; added multi-shapes (rect/ellipse/triangle/line/arrow + filled), in-app text modal, eyedropper, mirror symmetry, selection duplicate/delete, 3 new brushes, dots/blueprint papers, persistent Focus timer with chime & ambient sounds, and `/tools` Tools Hub.
+- **Admin Control Center:** Fixed user pagination, `24h` recency bucket, and language sync; added direct single-user notifications, owner self-test, broadcast templates, and live release status.
+
+- **2026-12-05** — 1.6.0 (versionCode 17). Verified via 962 unit/integration tests, TypeScript (app + edge), oxlint, i18n parity (344 keys), migration check, secret scan (0 findings), production build, and live browser QA (desktop 1440×900 + mobile 412×915). Web Push VAPID secrets configured on production Supabase and `admin` Edge Function redeployed.

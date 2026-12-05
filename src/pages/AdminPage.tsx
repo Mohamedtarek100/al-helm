@@ -101,7 +101,7 @@ export function AdminPage() {
 
   if (status !== 'ready') {
     const copy = status === 'unconfigured' ? t('adminUnconfigured')
-      : status === 'signed-out' ? (en ? 'Sign in with the owner account to open this dashboard.' : 'سجّلي الدخول بحساب المالك لفتح اللوحة.')
+      : status === 'signed-out' ? (en ? 'Sign in with the owner account to open this dashboard.' : 'سجّل الدخول بحساب المالك لفتح اللوحة.')
         : status === 'denied' ? t('adminDenied')
           : t('adminUnavailable')
     return (

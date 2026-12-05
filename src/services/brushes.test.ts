@@ -22,11 +22,11 @@ function recordingContext() {
   const calls: { method: string; lineWidth?: number; alpha?: number; fillStyle?: unknown; arcRadius?: number }[] = []
   const state = { lineWidth: 1, globalAlpha: 1, globalCompositeOperation: 'source-over' as GlobalCompositeOperation, fillStyle: '' as unknown }
   const ctx = {
-    save() {},
+    save() { },
     restore() {
       state.globalAlpha = 1
     },
-    setTransform() {},
+    setTransform() { },
     get globalAlpha() { return state.globalAlpha },
     set globalAlpha(value: number) { state.globalAlpha = value },
     get globalCompositeOperation() { return state.globalCompositeOperation },
@@ -37,20 +37,20 @@ function recordingContext() {
     set strokeStyle(_value: string) { /* recorded via calls */ },
     get fillStyle() { return state.fillStyle },
     set fillStyle(value: unknown) { state.fillStyle = value },
-    set lineCap(_v: string) {},
-    set lineJoin(_v: string) {},
-    beginPath() {},
-    moveTo() {},
-    lineTo() {},
-    quadraticCurveTo() {},
+    set lineCap(_v: string) { },
+    set lineJoin(_v: string) { },
+    beginPath() { },
+    moveTo() { },
+    lineTo() { },
+    quadraticCurveTo() { },
     stroke() { calls.push({ method: 'stroke', lineWidth: state.lineWidth, alpha: state.globalAlpha }) },
     fill() { calls.push({ method: 'fill', alpha: state.globalAlpha, fillStyle: state.fillStyle }) },
     arc(_x: number, _y: number, radius: number) { calls.push({ method: 'arc', arcRadius: radius }) },
     ellipse() { calls.push({ method: 'ellipse' }) },
-    createRadialGradient() { return { addColorStop() {} } },
-    drawImage() {},
-    clearRect() {},
-    fillRect() {},
+    createRadialGradient() { return { addColorStop() { } } },
+    drawImage() { },
+    clearRect() { },
+    fillRect() { },
   }
   return { ctx: ctx as unknown as CanvasRenderingContext2D, calls }
 }
@@ -59,7 +59,17 @@ const line = { points: [{ x: 0, y: 0 }, { x: 100, y: 0 }], color: '#ff0000', siz
 
 describe('brush presets', () => {
   it('ships the professional set the studio advertises', () => {
-    expect(BRUSH_PRESETS.map((preset) => preset.id)).toEqual(['pencil', 'ink', 'hard', 'soft', 'calligraphy', 'eraser'])
+    expect(BRUSH_PRESETS.map((preset) => preset.id)).toEqual([
+      'pencil',
+      'ink',
+      'hard',
+      'soft',
+      'calligraphy',
+      'marker',
+      'highlighter',
+      'charcoal',
+      'eraser',
+    ])
   })
 
   it('falls back to a real preset for an unknown brush id', () => {
