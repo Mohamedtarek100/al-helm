@@ -3,6 +3,8 @@ import {
   clearNotifications,
   createAlarm,
   createExam,
+  createExpense,
+  createFlashcard,
   createGoal,
   createHabit,
   createJournalEntry,
@@ -14,6 +16,7 @@ import {
   deleteTask,
   getState,
   markAllNotificationsRead,
+  setMonthlyBudget,
   setTaskCompleted,
   toggleHabitDate,
   updateAlarm,
@@ -21,6 +24,8 @@ import {
   updateSettings,
   updateTask,
 } from './store'
+import { computeProductivityAnalytics } from './analytics'
+import { lookupCsKnowledge } from './aiKnowledge'
 import { syncReminders } from './reminders'
 import {
   getFocusSnapshot,
@@ -34,7 +39,7 @@ import { convertNumberBase, evaluateExpression, type NumberBase } from './csTool
 import { getAdminOverview, sendAnnouncement } from './edge/admin'
 import { getAdminGateState } from './edge/adminGate'
 import type { AmbientKind } from './ambientAudio'
-import type { ReminderTone, SessionType, SubjectColorKey, TaskCategory, TaskPriority, Weekday } from '../types'
+import type { CsAccentPreset, ReminderTone, SessionType, SubjectColorKey, TaskCategory, TaskPriority, Weekday } from '../types'
 
 /**
  * Full-access AI Agent Tool Registry.
@@ -314,17 +319,107 @@ export const AI_TOOL_DEFS: AgentToolDef[] = [
   },
   {
     name: 'update_appearance',
-    description: 'Change workspace theme (dream or cs), color mode (light/dark/system), language (ar/en), sound, or profile name/motto.',
+    description: 'Change workspace theme (dream or cs), CS accent preset (blue/emerald/cyan/violet/amber), color mode (light/dark/system), language (ar/en), sound, or profile name/motto.',
     parameters: {
       type: 'object',
       properties: {
         workspaceTheme: { type: 'string', description: 'Workspace theme pack', enum: ['dream', 'cs'] },
+        csAccent: { type: 'string', description: 'CS Pro accent color preset', enum: ['blue', 'emerald', 'cyan', 'violet', 'amber'] },
         theme: { type: 'string', description: 'Color mode', enum: ['light', 'dark', 'system'] },
         language: { type: 'string', description: 'UI language', enum: ['en', 'ar'] },
         soundEnabled: { type: 'boolean', description: 'Enable/disable timer sound' },
         displayName: { type: 'string', description: 'Update user display name' },
         motto: { type: 'string', description: 'Update daily intention / motto' },
       },
+    },
+  },
+  {
+    name: 'analyze_productivity',
+    description: 'Compute full real-data analytics: Execution Score (0-100), 7d focus velocity & delta, task completion rate, overdue tasks, streak, peak productivity window, budget usage, and actionable insights.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'plan_my_day',
+    description: 'Automatically schedule the user’s top open tasks (urgent/high/due today) into clean non-overlapping study/work blocks for today.',
+    parameters: {
+      type: 'object',
+      properties: {
+        startHour: { type: 'number', description: 'Optional 24h starting hour (defaults to next whole hour, min 8, max 21)' },
+        maxBlocks: { type: 'number', description: 'Maximum study blocks to schedule (1..5, default 3)' },
+      },
+    },
+  },
+  {
+    name: 'reschedule_overdue_tasks',
+    description: 'Reschedule all overdue open tasks to a target date (defaults to today).',
+    parameters: {
+      type: 'object',
+      properties: {
+        targetDate: { type: 'string', description: 'YYYY-MM-DD target date (defaults to today)' },
+      },
+    },
+  },
+  {
+    name: 'batch_create_tasks',
+    description: 'Create multiple tasks at once from a newline- or comma-separated list of titles.',
+    parameters: {
+      type: 'object',
+      properties: {
+        titles: { type: 'string', description: 'Task titles separated by newlines or commas' },
+        dueDate: { type: 'string', description: 'Optional YYYY-MM-DD due date (defaults to today)' },
+        priority: { type: 'string', description: 'Priority level', enum: ['urgent', 'high', 'medium', 'low'] },
+      },
+      required: ['titles'],
+    },
+  },
+  {
+    name: 'create_flashcard',
+    description: 'Create a spaced-repetition (SM-2) study flashcard in Tools Hub.',
+    parameters: {
+      type: 'object',
+      properties: {
+        deck: { type: 'string', description: 'Deck name (e.g. Algorithms, OS, Networks)' },
+        front: { type: 'string', description: 'Question or prompt side' },
+        back: { type: 'string', description: 'Answer or explanation side' },
+      },
+      required: ['front', 'back'],
+    },
+  },
+  {
+    name: 'add_expense',
+    description: 'Log a personal expense or income entry in the Budget Tracker.',
+    parameters: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', description: 'expense or income', enum: ['expense', 'income'] },
+        amount: { type: 'number', description: 'Positive numeric amount' },
+        category: { type: 'string', description: 'Category (Food, Transport, Tech & Gear, Study & Courses, Subscriptions, Bills, Other)' },
+        note: { type: 'string', description: 'Optional short note' },
+        date: { type: 'string', description: 'Optional YYYY-MM-DD date' },
+      },
+      required: ['amount'],
+    },
+  },
+  {
+    name: 'set_budget',
+    description: 'Set the monthly spending budget limit.',
+    parameters: {
+      type: 'object',
+      properties: {
+        amount: { type: 'number', description: 'Monthly budget amount (0 to clear)' },
+      },
+      required: ['amount'],
+    },
+  },
+  {
+    name: 'lookup_cs_knowledge',
+    description: 'Look up concise, structured CS / Software Engineering / Study reference from the built-in knowledge base (Big-O, BFS/DFS, Dijkstra, DP, Sorting, OS, DBMS/SQL, Networks, SOLID, System Design).',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'CS concept or question' },
+      },
+      required: ['query'],
     },
   },
   {
@@ -394,15 +489,27 @@ export function buildCompactContext(): string {
   const activeAlarms = s.settings.reminders.filter((r) => r.enabled)
   const focus = getFocusSnapshot()
   const isAdmin = getAdminGateState().state === 'authorized'
+  const analytics = computeProductivityAnalytics(s, today)
   return JSON.stringify({
     now: new Date().toISOString(),
     today,
     profile: { name: s.profile.displayName, motto: s.profile.motto },
     settings: {
       workspaceTheme: s.settings.workspaceTheme ?? 'dream',
+      csAccent: s.settings.csAccent ?? 'blue',
       theme: s.settings.theme,
       language: s.settings.language,
       focusMinutes: s.settings.focusMinutes,
+    },
+    telemetry: {
+      executionScore: analytics.executionScore,
+      focusLast7Minutes: analytics.focus.last7Minutes,
+      streakDays: analytics.focus.streakDays,
+      completionRate: analytics.tasks.completionRate,
+      overdueTasks: analytics.tasks.overdue,
+      peakWindow: analytics.peakWindow,
+      dueFlashcards: analytics.flashcards.dueToday,
+      budgetUsedPercent: analytics.budget.budgetUsedPercent,
     },
     counts: {
       openTasks: openTasks.length,
@@ -413,6 +520,8 @@ export function buildCompactContext(): string {
       activeAlarms: activeAlarms.length,
       quickNotes: (s.settings.quickNotes ?? []).length,
       habits: (s.settings.habits ?? []).length,
+      flashcards: (s.settings.flashcards ?? []).length,
+      expenses: (s.settings.expenses ?? []).length,
       unreadNotifications: s.notifications.filter((n) => !n.read).length,
     },
     focusTimer: { running: focus.running, kind: focus.kind, remainingSeconds: focus.remaining },
@@ -693,6 +802,10 @@ export async function executeAgentTool(
           patch.workspaceTheme = args.workspaceTheme
           changes.push(`workspace=${args.workspaceTheme}`)
         }
+        if (typeof args.csAccent === 'string' && ['blue', 'emerald', 'cyan', 'violet', 'amber'].includes(args.csAccent)) {
+          patch.csAccent = args.csAccent as CsAccentPreset
+          changes.push(`accent=${args.csAccent}`)
+        }
         if (args.theme === 'light' || args.theme === 'dark' || args.theme === 'system') {
           patch.theme = args.theme
           changes.push(`theme=${args.theme}`)
@@ -762,6 +875,187 @@ export async function executeAgentTool(
             ok: true,
             summary: `Sent announcement "${title}" to ${res.recipientCount} users`,
             data: res,
+          },
+        }
+      }
+
+      case 'analyze_productivity': {
+        const analytics = computeProductivityAnalytics(getState())
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Execution ${analytics.executionScore}/100 · Focus 7d: ${analytics.focus.last7Minutes}m · Tasks: ${analytics.tasks.completionRate}% · Streak: ${analytics.focus.streakDays}d`,
+            data: analytics,
+          },
+        }
+      }
+
+      case 'plan_my_day': {
+        const s = getState()
+        const today = todayKey()
+        const rank: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 }
+        const candidates = s.tasks
+          .filter((t) => !t.completed)
+          .sort((a, b) => {
+            const pDiff = (rank[a.priority] ?? 2) - (rank[b.priority] ?? 2)
+            if (pDiff !== 0) return pDiff
+            return (a.dueDate || '9999-99-99').localeCompare(b.dueDate || '9999-99-99')
+          })
+        const maxBlocks = Math.max(1, Math.min(5, Number(args.maxBlocks) || 3))
+        const top = candidates.slice(0, maxBlocks)
+        if (top.length === 0) {
+          return { status: 'done', record: { tool: name, ok: true, summary: 'No open tasks to schedule today', data: { created: [] } } }
+        }
+        const nowHour = new Date().getHours() + 1
+        let cursorMin = Math.max(8, Math.min(20, Number.isFinite(Number(args.startHour)) ? Number(args.startHour) : nowHour)) * 60
+        const weekday = new Date(`${today}T12:00:00`).getDay() as Weekday
+        const createdTitles: string[] = []
+        for (const task of top) {
+          const dur = Math.max(25, Math.min(90, task.estimatedMinutes || 45))
+          if (cursorMin + dur > 23 * 60 + 30) break
+          const startTime = `${String(Math.floor(cursorMin / 60)).padStart(2, '0')}:${String(cursorMin % 60).padStart(2, '0')}`
+          const endTotal = cursorMin + dur
+          const endTime = `${String(Math.floor(endTotal / 60)).padStart(2, '0')}:${String(endTotal % 60).padStart(2, '0')}`
+          await createSession({
+            title: task.title,
+            subjectId: task.subjectId,
+            recurrence: 'once',
+            weekday,
+            date: today,
+            startTime,
+            endTime,
+            type: 'study',
+            notes: 'Auto-scheduled by 4uLife AI Agent',
+          })
+          createdTitles.push(`${startTime}–${endTime} ${task.title}`)
+          cursorMin = endTotal + 15 // 15-min buffer between blocks
+        }
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Scheduled ${createdTitles.length} study blocks for today`,
+            data: { blocks: createdTitles },
+          },
+        }
+      }
+
+      case 'reschedule_overdue_tasks': {
+        const today = todayKey()
+        const targetDate = typeof args.targetDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.targetDate) ? args.targetDate : today
+        const overdue = getState().tasks.filter((t) => !t.completed && Boolean(t.dueDate) && t.dueDate < today)
+        for (const t of overdue) {
+          await updateTask(t.id, { dueDate: targetDate })
+        }
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: overdue.length
+              ? `Rescheduled ${overdue.length} overdue task(s) to ${targetDate}`
+              : 'No overdue tasks to reschedule',
+            data: { count: overdue.length, targetDate },
+          },
+        }
+      }
+
+      case 'batch_create_tasks': {
+        const rawTitles = String(args.titles ?? '')
+        const list = rawTitles
+          .split(/[\n,،]+/)
+          .map((item) => item.replace(/^[-•*\d.)\s]+/, '').trim())
+          .filter(Boolean)
+          .slice(0, 10)
+        if (list.length === 0) throw new Error('Provide at least one task title.')
+        const dueDate = typeof args.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.dueDate) ? args.dueDate : todayKey()
+        const priority = (['urgent', 'high', 'medium', 'low'].includes(String(args.priority)) ? String(args.priority) : 'medium') as TaskPriority
+        for (const title of list) {
+          await createTask({
+            title,
+            description: '',
+            subjectId: null,
+            dueDate,
+            dueTime: '',
+            priority,
+            category: 'study',
+            estimatedMinutes: 30,
+          })
+        }
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Created ${list.length} tasks (${dueDate})`,
+            data: { count: list.length, titles: list },
+          },
+        }
+      }
+
+      case 'create_flashcard': {
+        const card = await createFlashcard({
+          deck: typeof args.deck === 'string' ? args.deck : 'General',
+          front: String(args.front ?? ''),
+          back: String(args.back ?? ''),
+        })
+        return {
+          status: 'done',
+          record: { tool: name, ok: true, summary: `Added flashcard to "${card.deck}"`, data: card },
+        }
+      }
+
+      case 'add_expense': {
+        const entry = await createExpense({
+          kind: args.kind === 'income' ? 'income' : 'expense',
+          amount: Number(args.amount),
+          category: typeof args.category === 'string' ? args.category : 'Other',
+          note: typeof args.note === 'string' ? args.note : '',
+          date: typeof args.date === 'string' ? args.date : todayKey(),
+        })
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Logged ${entry.kind} ${entry.amount} (${entry.category})`,
+            data: entry,
+          },
+        }
+      }
+
+      case 'set_budget': {
+        const amount = Number(args.amount)
+        await setMonthlyBudget(amount)
+        return {
+          status: 'done',
+          record: { tool: name, ok: true, summary: `Set monthly budget to ${amount}` },
+        }
+      }
+
+      case 'lookup_cs_knowledge': {
+        const query = String(args.query ?? '')
+        const lang = getState().settings.language === 'ar' ? 'ar' : 'en'
+        const article = lookupCsKnowledge(query, lang)
+        if (!article) {
+          return {
+            status: 'done',
+            record: { tool: name, ok: false, summary: 'No matching local CS reference found.' },
+          }
+        }
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `CS Knowledge: ${lang === 'ar' ? article.titleAr : article.titleEn}`,
+            data: {
+              title: lang === 'ar' ? article.titleAr : article.titleEn,
+              body: lang === 'ar' ? article.bodyAr : article.bodyEn,
+            },
           },
         }
       }

@@ -6,6 +6,7 @@ import { useAdminGate } from '../services/edge/adminGate'
 import { UpdateBanner } from '../components/UpdateBanner'
 import { SyncIndicator } from '../components/SyncIndicator'
 import { AiAgentDrawer } from '../components/AiAgentDrawer'
+import { CommandPalette } from '../components/CommandPalette'
 import { useFocusTimer } from '../services/focusTimer'
 import { cn } from '../utils/cn'
 import { useI18n } from '../i18n/useI18n'
@@ -101,7 +102,20 @@ export function AppShell() {
   }, [])
   const [menuOpen, setMenuOpen] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
+  const [cmdkOpen, setCmdkOpen] = useState(false)
+  const [queuedAiPrompt, setQueuedAiPrompt] = useState<string | null>(null)
   const focusTimer = useFocusTimer()
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setCmdkOpen((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const adminGate = useAdminGate()
   // Only a server-confirmed answer adds the entry; loading/error/denied show
   // nothing rather than flashing a link that may not be usable.
@@ -127,6 +141,15 @@ export function AppShell() {
               {String(Math.floor(focusTimer.remaining / 60)).padStart(2, '0')}:{String(focusTimer.remaining % 60).padStart(2, '0')}
             </NavLink>
           )}
+          <button
+            type="button"
+            className="cmdk-trigger"
+            aria-label={t('cmdkButton')}
+            onClick={() => setCmdkOpen(true)}
+          >
+            <span>{t('cmdkButton')}</span>
+            <span className="cmdk-kbd">Ctrl K</span>
+          </button>
           <button
             type="button"
             className="topbar-ai-btn"
@@ -233,7 +256,20 @@ export function AppShell() {
           <span>{t('aiOpen')}</span>
         </button>
       )}
-      <AiAgentDrawer open={aiOpen} onClose={() => setAiOpen(false)} />
+      <AiAgentDrawer
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        queuedPrompt={queuedAiPrompt}
+        onConsumeQueuedPrompt={() => setQueuedAiPrompt(null)}
+      />
+      <CommandPalette
+        open={cmdkOpen}
+        onClose={() => setCmdkOpen(false)}
+        onAskAi={(prompt) => {
+          setQueuedAiPrompt(prompt)
+          setAiOpen(true)
+        }}
+      />
     </div>
   )
 }

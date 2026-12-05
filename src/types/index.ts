@@ -26,7 +26,32 @@ export type Entity<T> = T & { id: Id } & Timestamped
 
 export type ThemePreference = 'light' | 'dark' | 'system'
 export type WorkspaceTheme = 'dream' | 'cs'
+export type CsAccentPreset = 'blue' | 'emerald' | 'cyan' | 'violet' | 'amber'
 export type LanguagePreference = 'en' | 'ar'
+
+export interface FlashcardItem {
+  id: Id
+  deck: string
+  front: string
+  back: string
+  ease: number
+  intervalDays: number
+  /** YYYY-MM-DD next scheduled review date. */
+  nextReviewDate: string
+  reviews: number
+  createdAt: string
+}
+
+export interface ExpenseItem {
+  id: Id
+  kind: 'expense' | 'income'
+  amount: number
+  category: string
+  note: string
+  /** YYYY-MM-DD */
+  date: string
+  createdAt: string
+}
 
 export interface QuickNote {
   id: Id
@@ -88,6 +113,8 @@ export interface Settings {
   theme: ThemePreference
   /** Visual & domain workspace theme: 'dream' (Fine Arts / classic) or 'cs' (CS & Tech Pro). */
   workspaceTheme?: WorkspaceTheme
+  /** Accent color preset for the CS & Tech Pro theme. */
+  csAccent?: CsAccentPreset
   language: LanguagePreference
   /** Focus block length in minutes. */
   focusMinutes: number
@@ -106,6 +133,12 @@ export interface Settings {
   quickNotes?: QuickNote[]
   /** Optional daily habit tracker entries (Tools Hub). Stored inside preferences JSONB. */
   habits?: HabitItem[]
+  /** Optional spaced-repetition flashcards (Tools Hub). */
+  flashcards?: FlashcardItem[]
+  /** Optional personal expense/income entries (Tools Hub). */
+  expenses?: ExpenseItem[]
+  /** Optional monthly spending budget target (0 = unset). */
+  monthlyBudget?: number
   /** Whether these preferences currently live locally or in the cloud. */
   storage: 'local' | 'cloud'
 }

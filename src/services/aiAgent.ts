@@ -6,6 +6,10 @@ import {
   type PendingToolConfirmation,
   type ToolExecutionRecord,
 } from './aiTools'
+import { lookupCsKnowledge } from './aiKnowledge'
+import { normalizeArabic, parseNaturalDate, parseNaturalTime, splitCompoundCommands } from './aiNlu'
+import type { ProductivityAnalytics } from './analytics'
+import { todayKey } from './date'
 import { getState } from './store'
 
 export interface AiChatMessage {
@@ -25,15 +29,20 @@ export interface AgentTurnResult {
 
 function buildSystemPrompt(): string {
   const { settings } = getState()
-  const lang = settings.language === 'ar' ? 'Arabic (Egyptian / clean modern Arabic)' : 'English'
-  const ws = settings.workspaceTheme === 'cs' ? 'CS & Tech Pro (masculine, concise, technical)' : 'Dream & Fine Arts (warm, encouraging)'
+  const lang = settings.language === 'ar' ? 'Arabic (natural Egyptian / clean modern Arabic)' : 'English'
+  const ws = settings.workspaceTheme === 'cs'
+    ? 'CS & Tech Pro (sharp, masculine, concise, high-signal engineering mentor)'
+    : 'Dream & Fine Arts (warm, supportive, encouraging)'
   return [
-    'You are the built-in 4uLife AI Agent with FULL action access across the entire application.',
-    `Active workspace theme: ${ws}. Preferred user language: ${lang}. Reply in the same language the user writes in.`,
-    'You can read state and execute real actions immediately via function calling: tasks, subjects, schedule sessions, exams, alarms, focus timer, quick notes, habits, journal, goals, calculator/base converter, theme/language settings, navigation, notifications, and owner admin tools (when authorized).',
-    'Whenever the user asks you to do something in the app, CALL THE APPROPRIATE TOOL(S) directly rather than giving manual instructions.',
-    'Keep responses concise, structured, and accurate to the tool results.',
-    `Current live app state: ${buildCompactContext()}`,
+    'You are the built-in 4uLife Pro AI Agent with FULL action access across the entire application.',
+    `Active workspace theme: ${ws}. Preferred user language: ${lang}. Always respond in the language the user writes in.`,
+    'You have direct function-calling access to: real-time productivity analytics (analyze_productivity), automated day planning (plan_my_day), batch task creation & overdue rescheduling, tasks, subjects, schedule sessions, exams, alarms, focus timer + ambient sound, quick notes/code snippets, habits, spaced-repetition flashcards (SM-2), monthly expenses & budget, CS reference knowledge base, calculator/base converter, workspace theme + CS accent presets + dark/light mode, navigation, notifications, and owner admin tools (when verified).',
+    'Execution rules:',
+    '1. When the user asks to perform ANY action or multi-step workflow, CALL THE TOOLS directly (chain multiple calls if needed) rather than giving manual instructions.',
+    '2. When asked about performance/analytics/trends, call `analyze_productivity` first and cite ONLY the real numbers returned — never invent stats.',
+    '3. For technical CS/coding/study questions, give crisp, accurate, structured explanations with time/space complexity or concrete examples.',
+    '4. Be honest about system boundaries: sensitive actions (delete task/alarm, clear notifications, broadcast announcement) require user confirmation.',
+    `Live app & telemetry state: ${buildCompactContext()}`,
   ].join('\n')
 }
 
@@ -80,7 +89,7 @@ async function runGeminiTurn(
   navigate?: (path: string) => void,
 ): Promise<AgentTurnResult> {
   const contents: GeminiContent[] = history
-    .slice(-12)
+    .slice(-14)
     .map((m) => ({
       role: m.role === 'user' ? 'user' : 'model',
       parts: [{ text: m.content }],
@@ -91,7 +100,7 @@ async function runGeminiTurn(
   let pending: PendingToolConfirmation | null = null
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent`
 
-  for (let step = 0; step < 6; step += 1) {
+  for (let step = 0; step < 10; step += 1) {
     const res = await fetch(url, {
       method: 'POST',
       headers: {
@@ -178,14 +187,14 @@ async function runOpenAiTurn(
 
   const messages: Array<Record<string, unknown>> = [
     { role: 'system', content: buildSystemPrompt() },
-    ...history.slice(-12).map((m) => ({ role: m.role, content: m.content })),
+    ...history.slice(-14).map((m) => ({ role: m.role, content: m.content })),
     { role: 'user', content: userText },
   ]
 
   const actions: ToolExecutionRecord[] = []
   let pending: PendingToolConfirmation | null = null
 
-  for (let step = 0; step < 6; step += 1) {
+  for (let step = 0; step < 10; step += 1) {
     const res = await fetch(url, {
       method: 'POST',
       headers: {
@@ -240,23 +249,271 @@ async function runOpenAiTurn(
 }
 
 /* ------------------------------------------------------------------ */
-/* Built-in Local Smart Command Engine (Offline / No-Key Fallback)     */
+/* Built-in Local Smart NLU + Knowledge + Compound Command Engine      */
 /* ------------------------------------------------------------------ */
 
-function extractTime(text: string): string | null {
-  const m = /\b(\d{1,2}):(\d{2})\b/.exec(text)
-  if (m) {
-    const h = Number(m[1]), min = Number(m[2])
-    if (h >= 0 && h <= 23 && min >= 0 && min <= 59) return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`
+function guessExpenseCategory(norm: string): string {
+  if (/(اكل|طعام|قهوه|كوفي|مطعم|غدا|فطار|عشا|food|coffee|lunch|dinner)/.test(norm)) return 'Food'
+  if (/(مواصلات|اوبر|مترو|بنزين|تاكسي|transport|uber|metro|bus|fuel)/.test(norm)) return 'Transport'
+  if (/(كورس|كتاب|مذاكره|جامعه|course|book|study|udemy)/.test(norm)) return 'Study & Courses'
+  if (/(نت|باقه|اشتراك|سبوتيفاي|subscription|internet|wifi|cloud)/.test(norm)) return 'Subscriptions'
+  if (/(لابتوب|ماوس|كيبورد|موبايل|هارد|tech|gear|hardware)/.test(norm)) return 'Tech & Gear'
+  if (/(فاتوره|كهربا|مياه|ايجار|bill|rent)/.test(norm)) return 'Bills'
+  return 'Other'
+}
+
+async function runSingleLocalCommand(
+  rawSegment: string,
+  ar: boolean,
+  run: (tool: string, args: Record<string, unknown>) => Promise<Awaited<ReturnType<typeof executeAgentTool>>>,
+): Promise<string | null> {
+  const text = rawSegment.trim()
+  const norm = normalizeArabic(text).toLowerCase()
+  const today = todayKey()
+
+  // 1. Productivity analytics & executive KPI report
+  if (/(حلل ادائي|تحليل ادائي|تحليلاتي|مؤشراتي|تقرير ادائي|انتاجيتي|analyze my|analytics|execution score|performance report|my stats|telemetry)/.test(norm)) {
+    const out = await run('analyze_productivity', {})
+    if (out.status === 'done' && out.record.ok && out.record.data) {
+      const a = out.record.data as ProductivityAnalytics
+      const topInsights = a.insights.slice(0, 3).map((i) => `• ${ar ? i.ar : i.en}`).join('\n')
+      return ar
+        ? [
+            `📊 تقرير أدائك الحقيقي الآن:`,
+            `• مؤشر الإنجاز الكلي: ${a.executionScore}/100`,
+            `• تركيز آخر 7 أيام: ${a.focus.last7Minutes} دقيقة (متوسط ${a.focus.dailyAvg7d} د/يوم · سلسلة ${a.focus.streakDays} أيام)`,
+            `• إنجاز المهام: ${a.tasks.completionRate}% (${a.tasks.completed}/${a.tasks.total} — مفتوحة: ${a.tasks.open}، متأخرة: ${a.tasks.overdue})`,
+            `• العادات اليوم: ${a.habits.doneToday}/${a.habits.total} | بطاقات المراجعة المستحقة: ${a.flashcards.dueToday}`,
+            a.budget.totalExpense > 0 ? `• مصاريف الشهر: ${a.budget.totalExpense}${a.budget.monthlyBudget > 0 ? ` / ${a.budget.monthlyBudget} (${a.budget.budgetUsedPercent}%)` : ''}` : '',
+            '',
+            '💡 توصيات ذكية:',
+            topInsights,
+          ].filter(Boolean).join('\n')
+        : [
+            `📊 Live Real-Data Performance Report:`,
+            `• Execution Score: ${a.executionScore}/100`,
+            `• 7d Focus: ${a.focus.last7Minutes}m (avg ${a.focus.dailyAvg7d}m/day · ${a.focus.streakDays}d streak)`,
+            `• Tasks: ${a.tasks.completionRate}% (${a.tasks.completed}/${a.tasks.total} — ${a.tasks.open} open, ${a.tasks.overdue} overdue)`,
+            `• Habits today: ${a.habits.doneToday}/${a.habits.total} | Due flashcards: ${a.flashcards.dueToday}`,
+            '',
+            '💡 Smart Insights:',
+            topInsights,
+          ].join('\n')
+    }
   }
-  const hrOnly = /(?:الساعة|الساعه|at)\s+(\d{1,2})(?:\s*(ص|صباحا|am|م|مساء|pm))?/i.exec(text)
-  if (hrOnly) {
-    let h = Number(hrOnly[1])
-    const suffix = (hrOnly[2] ?? '').toLowerCase()
-    if ((suffix === 'م' || suffix === 'مساء' || suffix === 'pm') && h < 12) h += 12
-    if ((suffix === 'ص' || suffix === 'صباحا' || suffix === 'am') && h === 12) h = 0
-    if (h >= 0 && h <= 23) return `${String(h).padStart(2, '0')}:00`
+
+  // 2. Auto-plan my day
+  if (/(خطط يومي|رتب يومي|رتب جدولي|نظم يومي|plan my day|auto schedule|schedule my tasks)/.test(norm)) {
+    const out = await run('plan_my_day', { maxBlocks: 3 })
+    if (out.status === 'done' && out.record.ok) {
+      const blocks = ((out.record.data as { blocks?: string[] } | undefined)?.blocks) ?? []
+      if (blocks.length === 0) {
+        return ar ? 'معندكش مهام مفتوحة حالياً عشان أوزعها على جدول النهاردة — ضيف مهامك الأول!' : 'No open tasks to schedule today — add some tasks first!'
+      }
+      return ar
+        ? `📅 رتبتلك يومك تلقائياً بـ ${blocks.length} جلسات:\n${blocks.map((b) => `• ${b}`).join('\n')}`
+        : `📅 Auto-planned ${blocks.length} focus blocks for today:\n${blocks.map((b) => `• ${b}`).join('\n')}`
+    }
   }
+
+  // 3. Reschedule overdue tasks
+  if (/(اجل|رحل|انقل|reschedule|move)/.test(norm) && /(متاخر|متاخره|القديمه|overdue)/.test(norm)) {
+    const targetDate = parseNaturalDate(text, today) ?? today
+    const out = await run('reschedule_overdue_tasks', { targetDate })
+    if (out.status === 'done') {
+      const count = ((out.record.data as { count?: number } | undefined)?.count) ?? 0
+      return ar
+        ? (count > 0 ? `تم ترحيل ${count} مهام متأخرة إلى ${targetDate} ✅` : 'مفيش مهام متأخرة عندك حالياً ✨')
+        : out.record.summary
+    }
+  }
+
+  // 4. Budget & Expenses ("صرفت 150 مواصلات", "spent 80 coffee", "حدد الميزانية 4000")
+  if (/(ميزانيه|الميزانيه|budget)/.test(norm) && /\d+/.test(norm)) {
+    const m = /(\d+(?:\.\d+)?)/.exec(norm)
+    if (m) {
+      await run('set_budget', { amount: Number(m[1]) })
+      return ar ? `تم تحديد الميزانية الشهرية بمبلغ ${m[1]} ✅` : `Monthly budget set to ${m[1]} ✅`
+    }
+  }
+  if (/(صرفت|دفعت|مصروف|اشتريت|دخل|استلمت|كسبت|spent|paid|expense|income|earned)/.test(norm) && /\d+/.test(norm)) {
+    const amt = /(\d+(?:\.\d+)?)/.exec(norm)
+    if (amt) {
+      const kind = /(دخل|استلمت|كسبت|مرتب|income|earned|salary)/.test(norm) ? 'income' : 'expense'
+      const category = guessExpenseCategory(norm)
+      const note = text.replace(/(صرفت|دفعت|مصروف|اشتريت|دخل|استلمت|كسبت|جنيه|ج|ريال|دولار|spent|paid|expense|income|earned|egp|\$|\d+(?:\.\d+)?)/gi, ' ').replace(/\s+/g, ' ').trim()
+      const date = parseNaturalDate(text, today) ?? today
+      await run('add_expense', { kind, amount: Number(amt[1]), category, note, date })
+      return ar
+        ? `تم تسجيل ${kind === 'income' ? 'دخل' : 'مصروف'} ${amt[1]} (${category}${note ? ` — ${note}` : ''}) 💰`
+        : `Logged ${kind} ${amt[1]} in ${category}${note ? ` (${note})` : ''} 💰`
+    }
+  }
+
+  // 5. Flashcards ("ضيف بطاقة مراجعة: السؤال | الإجابة")
+  if (/(بطاقه|بطاقة|فلاش كارد|flashcard)/.test(norm) && /(ضيف|اضف|اعمل|add|create|new)/.test(norm)) {
+    const cleaned = text.replace(/^.*?(?:بطاقة|بطاقه|فلاش كارد|flashcard)\s*(?:مراجعة|مراجعه)?\s*[:：-]?\s*/i, '').trim()
+    const parts = cleaned.split(/\s*(?:\||::|->|=>|الإجابة:|الاجابه:|answer:)\s*/i)
+    if (parts.length >= 2 && parts[0] && parts[1]) {
+      await run('create_flashcard', { deck: 'CS Study', front: parts[0].trim(), back: parts[1].trim() })
+      return ar ? `تمت إضافة بطاقة المراجعة بنظام SM-2 🧠` : `Added SM-2 spaced-repetition flashcard 🧠`
+    }
+  }
+
+  // 6. Theme / Workspace / CS Accent / Language switching
+  if (/(ثيم|theme|شباب|حاسبات|حسابات|بنات|الحلم|دارك|ليلي|فاتح|dark|light|عربي|انجليزي|english|arabic|لون|accent|emerald|اخضر|cyan|سيان|violet|بنفسجي|amber|عنبر|ازرق|cobalt)/.test(norm)
+      && /(حول|غير|شغل|فعل|لون|ثيم|switch|change|set|mode|theme|accent)/.test(norm)) {
+    const patch: Record<string, unknown> = {}
+    if (/(حاسبات|حسابات|شباب|تقني|شغلي|برمجه|cs|tech|pro)/.test(norm)) patch.workspaceTheme = 'cs'
+    if (/(بنات|الحلم|فنون|كلاسيك|dream|classic|art)/.test(norm)) patch.workspaceTheme = 'dream'
+    if (/(داكن|دارك|ليلي|dark)/.test(norm)) patch.theme = 'dark'
+    if (/(فاتح|نهاري|light)/.test(norm)) patch.theme = 'light'
+    if (/(عربي|العربيه|arabic)/.test(norm)) patch.language = 'ar'
+    if (/(انجليزي|english)/.test(norm)) patch.language = 'en'
+    if (/(اخضر|ماتريكس|emerald|green)/.test(norm)) { patch.workspaceTheme = 'cs'; patch.csAccent = 'emerald' }
+    else if (/(سيان|سماوي|cyan)/.test(norm)) { patch.workspaceTheme = 'cs'; patch.csAccent = 'cyan' }
+    else if (/(بنفسجي|violet|purple)/.test(norm)) { patch.workspaceTheme = 'cs'; patch.csAccent = 'violet' }
+    else if (/(عنبر|برتقالي|ذهبي|amber|orange)/.test(norm)) { patch.workspaceTheme = 'cs'; patch.csAccent = 'amber' }
+    else if (/(ازرق|كوبالت|cobalt|blue)/.test(norm) && /(لون|accent|ثيم)/.test(norm)) { patch.workspaceTheme = 'cs'; patch.csAccent = 'blue' }
+
+    if (Object.keys(patch).length > 0) {
+      await run('update_appearance', patch)
+      return ar ? 'تم تحديث مظهر وإعدادات التطبيق فوراً ⚡' : 'Appearance settings updated immediately ⚡'
+    }
+  }
+
+  // 7. Alarms (supports natural dates + natural times)
+  if (/(منبه|تنبيه|فكرني|alarm|remind)/.test(norm)) {
+    const time = parseNaturalTime(text)
+    if (time) {
+      const date = parseNaturalDate(text, today)
+      const label = text
+        .replace(/(اظبط|اضبط|ضيف|اضف|اعمل|شغل|منبه|تنبيه|فكرني|الساعة|الساعه|بكرة|بكره|غدا|غداً|بعد بكرة|بعد بكره|ونص|ونصف|وربع|الا ربع|بالليل|بليل|الصبح|صباحا|صباحاً|مساء|مساءً|set|add|create|alarm|remind|me|at|for|tomorrow|today|\d{1,2}:\d{2}|\b\d{1,2}\b\s*(ص|م|am|pm)?)/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim() || (ar ? 'منبه جديد' : 'New alarm')
+      await run('create_alarm', { label, time, ...(date && date !== today ? { date } : {}), tone: 'alarm' })
+      return ar
+        ? `تم ضبط المنبه «${label}» الساعة ${time}${date && date !== today ? ` (${date})` : ''} ✅`
+        : `Alarm "${label}" set for ${time}${date && date !== today ? ` on ${date}` : ''} ✅`
+    }
+  }
+
+  // 8. Focus Timer + Ambient Sound
+  if (/(تركيز|مؤقت|بومودورو|focus|pomodoro|timer)/.test(norm) && !/(اشرح|يعني ايه|ايه هو|explain|what is)/.test(norm)) {
+    if (/(وقف|ايقاف|pause|stop)/.test(norm)) {
+      await run('control_focus_timer', { action: 'pause' })
+      return ar ? 'تم إيقاف مؤقت التركيز مؤقتاً.' : 'Focus timer paused.'
+    }
+    if (/(صفر|اعاده|reset)/.test(norm)) {
+      await run('control_focus_timer', { action: 'reset' })
+      return ar ? 'تمت إعادة ضبط المؤقت.' : 'Focus timer reset.'
+    }
+    const minMatch = /(\d{1,3})\s*(دقيقه|دقايق|دقائق|min|m\b)/.exec(norm)
+    const minutes = minMatch ? Number(minMatch[1]) : undefined
+    const ambient = /(مطر|rain)/.test(norm) ? 'rain' : /(بني|ضوضاء|brown)/.test(norm) ? 'brown' : /(لوفي|دافئ|lofi)/.test(norm) ? 'lofi' : undefined
+    await run('control_focus_timer', { action: 'start', kind: 'focus', minutes, ...(ambient ? { ambient } : {}) })
+    await run('navigate_to', { route: '/focus' })
+    return ar
+      ? `بدأنا جلسة تركيز${minutes ? ` لمدة ${minutes} دقيقة` : ''} 🎯`
+      : `Started focus session${minutes ? ` for ${minutes} min` : ''} 🎯`
+  }
+
+  // 9. Create task (with natural date + natural time + priority)
+  if (/(مهمه|تاسك|task|todo)/.test(norm) && /(ضيف|اضف|اعمل|جديده|جديد|add|create|new)/.test(norm)) {
+    const dueTime = parseNaturalTime(text) ?? ''
+    const dueDate = parseNaturalDate(text, today) ?? today
+    const priority = /(عاجل|عاجله|ضروري|urgent)/.test(norm) ? 'urgent' : /(مهم|عالي|عاليه|high)/.test(norm) ? 'high' : 'medium'
+    const title = text
+      .replace(/(ضيف|اضف|أضف|اعمل|لي|مهمة|مهمه|تاسك|جديدة|جديده|جديد|عاجلة|عاجله|عاجل|بكرة|بكره|غدا|غداً|بعد بكرة|بعد بكره|النهاردة|النهارده|اليوم|ونص|ونصف|وربع|بالليل|بليل|الصبح|صباحا|مساء|الفجر|الضهر|الظهر|العصر|المغرب|العشاء|add|create|new|task|todo|urgent|high|tomorrow|today|at\s+\d{1,2}(:\d{2})?\s*(am|pm)?|الساعة\s+\d{1,2}(:\d{2})?|الساعه\s+\d{1,2}(:\d{2})?)/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || (ar ? 'مهمة جديدة' : 'New task')
+    await run('create_task', { title, dueDate, dueTime, priority })
+    return ar
+      ? `تمت إضافة المهمة «${title}» (${dueDate}${dueTime ? ` · ${dueTime}` : ''}) ✅`
+      : `Task "${title}" added (${dueDate}${dueTime ? ` · ${dueTime}` : ''}) ✅`
+  }
+
+  // 10. Complete task
+  if (/(خلصت|اتمم|انهيت|complete|finish|done)/.test(norm) && /(مهمه|تاسك|task)/.test(norm)) {
+    const query = text.replace(/(خلصت|اتمم|أتمم|انهيت|أنهيت|مهمة|مهمه|تاسك|complete|finish|done|task)/gi, ' ').trim()
+    if (query) {
+      const outcome = await run('complete_task', { query, completed: true })
+      if (outcome.status === 'done' && outcome.record.ok) {
+        return ar ? `عاش! تم إتمام المهمة ✅` : `Done! ${outcome.record.summary}`
+      }
+    }
+  }
+
+  // 11. Quick note / habit
+  if (/(ملاحظه|نوت|كود|note|snippet)/.test(norm) && /(ضيف|احفظ|سجل|save|add|create)/.test(norm)) {
+    const body = text.replace(/(ضيف|احفظ|سجل|ملاحظة|ملاحظه|نوت|كود|save|add|create|note|snippet)/gi, ' ').trim()
+    await run('create_quick_note', { title: body.slice(0, 40) || 'Note', body })
+    return ar ? 'تم حفظ الملاحظة السريعة في مركز الأدوات 📝' : 'Quick note saved in Tools Hub 📝'
+  }
+
+  if (/(عاده|habit)/.test(norm) && /(ضيف|اضف|اعمل|add|create|new)/.test(norm)) {
+    const title = text.replace(/(ضيف|اضف|أضف|اعمل|عادة|عاده|جديدة|جديده|add|create|new|habit)/gi, ' ').trim()
+    if (title) {
+      await run('manage_habit', { action: 'create', title })
+      return ar ? `تمت إضافة العادة «${title}» 🔥` : `Habit "${title}" added 🔥`
+    }
+  }
+
+  // 12. Calculator / Base converter
+  if (/(احسب|حاسبه|حول|calc|compute|convert|hex|bin|binary|oct)/.test(norm)) {
+    const baseNum = /\b(0x[0-9a-f]+|0b[01]+|\d+)\b/i.exec(text)
+    if (/(hex|bin|binary|oct|باينري|ثنائي|سادس عشر|هيكس)/.test(norm) && baseNum) {
+      const token = baseNum[1]
+      const fromBase = token.toLowerCase().startsWith('0x') ? 16 : token.toLowerCase().startsWith('0b') ? 2 : 10
+      const out = await run('calculate_or_convert', { number: token, fromBase })
+      if (out.status === 'done' && out.record.ok) return out.record.summary
+    }
+    const exprMatch = text.replace(/(احسب|حاسبة|حاسبه|calc|compute|calculate|=)/gi, '').trim()
+    if (/[0-9]/.test(exprMatch)) {
+      const out = await run('calculate_or_convert', { expression: exprMatch })
+      if (out.status === 'done' && out.record.ok) return out.record.summary
+    }
+  }
+
+  // 13. Notifications read/clear
+  if (/(اشعارات|notifications)/.test(norm) && /(اقرا|مقروء|read|امسح|مسح|clear)/.test(norm)) {
+    const isClear = /(امسح|مسح|clear|حذف)/.test(norm)
+    await run('manage_notifications', { action: isClear ? 'clear_all' : 'mark_all_read' })
+    return isClear
+      ? (ar ? 'تأكيد مسح كل الإشعارات مطلوب تحت.' : 'Please confirm clearing all notifications below.')
+      : (ar ? 'تم تعليم كل الإشعارات كمقروءة ✅' : 'Marked all notifications as read ✅')
+  }
+
+  // 14. Navigation
+  const routeMap: Array<[RegExp, string, string]> = [
+    [/(ادوات|tools|حاسبه|gpa|فلاش|بطاقات|ميزانيه|cheatsheet)/, '/tools', ar ? 'مركز الأدوات' : 'Tools Hub'],
+    [/(مرسم|سبوره|رسم|studio|canvas|whiteboard)/, '/studio', ar ? 'المرسم / السبورة' : 'Studio'],
+    [/(ادمن|تحكم|admin)/, '/admin', ar ? 'لوحة الأدمن' : 'Admin Console'],
+    [/(اعدادات|settings)/, '/settings', ar ? 'الإعدادات' : 'Settings'],
+    [/(اشعارات|notifications)/, '/notifications', ar ? 'الإشعارات' : 'Notifications'],
+    [/(جدول|schedule)/, '/schedule', ar ? 'الجدول' : 'Schedule'],
+    [/(تقويم|calendar)/, '/calendar', ar ? 'التقويم' : 'Calendar'],
+    [/(امتحان|امتحانات|exams)/, '/exams', ar ? 'الامتحانات' : 'Exams'],
+    [/(مهام|tasks)/, '/tasks', ar ? 'المهام' : 'Tasks'],
+    [/(تقدم|انجاز|تحليلات|مؤشرات|progress|analytics)/, '/progress', ar ? 'التحليلات والتقدم' : 'Analytics & Progress'],
+    [/(رئيسيه|home)/, '/', ar ? 'الرئيسية' : 'Home'],
+  ]
+  if (/(افتح|روح|انتقل|وديني|open|go to|show|navigate)/.test(norm)) {
+    for (const [pattern, route, label] of routeMap) {
+      if (pattern.test(norm)) {
+        await run('navigate_to', { route })
+        return ar ? `فتحتلك ${label} 🚀` : `Opened ${label} 🚀`
+      }
+    }
+  }
+
+  // 15. Built-in CS / Software Engineering / Study Knowledge Base Q&A
+  const kb = lookupCsKnowledge(text, ar ? 'ar' : 'en')
+  if (kb) {
+    await run('lookup_cs_knowledge', { query: text })
+    return `📘 ${ar ? kb.titleAr : kb.titleEn}\n\n${ar ? kb.bodyAr : kb.bodyEn}`
+  }
+
   return null
 }
 
@@ -265,7 +522,6 @@ async function runLocalCommandTurn(
   navigate?: (path: string) => void,
 ): Promise<AgentTurnResult> {
   const text = userText.trim()
-  const lower = text.toLowerCase()
   const ar = /[\u0600-\u06FF]/.test(text) || getState().settings.language === 'ar'
   const actions: ToolExecutionRecord[] = []
   let pending: PendingToolConfirmation | null = null
@@ -277,160 +533,20 @@ async function runLocalCommandTurn(
     return res
   }
 
-  // 1. Theme / Workspace / Language switching
-  if (/(ثيم|theme|شباب|حاسبات|حسابات|بنات|الحلم|دارك|ليلي|فاتح|dark|light|عربي|انجليزي|english|arabic)/i.test(text) && /(حول|غير|غيّر|شغل|فعّل|switch|change|set|mode|theme|ثيم)/i.test(text)) {
-    const patch: Record<string, unknown> = {}
-    if (/(حاسبات|حسابات|شباب|تقني|شغلي|برمجة|cs|tech|pro)/i.test(text)) patch.workspaceTheme = 'cs'
-    if (/(بنات|الحلم|فنون|كلاسيك|dream|classic|art)/i.test(text)) patch.workspaceTheme = 'dream'
-    if (/(داكن|دارك|ليلي|dark)/i.test(text)) patch.theme = 'dark'
-    if (/(فاتح|نهاري|light)/i.test(text)) patch.theme = 'light'
-    if (/(عربي|العربية|arabic)/i.test(text)) patch.language = 'ar'
-    if (/(انجليزي|إنجليزي|english)/i.test(text)) patch.language = 'en'
-    if (Object.keys(patch).length > 0) {
-      await run('update_appearance', patch)
-      return {
-        reply: ar ? 'تم تحديث مظهر وإعدادات التطبيق فوراً ⚡' : 'Appearance settings updated immediately ⚡',
-        actions,
-        pending,
-      }
-    }
+  // Support compound multi-action commands in one message!
+  const segments = splitCompoundCommands(text)
+  const replies: string[] = []
+  for (const seg of segments) {
+    const reply = await runSingleLocalCommand(seg, ar, run)
+    if (reply) replies.push(reply)
+    if (pending) break
   }
 
-  // 2. Alarms
-  if (/(منبه|تنبيه|فكرني|alarm|remind)/i.test(text)) {
-    const time = extractTime(text)
-    if (time) {
-      const label = text
-        .replace(/(اظبط|اضبط|ضيف|اعمل|شغل|منبه|تنبيه|فكرني|الساعة|الساعه|set|add|create|alarm|remind|me|at|for|\d{1,2}:\d{2}|\b\d{1,2}\b\s*(ص|م|am|pm|صباحا|مساء)?)/gi, ' ')
-        .replace(/\s+/g, ' ')
-        .trim() || (ar ? 'منبه جديد' : 'New alarm')
-      await run('create_alarm', { label, time, tone: 'alarm' })
-      return {
-        reply: ar ? `تم ضبط المنبه «${label}» الساعة ${time} ✅` : `Alarm "${label}" set for ${time} ✅`,
-        actions,
-        pending,
-      }
-    }
+  if (replies.length > 0) {
+    return { reply: replies.join('\n\n'), actions, pending }
   }
 
-  // 3. Focus Timer
-  if (/(تركيز|مؤقت|بومودورو|focus|pomodoro|timer)/i.test(text)) {
-    if (/(وقف|ايقاف|إيقاف|pause|stop)/i.test(text)) {
-      await run('control_focus_timer', { action: 'pause' })
-      return { reply: ar ? 'تم إيقاف مؤقت التركيز مؤقتاً.' : 'Focus timer paused.', actions, pending }
-    }
-    if (/(صفر|اعادة|إعادة|reset)/i.test(text)) {
-      await run('control_focus_timer', { action: 'reset' })
-      return { reply: ar ? 'تمت إعادة ضبط المؤقت.' : 'Focus timer reset.', actions, pending }
-    }
-    const minMatch = /(\d{1,3})\s*(دقيقة|دقايق|دقائق|min|m\b)/i.exec(text)
-    const minutes = minMatch ? Number(minMatch[1]) : undefined
-    await run('control_focus_timer', { action: 'start', kind: 'focus', minutes })
-    await run('navigate_to', { route: '/focus' })
-    return {
-      reply: ar ? `بدأنا جلسة تركيز${minutes ? ` لمدة ${minutes} دقيقة` : ''} 🎯` : `Started focus session${minutes ? ` for ${minutes} min` : ''} 🎯`,
-      actions,
-      pending,
-    }
-  }
-
-  // 4. Create task
-  if (/(مهمة|تاسك|task|todo)/i.test(text) && /(ضيف|اضف|أضف|اعمل|جديدة|جديد|add|create|new)/i.test(text)) {
-    const time = extractTime(text) ?? ''
-    const priority = /(عاجل|ضروري|urgent)/i.test(text) ? 'urgent' : /(مهم|عالي|high)/i.test(text) ? 'high' : 'medium'
-    const title = text
-      .replace(/(ضيف|اضف|أضف|اعمل|لي|مهمة|تاسك|جديدة|جديد|عاجلة|عاجل|مهمة|add|create|new|task|todo|urgent|high|at\s+\d{1,2}(:\d{2})?|الساعة\s+\d{1,2}(:\d{2})?)/gi, ' ')
-      .replace(/\s+/g, ' ')
-      .trim() || (ar ? 'مهمة جديدة' : 'New task')
-    await run('create_task', { title, dueTime: time, priority })
-    return {
-      reply: ar ? `تمت إضافة المهمة «${title}» ✅` : `Task "${title}" added ✅`,
-      actions,
-      pending,
-    }
-  }
-
-  // 5. Complete task
-  if (/(خلصت|اتمم|أتمم|انهيت|أنهيت|complete|finish|done)/i.test(text) && /(مهمة|تاسك|task)/i.test(text)) {
-    const query = text.replace(/(خلصت|اتمم|أتمم|انهيت|أنهيت|مهمة|تاسك|complete|finish|done|task)/gi, ' ').trim()
-    if (query) {
-      const outcome = await run('complete_task', { query, completed: true })
-      if (outcome.status === 'done' && outcome.record.ok) {
-        return { reply: ar ? `عاش! تم إتمام المهمة ✅` : `Done! ${outcome.record.summary}`, actions, pending }
-      }
-    }
-  }
-
-  // 6. Quick note / habit
-  if (/(ملاحظة|نوت|كود|note|snippet)/i.test(text) && /(ضيف|احفظ|سجل|save|add|create)/i.test(text)) {
-    const body = text.replace(/(ضيف|احفظ|سجل|ملاحظة|نوت|كود|save|add|create|note|snippet)/gi, ' ').trim()
-    await run('create_quick_note', { title: body.slice(0, 40) || 'Note', body })
-    return { reply: ar ? 'تم حفظ الملاحظة السريعة في مركز الأدوات 📝' : 'Quick note saved in Tools Hub 📝', actions, pending }
-  }
-
-  if (/(عادة|habit)/i.test(text) && /(ضيف|اضف|أضف|اعمل|add|create|new)/i.test(text)) {
-    const title = text.replace(/(ضيف|اضف|أضف|اعمل|عادة|جديدة|add|create|new|habit)/gi, ' ').trim()
-    if (title) {
-      await run('manage_habit', { action: 'create', title })
-      return { reply: ar ? `تمت إضافة العادة «${title}» 🔥` : `Habit "${title}" added 🔥`, actions, pending }
-    }
-  }
-
-  // 7. Calculator / Base converter
-  if (/(احسب|حاسبة|حول|calc|compute|convert|hex|bin|binary|oct)/i.test(text)) {
-    const baseNum = /\b(0x[0-9a-f]+|0b[01]+|\d+)\b/i.exec(text)
-    if (/(hex|bin|binary|oct|باينري|ثنائي|سادس عشر|هيكس)/i.test(text) && baseNum) {
-      const token = baseNum[1]
-      const fromBase = token.toLowerCase().startsWith('0x') ? 16 : token.toLowerCase().startsWith('0b') ? 2 : 10
-      const out = await run('calculate_or_convert', { number: token, fromBase })
-      if (out.status === 'done' && out.record.ok) {
-        return { reply: out.record.summary, actions, pending }
-      }
-    }
-    const exprMatch = text.replace(/(احسب|حاسبة|calc|compute|calculate|=)/gi, '').trim()
-    const out = await run('calculate_or_convert', { expression: exprMatch })
-    if (out.status === 'done' && out.record.ok) {
-      return { reply: `${out.record.summary}`, actions, pending }
-    }
-  }
-
-  // 8. Notifications read/clear
-  if (/(إشعارات|اشعارات|notifications)/i.test(text) && /(اقرأ|مقروء|read|امسح|مسح|clear)/i.test(text)) {
-    const isClear = /(امسح|مسح|clear|حذف)/i.test(text)
-    await run('manage_notifications', { action: isClear ? 'clear_all' : 'mark_all_read' })
-    return {
-      reply: pending
-        ? (ar ? 'تأكيد مسح كل الإشعارات مطلوب تحت.' : 'Please confirm clearing all notifications below.')
-        : (ar ? 'تم تعليم كل الإشعارات كمقروءة ✅' : 'Marked all notifications as read ✅'),
-      actions,
-      pending,
-    }
-  }
-
-  // 9. Navigation
-  const routeMap: Array<[RegExp, string, string]> = [
-    [/(أدوات|ادوات|tools|حاسبة|gpa)/i, '/tools', ar ? 'مركز الأدوات' : 'Tools Hub'],
-    [/(مرسم|سبورة|رسم|studio|canvas|whiteboard)/i, '/studio', ar ? 'المرسم / السبورة' : 'Studio'],
-    [/(أدمن|ادمن|تحكم|admin)/i, '/admin', ar ? 'لوحة الأدمن' : 'Admin Console'],
-    [/(إعدادات|اعدادات|settings)/i, '/settings', ar ? 'الإعدادات' : 'Settings'],
-    [/(إشعارات|اشعارات|notifications)/i, '/notifications', ar ? 'الإشعارات' : 'Notifications'],
-    [/(جدول|schedule)/i, '/schedule', ar ? 'الجدول' : 'Schedule'],
-    [/(تقويم|calendar)/i, '/calendar', ar ? 'التقويم' : 'Calendar'],
-    [/(امتحان|امتحانات|exams)/i, '/exams', ar ? 'الامتحانات' : 'Exams'],
-    [/(مهام|tasks)/i, '/tasks', ar ? 'المهام' : 'Tasks'],
-    [/(تقدم|إنجاز|انجاز|progress)/i, '/progress', ar ? 'التقدم' : 'Progress'],
-    [/(رئيسية|home)/i, '/', ar ? 'الرئيسية' : 'Home'],
-  ]
-  if (/(افتح|روح|انتقل|وديني|open|go to|show|navigate)/i.test(lower)) {
-    for (const [pattern, route, label] of routeMap) {
-      if (pattern.test(text)) {
-        await run('navigate_to', { route })
-        return { reply: ar ? `فتحتلك ${label} 🚀` : `Opened ${label} 🚀`, actions, pending }
-      }
-    }
-  }
-
-  // 10. Default: Live summary + helpful command guide
+  // Fallback: Live summary + upgraded command showcase
   const summaryOutcome = await run('get_app_summary', {})
   const data = summaryOutcome.status === 'done' ? (summaryOutcome.record.data as {
     openTasks?: Array<{ title: string; dueDate: string }>
@@ -444,15 +560,16 @@ async function runLocalCommandTurn(
   if (ar) {
     return {
       reply: [
-        `ملخص وضعك الحالي: عندك ${openCount} مهام مفتوحة، ${activeAlarms} منبهات شغالة، و ${unread} إشعارات غير مقروءة.`,
+        `ملخص وضعك الآن: ${openCount} مهام مفتوحة · ${activeAlarms} منبهات نشطة · ${unread} إشعارات غير مقروءة.`,
         '',
-        'تقدر تقولي أوامر مباشرة زي:',
-        '• «حول لثيم حاسبات والوضع الليلي»',
-        '• «ضيف مهمة مذاكرة خوارزميات الساعة 8»',
-        '• «اظبط منبه مراجعة الساعة 7:30»',
-        '• «ابدأ تركيز 25 دقيقة»',
-        '• «احسب 2^10 + 256» أو «حول 255 لباينري»',
-        '• أو اربط مفتاح Gemini / OpenAI الخاص بيك من أيقونة ⚙ فوق لمحادثة ذكاء اصطناعي كاملة بكل الأدوات!',
+        'تقدر تطلب مني أوامر مركّبة أو أسئلة تقنية مباشرة، زي:',
+        '• «حلل أدائي وإنتاجيتي» أو «خطط يومي تلقائياً»',
+        '• «حول لثيم حاسبات ولون أخضر واضف مهمة مراجعة OS بكرة الساعة 8 ونص بالليل»',
+        '• «صرفت 150 مواصلات» أو «حدد الميزانية 4000»',
+        '• «اشرحلي الفرق بين BFS و DFS» أو «ايه هي مبادئ SOLID»',
+        '• «أجّل المهام المتأخرة لليوم» أو «احسب 2^10 + 0xFF»',
+        '',
+        'وللمحادثات الحرة والبرمجة العميقة، أضف مفتاح Gemini أو OpenAI من أيقونة ⚙️ فوق.',
       ].join('\n'),
       actions,
       pending,
@@ -461,24 +578,21 @@ async function runLocalCommandTurn(
 
   return {
     reply: [
-      `Current status: ${openCount} open tasks, ${activeAlarms} active alarms, and ${unread} unread notifications.`,
+      `Live status: ${openCount} open tasks · ${activeAlarms} active alarms · ${unread} unread notifications.`,
       '',
-      'Try direct commands right now:',
-      '• "Switch to CS theme and dark mode"',
-      '• "Add urgent task finish algorithms project at 20:00"',
-      '• "Set alarm Morning sprint at 07:30"',
-      '• "Start focus timer 25 min"',
-      '• "Convert 255 to hex & binary"',
-      '• Or connect your personal Gemini / OpenAI key via ⚙ above for full conversational AI with tool calling!',
+      'Try compound actions or CS questions right here:',
+      '• "Analyze my productivity" or "Plan my day automatically"',
+      '• "Switch to CS emerald dark theme and add urgent task OS revision tomorrow at 8:30 pm"',
+      '• "Spent 150 transport" or "Set budget 4000"',
+      '• "Explain BFS vs DFS" or "What is ACID in databases?"',
+      '• "Reschedule overdue tasks to today" or "Convert 255 to hex & binary"',
+      '',
+      'For deep open-ended reasoning, add your Gemini or OpenAI API key via ⚙️ above.',
     ].join('\n'),
     actions,
     pending,
   }
 }
-
-/* ------------------------------------------------------------------ */
-/* Public Entry Points                                                 */
-/* ------------------------------------------------------------------ */
 
 export async function runAiAgentTurn(
   history: AiChatMessage[],
@@ -486,13 +600,13 @@ export async function runAiAgentTurn(
   navigate?: (path: string) => void,
 ): Promise<AgentTurnResult> {
   const config = loadAiConfig()
-  if (hasRemoteAiKey(config)) {
-    if (config.provider === 'gemini') {
-      return runGeminiTurn(config, history, userText, navigate)
-    }
-    return runOpenAiTurn(config, history, userText, navigate)
+  if (!hasRemoteAiKey(config)) {
+    return runLocalCommandTurn(userText, navigate)
   }
-  return runLocalCommandTurn(userText, navigate)
+  if (config.provider === 'gemini') {
+    return runGeminiTurn(config, history, userText, navigate)
+  }
+  return runOpenAiTurn(config, history, userText, navigate)
 }
 
 export async function confirmPendingAiAction(

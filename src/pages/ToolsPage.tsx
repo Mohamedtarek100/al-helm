@@ -3,6 +3,7 @@ import { Button, IconButton } from '../components/Button'
 import { Card } from '../components/Card'
 import { Field, Select, TextArea, TextInput } from '../components/Field'
 import { CheckIcon, PlusIcon, TrashIcon } from '../components/icons'
+import { BudgetPanel, CheatSheetPanel, DevUtilsPanel, FlashcardsPanel } from '../components/ToolsProPanels'
 import { PageFrame, PageHeading } from './PageFrame'
 import { useI18n } from '../i18n/useI18n'
 import { useToast } from '../components/toastContext'
@@ -13,6 +14,7 @@ import {
   deleteHabit,
   deleteQuickNote,
   toggleHabitDate,
+  updateQuickNote,
   useSettings,
 } from '../services/store'
 import {
@@ -23,8 +25,9 @@ import {
   evaluateExpression,
   type NumberBase,
 } from '../services/csTools'
+import { bitwiseCalc, calculateTargetGpa, inspectAscii, type BitwiseOp } from '../services/devUtils'
 
-type ToolTab = 'calc' | 'notes' | 'habits' | 'gpa' | 'stopwatch'
+type ToolTab = 'calc' | 'devtools' | 'flashcards' | 'budget' | 'cheatsheet' | 'notes' | 'habits' | 'gpa' | 'stopwatch'
 
 const CALC_BUTTONS = [
   '(', ')', '%', '÷',
@@ -36,10 +39,10 @@ const CALC_BUTTONS = [
 
 const NOTE_LANGUAGES = ['text', 'ts', 'py', 'cpp', 'sql', 'bash', 'json']
 
-function lastSevenDays(anchor: string): string[] {
+function lastNDays(anchor: string, count: number): string[] {
   const out: string[] = []
   const base = new Date(`${anchor}T12:00:00`)
-  for (let offset = 6; offset >= 0; offset -= 1) {
+  for (let offset = count - 1; offset >= 0; offset -= 1) {
     const d = new Date(base)
     d.setDate(d.getDate() - offset)
     out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`)
@@ -62,14 +65,20 @@ export function ToolsPage() {
   const settings = useSettings()
   const [tab, setTab] = useState<ToolTab>('calc')
 
-  /* ---- Calculator & Base Converter ---- */
+  /* ---- Calculator, Base Converter, Bitwise & ASCII ---- */
   const [expr, setExpr] = useState('2^10 + 256')
   const [history, setHistory] = useState<Array<{ expr: string; result: string }>>([])
   const [baseInput, setBaseInput] = useState('255')
   const [fromBase, setFromBase] = useState<NumberBase>(10)
+  const [bitA, setBitA] = useState('0xF0')
+  const [bitB, setBitB] = useState('0x0F')
+  const [bitOp, setBitOp] = useState<BitwiseOp>('XOR')
+  const [asciiText, setAsciiText] = useState('4uLife')
 
   const calcEval = useMemo(() => evaluateExpression(expr), [expr])
   const baseEval = useMemo(() => convertNumberBase(baseInput, fromBase), [baseInput, fromBase])
+  const bitEval = useMemo(() => bitwiseCalc(bitA, bitB, bitOp), [bitA, bitB, bitOp])
+  const asciiRows = useMemo(() => inspectAscii(asciiText), [asciiText])
 
   const pressKey = (key: string) => {
     if (key === '=') {
@@ -82,7 +91,8 @@ export function ToolsPage() {
     setExpr((prev) => `${prev}${key}`)
   }
 
-  /* ---- Quick Notes / Snippets ---- */
+  /* ---- Quick Notes / Snippets (with Pin + Edit) ---- */
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null)
   const [noteTitle, setNoteTitle] = useState('')
   const [noteBody, setNoteBody] = useState('')
   const [noteLang, setNoteLang] = useState('ts')
@@ -90,14 +100,21 @@ export function ToolsPage() {
   const quickNotes = useMemo(() => settings.quickNotes ?? [], [settings.quickNotes])
   const filteredNotes = useMemo(() => {
     const q = noteSearch.trim().toLowerCase()
-    if (!q) return quickNotes
-    return quickNotes.filter((n) => n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q))
+    const base = q
+      ? quickNotes.filter((n) => n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q))
+      : quickNotes
+    return [...base].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
   }, [quickNotes, noteSearch])
 
-  const addNote = async () => {
+  const saveNote = async () => {
     if (!noteTitle.trim() && !noteBody.trim()) return
     try {
-      await createQuickNote({ title: noteTitle.trim() || (en ? 'Snippet' : 'ملاحظة سريعة'), body: noteBody, language: noteLang })
+      if (editingNoteId) {
+        await updateQuickNote(editingNoteId, { title: noteTitle.trim() || (en ? 'Snippet' : 'ملاحظة'), body: noteBody, language: noteLang })
+        setEditingNoteId(null)
+      } else {
+        await createQuickNote({ title: noteTitle.trim() || (en ? 'Snippet' : 'ملاحظة سريعة'), body: noteBody, language: noteLang })
+      }
       setNoteTitle('')
       setNoteBody('')
       notify(t('save'), 'success')
@@ -115,10 +132,11 @@ export function ToolsPage() {
     }
   }
 
-  /* ---- Daily Habits ---- */
+  /* ---- Daily Habits (with 30-day completion %) ---- */
   const [habitInput, setHabitInput] = useState('')
   const today = todayKey()
-  const days7 = useMemo(() => lastSevenDays(today), [today])
+  const days7 = useMemo(() => lastNDays(today, 7), [today])
+  const days30Set = useMemo(() => new Set(lastNDays(today, 30)), [today])
   const habits = settings.habits ?? []
 
   const submitHabit = async () => {
@@ -132,13 +150,23 @@ export function ToolsPage() {
     }
   }
 
-  /* ---- GPA Calculator ---- */
+  /* ---- GPA Calculator + Target GPA Simulator ---- */
   const [courses, setCourses] = useState<Array<{ id: string; name: string; credits: number; grade: string }>>([
     { id: 'c1', name: en ? 'Data Structures' : 'هياكل البيانات', credits: 3, grade: 'A' },
     { id: 'c2', name: en ? 'Algorithms' : 'الخوارزميات', credits: 3, grade: 'A-' },
     { id: 'c3', name: en ? 'Databases' : 'قواعد البيانات', credits: 3, grade: 'B+' },
   ])
   const gpaSummary = useMemo(() => calculateGpa(courses), [courses])
+  const [curGpa, setCurGpa] = useState(3.2)
+  const [doneCreds, setDoneCreds] = useState(60)
+  const [targetGpa, setTargetGpa] = useState(3.4)
+  const [nextCreds, setNextCreds] = useState(18)
+  const targetSim = useMemo(() => calculateTargetGpa({
+    currentGpa: curGpa,
+    completedCredits: doneCreds,
+    targetGpa,
+    upcomingCredits: nextCreds,
+  }), [curGpa, doneCreds, targetGpa, nextCreds])
 
   /* ---- Stopwatch ---- */
   const [swRunning, setSwRunning] = useState(false)
@@ -158,6 +186,10 @@ export function ToolsPage() {
 
   const tabs: { id: ToolTab; label: string }[] = [
     { id: 'calc', label: t('toolCalc') },
+    { id: 'devtools', label: t('toolsDevUtils') },
+    { id: 'flashcards', label: t('toolsFlashcards') },
+    { id: 'budget', label: t('toolsBudget') },
+    { id: 'cheatsheet', label: t('toolsCheatSheet') },
     { id: 'notes', label: t('toolNotes') },
     { id: 'habits', label: t('toolHabits') },
     { id: 'gpa', label: t('toolGpa') },
@@ -184,89 +216,137 @@ export function ToolsPage() {
       </div>
 
       {tab === 'calc' && (
-        <div className="grid grid--2">
-          <Card>
-            <h2 className="section-head__title">{t('toolCalc')}</h2>
-            <div className="calc-display" style={{ marginTop: 10 }}>
-              <div className="calc-display__expr">{expr || '0'}</div>
-              <div className="calc-display__result">{calcEval.ok ? calcEval.formatted : '—'}</div>
-            </div>
-            <div className="row" style={{ marginTop: 10, gap: 8 }}>
-              <TextInput
-                value={expr}
-                onChange={(e) => setExpr(e.target.value)}
-                aria-label={t('calcExpression')}
-                placeholder="sqrt(144) + 0xFF"
-              />
-              <Button size="sm" variant="secondary" onClick={() => setExpr('')}>{t('calcClear')}</Button>
-            </div>
-            <div className="calc-keys">
-              {CALC_BUTTONS.map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`calc-key ${key === '=' ? 'calc-key--eq' : '+-×÷%^()'.includes(key) ? 'calc-key--op' : ''}`}
-                  onClick={() => pressKey(key)}
-                >
-                  {key}
-                </button>
-              ))}
-            </div>
-            <div className="row row--wrap" style={{ marginTop: 10, gap: 6 }}>
-              {['sqrt(', 'log(', 'ln(', 'sin(', 'cos(', 'pi', '0x', '0b'].map((fn) => (
-                <Button key={fn} size="sm" variant="ghost" onClick={() => setExpr((p) => `${p}${fn}`)}>{fn}</Button>
-              ))}
-            </div>
-            {history.length > 0 && (
-              <div style={{ marginTop: 14 }}>
-                {history.map((item, idx) => (
+        <div className="page-stack">
+          <div className="grid grid--2">
+            <Card>
+              <h2 className="section-head__title">{t('toolCalc')}</h2>
+              <div className="calc-display" style={{ marginTop: 10 }}>
+                <div className="calc-display__expr">{expr || '0'}</div>
+                <div className="calc-display__result">{calcEval.ok ? calcEval.formatted : '—'}</div>
+              </div>
+              <div className="row" style={{ marginTop: 10, gap: 8 }}>
+                <TextInput
+                  value={expr}
+                  onChange={(e) => setExpr(e.target.value)}
+                  aria-label={t('calcExpression')}
+                  placeholder="sqrt(144) + 0xFF"
+                />
+                <Button size="sm" variant="secondary" onClick={() => setExpr('')}>{t('calcClear')}</Button>
+              </div>
+              <div className="calc-keys">
+                {CALC_BUTTONS.map((key) => (
                   <button
-                    key={`${item.expr}-${idx}`}
+                    key={key}
                     type="button"
-                    className="t-xs t-muted"
-                    style={{ display: 'block', padding: '3px 0' }}
-                    onClick={() => setExpr(item.result)}
+                    className={`calc-key ${key === '=' ? 'calc-key--eq' : '+-×÷%^()'.includes(key) ? 'calc-key--op' : ''}`}
+                    onClick={() => pressKey(key)}
                   >
-                    {item.expr} = <b>{item.result}</b>
+                    {key}
                   </button>
                 ))}
               </div>
-            )}
-          </Card>
-
-          <Card>
-            <h2 className="section-head__title">{t('calcBaseTitle')}</h2>
-            <div className="form-grid" style={{ marginTop: 10 }}>
-              <Field label={en ? 'Input base' : 'نظام الإدخال'}>
-                <Select value={String(fromBase)} onChange={(e) => setFromBase(Number(e.target.value) as NumberBase)}>
-                  <option value="10">DEC (Base 10)</option>
-                  <option value="16">HEX (Base 16)</option>
-                  <option value="2">BIN (Base 2)</option>
-                  <option value="8">OCT (Base 8)</option>
-                </Select>
-              </Field>
-              <Field label={en ? 'Value' : 'القيمة'}>
-                <TextInput value={baseInput} onChange={(e) => setBaseInput(e.target.value)} placeholder="255" />
-              </Field>
-            </div>
-            {baseEval.ok ? (
-              <div className="base-grid" style={{ marginTop: 14 }}>
-                <div className="base-box"><div className="base-box__label">DEC</div><div className="base-box__value">{baseEval.dec}</div></div>
-                <div className="base-box"><div className="base-box__label">HEX</div><div className="base-box__value">{baseEval.hex}</div></div>
-                <div className="base-box"><div className="base-box__label">BIN ({baseEval.bits} bit)</div><div className="base-box__value">{baseEval.bin}</div></div>
-                <div className="base-box"><div className="base-box__label">OCT</div><div className="base-box__value">{baseEval.oct}</div></div>
+              <div className="row row--wrap" style={{ marginTop: 10, gap: 6 }}>
+                {['sqrt(', 'log(', 'ln(', 'sin(', 'cos(', 'pi', '0x', '0b'].map((fn) => (
+                  <Button key={fn} size="sm" variant="ghost" onClick={() => setExpr((p) => `${p}${fn}`)}>{fn}</Button>
+                ))}
               </div>
-            ) : (
-              <p className="alert alert--warning" style={{ marginTop: 12 }}>{baseEval.error}</p>
-            )}
-          </Card>
+              {history.length > 0 && (
+                <div style={{ marginTop: 14 }}>
+                  {history.map((item, idx) => (
+                    <button
+                      key={`${item.expr}-${idx}`}
+                      type="button"
+                      className="t-xs t-muted"
+                      style={{ display: 'block', padding: '3px 0' }}
+                      onClick={() => setExpr(item.result)}
+                    >
+                      {item.expr} = <b>{item.result}</b>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </Card>
+
+            <div className="page-stack">
+              <Card>
+                <h2 className="section-head__title">{t('calcBaseTitle')}</h2>
+                <div className="form-grid" style={{ marginTop: 10 }}>
+                  <Field label={en ? 'Input base' : 'نظام الإدخال'}>
+                    <Select value={String(fromBase)} onChange={(e) => setFromBase(Number(e.target.value) as NumberBase)}>
+                      <option value="10">DEC (Base 10)</option>
+                      <option value="16">HEX (Base 16)</option>
+                      <option value="2">BIN (Base 2)</option>
+                      <option value="8">OCT (Base 8)</option>
+                    </Select>
+                  </Field>
+                  <Field label={en ? 'Value' : 'القيمة'}>
+                    <TextInput value={baseInput} onChange={(e) => setBaseInput(e.target.value)} placeholder="255" />
+                  </Field>
+                </div>
+                {baseEval.ok ? (
+                  <div className="base-grid" style={{ marginTop: 14 }}>
+                    <div className="base-box"><div className="base-box__label">DEC</div><div className="base-box__value">{baseEval.dec}</div></div>
+                    <div className="base-box"><div className="base-box__label">HEX</div><div className="base-box__value">{baseEval.hex}</div></div>
+                    <div className="base-box"><div className="base-box__label">BIN ({baseEval.bits} bit)</div><div className="base-box__value">{baseEval.bin}</div></div>
+                    <div className="base-box"><div className="base-box__label">OCT</div><div className="base-box__value">{baseEval.oct}</div></div>
+                  </div>
+                ) : (
+                  <p className="alert alert--warning" style={{ marginTop: 12 }}>{baseEval.error}</p>
+                )}
+              </Card>
+
+              <Card>
+                <h2 className="section-head__title">{en ? 'Bitwise & ASCII Inspector' : 'العمليات المنطقية (Bitwise) وفحص ASCII'}</h2>
+                <div className="row row--wrap" style={{ gap: 8, marginTop: 10 }}>
+                  <TextInput value={bitA} onChange={(e) => setBitA(e.target.value)} style={{ flex: 1, minWidth: 90 }} aria-label="Operand A" />
+                  <Select value={bitOp} onChange={(e) => setBitOp(e.target.value as BitwiseOp)} style={{ width: 92 }} aria-label="Bitwise operator">
+                    <option value="AND">AND &amp;</option>
+                    <option value="OR">OR |</option>
+                    <option value="XOR">XOR ^</option>
+                    <option value="SHL">SHL &lt;&lt;</option>
+                    <option value="SHR">SHR &gt;&gt;&gt;</option>
+                    <option value="NOT">NOT ~</option>
+                  </Select>
+                  {bitOp !== 'NOT' && (
+                    <TextInput value={bitB} onChange={(e) => setBitB(e.target.value)} style={{ flex: 1, minWidth: 90 }} aria-label="Operand B" />
+                  )}
+                </div>
+                {bitEval.ok ? (
+                  <div className="base-grid" style={{ marginTop: 10 }}>
+                    <div className="base-box"><div className="base-box__label">DEC / HEX</div><div className="base-box__value">{bitEval.dec} ({bitEval.hex})</div></div>
+                    <div className="base-box"><div className="base-box__label">BIN</div><div className="base-box__value">{bitEval.bin}</div></div>
+                  </div>
+                ) : (
+                  <p className="t-xs t-muted" style={{ marginTop: 8 }}>{bitEval.error}</p>
+                )}
+
+                <div style={{ marginTop: 14 }}>
+                  <Field label={en ? 'ASCII / Char codes' : 'أكواد ASCII للأحرف'}>
+                    <TextInput value={asciiText} onChange={(e) => setAsciiText(e.target.value)} maxLength={16} />
+                  </Field>
+                  <div className="row row--wrap" style={{ gap: 6, marginTop: 8 }}>
+                    {asciiRows.map((row, idx) => (
+                      <span key={`${row.char}-${idx}`} className="base-box" style={{ padding: '4px 8px', fontSize: 11 }}>
+                        <b>{row.char}</b> · {row.dec} · {row.hex}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </Card>
+            </div>
+          </div>
         </div>
       )}
+
+      {tab === 'devtools' && <DevUtilsPanel />}
+      {tab === 'flashcards' && <FlashcardsPanel />}
+      {tab === 'budget' && <BudgetPanel />}
+      {tab === 'cheatsheet' && <CheatSheetPanel />}
 
       {tab === 'notes' && (
         <div className="page-stack">
           <Card>
-            <h2 className="section-head__title">{t('noteNew')}</h2>
+            <h2 className="section-head__title">{editingNoteId ? (en ? 'Edit note' : 'تعديل الملاحظة') : t('noteNew')}</h2>
             <div className="form-grid" style={{ marginTop: 10 }}>
               <Field label={t('noteTitle')}>
                 <TextInput value={noteTitle} onChange={(e) => setNoteTitle(e.target.value)} maxLength={120} placeholder={en ? 'Binary search template' : 'مثلاً: كود Binary Search'} />
@@ -280,8 +360,11 @@ export function ToolsPage() {
                 <TextArea rows={4} value={noteBody} onChange={(e) => setNoteBody(e.target.value)} placeholder={en ? 'Write notes or paste code…' : 'اكتب ملاحظاتك أو الكود هنا…'} />
               </Field>
             </div>
-            <div className="row row--end" style={{ marginTop: 10 }}>
-              <Button variant="primary" leadingIcon={<PlusIcon size={16} />} onClick={() => { void addNote() }}>{t('save')}</Button>
+            <div className="row row--end" style={{ marginTop: 10, gap: 8 }}>
+              {editingNoteId && (
+                <Button variant="ghost" onClick={() => { setEditingNoteId(null); setNoteTitle(''); setNoteBody('') }}>{t('cancel')}</Button>
+              )}
+              <Button variant="primary" leadingIcon={<PlusIcon size={16} />} onClick={() => { void saveNote() }}>{t('save')}</Button>
             </div>
           </Card>
 
@@ -297,11 +380,20 @@ export function ToolsPage() {
                 {filteredNotes.map((note) => (
                   <article key={note.id} className="note-card">
                     <div className="row row--between">
-                      <b>{note.title}</b>
+                      <b>{note.pinned ? '📌 ' : ''}{note.title}</b>
                       <span className="t-xs t-muted">{(note.language || 'text').toUpperCase()}</span>
                     </div>
                     <pre className="note-card__code">{note.body}</pre>
-                    <div className="row row--end" style={{ gap: 6 }}>
+                    <div className="row row--end" style={{ gap: 6, flexWrap: 'wrap' }}>
+                      <Button size="sm" variant="ghost" onClick={() => { void updateQuickNote(note.id, { pinned: !note.pinned }) }}>
+                        {note.pinned ? (en ? 'Unpin' : 'فك التثبيت') : (en ? 'Pin' : 'تثبيت')}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => {
+                        setEditingNoteId(note.id)
+                        setNoteTitle(note.title)
+                        setNoteBody(note.body)
+                        setNoteLang(note.language || 'text')
+                      }}>{en ? 'Edit' : 'تعديل'}</Button>
                       <Button size="sm" variant="secondary" onClick={() => { void copyNote(note.body || note.title) }}>{en ? 'Copy' : 'نسخ'}</Button>
                       <IconButton label={t('delete')} size="sm" variant="danger" onClick={() => { void deleteQuickNote(note.id) }}>
                         <TrashIcon size={15} />
@@ -332,6 +424,8 @@ export function ToolsPage() {
             {habits.map((habit) => {
               const doneToday = habit.completedDates.includes(today)
               const streak = computeHabitStreak(habit.completedDates, today)
+              const done30 = habit.completedDates.filter((d) => days30Set.has(d)).length
+              const pct30 = Math.round((done30 / 30) * 100)
               return (
                 <div key={habit.id} className={`habit-row ${doneToday ? 'habit-row--done' : ''}`}>
                   <div className="row" style={{ gap: 10 }}>
@@ -345,7 +439,7 @@ export function ToolsPage() {
                     </button>
                     <div>
                       <b>{habit.title}</b>
-                      <p className="t-xs t-muted">{streak} {t('habitStreak')}</p>
+                      <p className="t-xs t-muted">{streak} {t('habitStreak')} · 30d: {pct30}%</p>
                     </div>
                   </div>
                   <div className="row" style={{ gap: 10 }}>
@@ -368,59 +462,86 @@ export function ToolsPage() {
       )}
 
       {tab === 'gpa' && (
-        <Card>
-          <div className="row row--between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
-            <div>
-              <h2 className="section-head__title">{t('gpaTitle')}</h2>
-              <p className="t-sm t-muted">{t('gpaResult')}: <strong style={{ color: 'var(--clay-strong)', fontSize: '1.2rem' }}>{gpaSummary.gpa.toFixed(2)} / 4.00</strong> · {gpaSummary.totalCredits} {t('gpaCredits')}</p>
-            </div>
-            <Button
-              size="sm"
-              variant="primary"
-              leadingIcon={<PlusIcon size={15} />}
-              onClick={() => setCourses((prev) => [...prev, { id: `c_${Date.now()}`, name: `${t('gpaCourse')} ${prev.length + 1}`, credits: 3, grade: 'A' }])}
-            >
-              {t('gpaAddCourse')}
-            </Button>
-          </div>
-          <div className="page-stack" style={{ gap: 10 }}>
-            {courses.map((course) => (
-              <div key={course.id} className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                <TextInput
-                  value={course.name}
-                  style={{ flex: 2, minWidth: 140 }}
-                  onChange={(e) => setCourses((prev) => prev.map((c) => (c.id === course.id ? { ...c, name: e.target.value } : c)))}
-                />
-                <TextInput
-                  type="number"
-                  min={1}
-                  max={12}
-                  value={course.credits}
-                  style={{ width: 84 }}
-                  aria-label={t('gpaCredits')}
-                  onChange={(e) => setCourses((prev) => prev.map((c) => (c.id === course.id ? { ...c, credits: Math.max(1, Number(e.target.value) || 1) } : c)))}
-                />
-                <Select
-                  value={course.grade}
-                  style={{ width: 100 }}
-                  aria-label={t('gpaGrade')}
-                  onChange={(e) => setCourses((prev) => prev.map((c) => (c.id === course.id ? { ...c, grade: e.target.value } : c)))}
-                >
-                  {Object.keys(GRADE_POINTS).map((g) => <option key={g} value={g}>{g} ({GRADE_POINTS[g].toFixed(1)})</option>)}
-                </Select>
-                <IconButton
-                  label={t('delete')}
-                  size="sm"
-                  variant="danger"
-                  disabled={courses.length <= 1}
-                  onClick={() => setCourses((prev) => prev.filter((c) => c.id !== course.id))}
-                >
-                  <TrashIcon size={15} />
-                </IconButton>
+        <div className="page-stack">
+          <Card>
+            <div className="row row--between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <h2 className="section-head__title">{t('gpaTitle')}</h2>
+                <p className="t-sm t-muted">{t('gpaResult')}: <strong style={{ color: 'var(--clay-strong)', fontSize: '1.2rem' }}>{gpaSummary.gpa.toFixed(2)} / 4.00</strong> · {gpaSummary.totalCredits} {t('gpaCredits')}</p>
               </div>
-            ))}
-          </div>
-        </Card>
+              <Button
+                size="sm"
+                variant="primary"
+                leadingIcon={<PlusIcon size={15} />}
+                onClick={() => setCourses((prev) => [...prev, { id: `c_${Date.now()}`, name: `${t('gpaCourse')} ${prev.length + 1}`, credits: 3, grade: 'A' }])}
+              >
+                {t('gpaAddCourse')}
+              </Button>
+            </div>
+            <div className="page-stack" style={{ gap: 10 }}>
+              {courses.map((course) => (
+                <div key={course.id} className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <TextInput
+                    value={course.name}
+                    style={{ flex: 2, minWidth: 140 }}
+                    onChange={(e) => setCourses((prev) => prev.map((c) => (c.id === course.id ? { ...c, name: e.target.value } : c)))}
+                  />
+                  <TextInput
+                    type="number"
+                    min={1}
+                    max={12}
+                    value={course.credits}
+                    style={{ width: 84 }}
+                    aria-label={t('gpaCredits')}
+                    onChange={(e) => setCourses((prev) => prev.map((c) => (c.id === course.id ? { ...c, credits: Math.max(1, Number(e.target.value) || 1) } : c)))}
+                  />
+                  <Select
+                    value={course.grade}
+                    style={{ width: 100 }}
+                    aria-label={t('gpaGrade')}
+                    onChange={(e) => setCourses((prev) => prev.map((c) => (c.id === course.id ? { ...c, grade: e.target.value } : c)))}
+                  >
+                    {Object.keys(GRADE_POINTS).map((g) => <option key={g} value={g}>{g} ({GRADE_POINTS[g].toFixed(1)})</option>)}
+                  </Select>
+                  <IconButton
+                    label={t('delete')}
+                    size="sm"
+                    variant="danger"
+                    disabled={courses.length <= 1}
+                    onClick={() => setCourses((prev) => prev.filter((c) => c.id !== course.id))}
+                  >
+                    <TrashIcon size={15} />
+                  </IconButton>
+                </div>
+              ))}
+            </div>
+          </Card>
+
+          <Card>
+            <h2 className="section-head__title">{en ? 'Target Cumulative GPA Simulator' : 'محاكي المعدل التراكمي المستهدف'}</h2>
+            <div className="form-grid" style={{ marginTop: 10 }}>
+              <Field label={en ? 'Current cumulative GPA' : 'المعدل التراكمي الحالي'}>
+                <TextInput type="number" step="0.05" min={0} max={4} value={curGpa} onChange={(e) => setCurGpa(Number(e.target.value) || 0)} />
+              </Field>
+              <Field label={en ? 'Completed credits' : 'الساعات المنجزة'}>
+                <TextInput type="number" min={0} max={300} value={doneCreds} onChange={(e) => setDoneCreds(Number(e.target.value) || 0)} />
+              </Field>
+              <Field label={en ? 'Target cumulative GPA' : 'المعدل المستهدف'}>
+                <TextInput type="number" step="0.05" min={0} max={4} value={targetGpa} onChange={(e) => setTargetGpa(Number(e.target.value) || 0)} />
+              </Field>
+              <Field label={en ? 'Upcoming semester credits' : 'ساعات الترم القادم'}>
+                <TextInput type="number" min={1} max={30} value={nextCreds} onChange={(e) => setNextCreds(Number(e.target.value) || 1)} />
+              </Field>
+            </div>
+            {targetSim.ok && (
+              <p className={`alert ${targetSim.achievable ? 'alert--info' : 'alert--warning'}`} style={{ marginTop: 12 }}>
+                {en
+                  ? `Required GPA next semester: ${targetSim.requiredGpa.toFixed(2)} / 4.00${targetSim.achievable ? '' : ' (exceeds 4.00 — spread across more semesters)'}`
+                  : `المعدل المطلوب في الترم القادم: ${targetSim.requiredGpa.toFixed(2)} / 4.00${targetSim.achievable ? '' : ' (أكبر من 4.00 — محتاج أكثر من ترم)'}`}
+              </p>
+            )}
+          </Card>
+        </div>
       )}
 
       {tab === 'stopwatch' && (
