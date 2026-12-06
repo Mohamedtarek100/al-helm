@@ -25,6 +25,8 @@ export interface AiChatMessage {
   actions?: ToolExecutionRecord[]
   pending?: PendingToolConfirmation | null
   puterAuthNeeded?: boolean
+  usedModel?: string
+  usedProvider?: string
   at: string
 }
 
@@ -33,6 +35,8 @@ export interface AgentTurnResult {
   actions: ToolExecutionRecord[]
   pending: PendingToolConfirmation | null
   puterAuthNeeded?: boolean
+  usedModel?: string
+  usedProvider?: string
 }
 
 const CLOUD_GATEWAY_URL = 'https://warepmhybetvjzgvpuqf.supabase.co/functions/v1/ai-chat'
@@ -99,7 +103,8 @@ function buildSystemPrompt(config: AiConfig, userQuery = ''): string {
     `Active workspace theme: ${ws}. Preferred user language: ${lang}. Always respond in the language the user writes in.`,
     `You have direct function-calling access to ALL ${AI_TOOL_DEFS.length} tools across EVERY screen:`,
     '• Productivity & Study: tasks, Courses Hub, Automations Engine, Coding Drills, live analytics (`analyze_productivity`), auto day planning (`plan_my_day`), subjects, schedule, exams, alarms + custom ringtones, permissions, focus timer + 40Hz Gamma, notes, habits, SM-2 flashcards, budget/expenses, journal, goals, future letters, calculator, theme/appearance, navigation, notifications, admin tools.',
-    '• Document & Code Generation: `generate_pdf` (real Arabic RTL + English + Code downloadable PDFs!), `generate_file` (downloadable `.py`/`.ts`/`.tsx`/`.html`/`.csv`/`.md`/`.json`/`.sql`), `run_code_sandbox` (live interactive HTML/CSS/JS preview).',
+    '• Document & Code Generation: `generate_pdf` (real Arabic RTL + English + Tables + Code viewable directly in the In-App PDF Reader!), `generate_file` (downloadable `.py`/`.ts`/`.tsx`/`.html`/`.csv`/`.md`/`.json`/`.sql`), `run_code_sandbox` (live interactive HTML/CSS/JS preview).',
+    '• Mobile Device & Android OS Control: `search_contacts`, `call_phone` (calls phone number or contact name), `send_sms`, `send_whatsapp`, `compose_email`, `open_email_inbox`, `set_native_alarm`, `open_mobile_app` (gmail, whatsapp, maps, youtube, chrome, camera, clock, storage, settings, contacts), `open_maps`, `get_device_status` (real storage/cache/battery), `clear_app_cache`, `open_device_settings`. Note honestly: Android blocks reading private Gmail emails silently without OAuth, so use `open_email_inbox` and invite the user to paste/screenshot any email for instant AI analysis!',
     '• Live App Self-Modification & Real GitHub Source Code Editing: `apply_live_css_patch`, `create_custom_widget`, `list_live_patches`, `rollback_live_patch`, `get_app_architecture`, `github_list_files`, `github_read_file`, and confirmation-gated `github_propose_code_edit`.',
     '• Self-Training Personal Brain: `train_ai_memory`, `train_ai_qa`, `train_ai_skill`, `search_ai_memory`. Whenever the user teaches you a fact, preference, or custom command, call `train_ai_memory` or `train_ai_skill` immediately!',
     'Execution rules:',
@@ -761,17 +766,26 @@ async function runCloudGatewayTurn(
 
   const actions: ToolExecutionRecord[] = []
   let pending: PendingToolConfirmation | null = null
+  let lastUsedModel: string | undefined
+  let lastUsedProvider: string | undefined
 
   try {
     for (let step = 0; step < 8; step += 1) {
       const res = await fetch(CLOUD_GATEWAY_URL, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ messages, tools, hasImages: imageAtts.length > 0 }),
+        body: JSON.stringify({
+          messages,
+          tools,
+          hasImages: imageAtts.length > 0,
+          ...(config.model && config.model !== 'auto-cloud' ? { preferredModel: config.model } : {}),
+        }),
       })
       const json = await res.json().catch(() => ({})) as {
         code?: string
         error?: string
+        provider?: string
+        model?: string
         choices?: Array<{
           message?: {
             content?: string | null
@@ -779,6 +793,8 @@ async function runCloudGatewayTurn(
           }
         }>
       }
+      if (json.model) lastUsedModel = json.model
+      if (json.provider) lastUsedProvider = json.provider
       if (!res.ok) {
         if (json.code === 'CLOUD_KEY_NOT_CONFIGURED') {
           const fallback = await runLocalCommandTurn(userText, navigate, attachments)
@@ -796,7 +812,13 @@ async function runCloudGatewayTurn(
       const inline = parseInlineToolCalls(rawContent)
 
       if (nativeCalls.length === 0 && inline.calls.length === 0) {
-        return { reply: rawContent || actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.', actions, pending }
+        return {
+          reply: rawContent || actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.',
+          actions,
+          pending,
+          usedModel: lastUsedModel,
+          usedProvider: lastUsedProvider,
+        }
       }
 
       if (nativeCalls.length > 0) {
@@ -824,21 +846,37 @@ async function runCloudGatewayTurn(
             reply: ar ? 'الإجراء ده حساس ومحتاج موافقتك قبل التنفيذ. اضغط تأكيد تحت.' : 'Confirmation required below.',
             actions,
             pending,
+            usedModel: lastUsedModel,
+            usedProvider: lastUsedProvider,
           }
         }
       } else {
         const exec = await runInlineToolCallsFromText(rawContent, navigate)
         actions.push(...exec.actions)
-        return { reply: exec.cleanText || actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.', actions, pending: exec.pending }
+        return {
+          reply: exec.cleanText || actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.',
+          actions,
+          pending: exec.pending,
+          usedModel: lastUsedModel,
+          usedProvider: lastUsedProvider,
+        }
       }
     }
-    return { reply: actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.', actions, pending }
+    return {
+      reply: actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.',
+      actions,
+      pending,
+      usedModel: lastUsedModel,
+      usedProvider: lastUsedProvider,
+    }
   } catch {
     if (actions.length > 0) {
       return {
         reply: (ar ? 'تم تنفيذ طلبك بنجاح ⚡:\n' : 'Executed your request ⚡:\n') + actions.map((a) => `${a.ok ? '✅' : '⚠️'} ${a.summary}`).join('\n'),
         actions,
         pending,
+        usedModel: lastUsedModel,
+        usedProvider: lastUsedProvider,
       }
     }
     return runLocalCommandTurn(userText, navigate, attachments)
@@ -1544,6 +1582,58 @@ async function runLocalCommandTurn(
         : `Received your attachments 📎:\n${summaryList}\n\nSwitch to **⚡ Free GPT** or **☁️ Puter AI (GPT-4o / Claude)** above for deep visual/code analysis — or ask "Convert to PDF"!`,
       actions,
       pending,
+    }
+  }
+
+  // ---- Mobile Device Actions (Instant Local Fallback for Call / Email / Cache / Device Status / WhatsApp / Maps) ----
+  const callMatch = text.match(/^(?:اتصل\s*(?:بـ?|على)?|كلم|رن\s*على|call|dial)\s+(.+)$/i)
+  if (callMatch) {
+    const target = callMatch[1].trim()
+    const outcome = await run('call_phone', { target })
+    if (outcome.status === 'done') {
+      return {
+        reply: outcome.record.ok ? `📞 ${outcome.record.summary}` : `⚠️ ${outcome.record.summary}`,
+        actions,
+        pending,
+        usedModel: 'local-smart',
+      }
+    }
+  }
+
+  if (/(?:راجع|افتح|شوف)\s*(?:ايميلات|إيميلات|الايميل|الإيميل|جيميل|البريد)|(?:check|open)\s+(?:my\s+)?(?:emails?|gmail|inbox)/i.test(text)) {
+    await run('open_email_inbox', {})
+    return {
+      reply: ar
+        ? '📧 فتحتلك تطبيق البريد / Gmail! (لأسباب أمان أندرويد، التطبيقات مش بتقرأ صندوق بريدك في الخلفية بدون ربط OAuth — لكن تقدر تاخد سكرين شوت أو تنسخ أي إيميل هنا وألخصهولك وأكتبلك الرد فوراً!)'
+        : '📧 Opened your Email / Gmail inbox! (For OS privacy, apps cannot silently read private Gmail messages — paste or screenshot any email here and I will summarize & draft replies immediately.)',
+      actions,
+      pending,
+      usedModel: 'local-smart',
+    }
+  }
+
+  if (/(?:نظف|امسح)\s*(?:الكاش|الذاكره|الذاكرة|المساحه|المساحة|الموبيل|الموبايل)|(?:clear|clean)\s*(?:app\s+)?(?:cache|storage)/i.test(text)) {
+    const openCleaner = /(?:الموبيل|الموبايل|الجهاز|system|device|storage)/i.test(text)
+    const outcome = await run('clear_app_cache', { openSystemCleaner: openCleaner })
+    const summary = outcome.status === 'done' ? outcome.record.summary : ''
+    return {
+      reply: ar
+        ? `🧹 ${summary}\n(تم تنظيف ملفات كاش تطبيق 4uLife بأمان، ولو عايز تنظيف كامل للجهاز افتح مدير التخزين من إعدادات الموبايل.)`
+        : `🧹 ${summary}`,
+      actions,
+      pending,
+      usedModel: 'local-smart',
+    }
+  }
+
+  if (/(?:حاله|حالة|مساحه|مساحة|بطاريه|بطارية)\s*(?:الموبيل|الموبايل|الجهاز|التليفون)|(?:device|phone|battery|storage)\s+status/i.test(text)) {
+    const outcome = await run('get_device_status', {})
+    const summary = outcome.status === 'done' ? outcome.record.summary : ''
+    return {
+      reply: `📱 ${summary}`,
+      actions,
+      pending,
+      usedModel: 'local-smart',
     }
   }
 

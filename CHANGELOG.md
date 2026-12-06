@@ -5,6 +5,16 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
+## 2.1.0 — versionCode 24
+
+### ChatGPT/Gemini Pro AI Studio, In-App PDF Reader, Strict Theme Separation, Connected CS Pro & Native Android Mobile Control (70 Tools)
+- **ChatGPT / Gemini Pro AI Studio (`AiAgentDrawer.tsx` + `aiConversations.ts`):** Multi-conversation history sidebar (New Chat, Search, Pin, Rename, Delete), expandable Full-Screen Studio mode, live **Model Switcher Dropdown** (**Auto Smart 10-Model Failover**, **Gemini 4 Hydrogen**, **Gemini 3.8 Flash**, **Gemini 3.5 Flash Lite**, **Groq GPT-OSS 120B**, **Groq Qwen 3.8 27B**, **CPU/GPU Offline**), live model badge + Copy / Open-as-PDF / Regenerate / Listen / Teach toolbar on every AI reply, Prompt Library, and Markdown tables/blockquotes!
+- **World-Class In-App PDF & Document Reader (`PdfViewerModal.tsx` + upgraded `pdfGenerator.ts`):** Generated AND uploaded PDFs now open directly **inside 4uLife** on Android & Desktop with crisp high-DPI A4 page viewer, zoom controls, Visual Pages ↔ Selectable Text toggle, Markdown table & callout rendering, Android native `FileProvider` Share/Open, and 1-click Progress PDF export!
+- **Strict Dream vs CS Pro Theme Separation:** Removed all CS/Developer clutter (DevUtils, Coding Drills, Bitwise/ASCII, DeveloperPatchCard, Courses/Automations hero buttons, Ctrl-K) from the **Dream (Girls)** theme so it stays calm, pure, and aesthetic; upgraded **CS Pro** into a tightly connected Executive Command Center (removing Dream Sketch Studio clutter and adding a live **Connected Command Dock**, 1-click automation runner, and **📱 Mobile Hub** tab!).
+- **Native Android Mobile Bridge (`DeviceBridgePlugin.java` + `deviceBridge.ts` — 70 Total AI Tools!):** Added 12 real mobile tools (`search_contacts`, `call_phone`, `send_sms`, `send_whatsapp`, `compose_email`, `open_email_inbox`, `set_native_alarm`, `open_mobile_app`, `open_maps`, `get_device_status`, `clear_app_cache`, `open_device_settings`) plus runtime Android Permissions Center (`READ_CONTACTS`, `CALL_PHONE`, Notifications, Exact Alarms, Microphone).
+
+---
+
 ## 2.0.1 — versionCode 23
 
 ### Live 4uLife Cloud AI Powered by Google Gemini 3.8 Flash (Default Out of the Box!)

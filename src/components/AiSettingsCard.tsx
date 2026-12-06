@@ -6,6 +6,7 @@ import { ProgressBar } from './Display'
 import { useI18n } from '../i18n/useI18n'
 import {
   clearAiApiKey,
+  CLOUD_MODEL_OPTIONS,
   DEFAULT_MODELS,
   loadAiConfig,
   MODEL_PRESETS,
@@ -141,16 +142,16 @@ export function AiSettingsCard({ compact = false, onSaved }: { compact?: boolean
         <Field label={t('aiProvider')} className="form-grid__full">
           <Select value={provider} onChange={(e) => changeProvider(e.target.value as AiProvider)}>
             <optgroup label={en ? 'Built-in Instant Cloud & Offline Engines (No Key Needed!)' : 'المحركات الجاهزة فوراً (بدون API Key!)'}>
-              <option value="cloud">⚡ 4uLife Cloud AI — Gemini 3.8 Flash ({en ? 'Default · Instant · Vision · 58 Tools' : 'الافتراضي · سريع · عربي + صور + 58 أداة'})</option>
+              <option value="cloud">💎 4uLife Cloud AI — Gemini 4 + Groq 120B ({en ? 'Default · 10-Model Auto · Vision · 70 Tools' : 'الافتراضي · تلقائي 10 موديلات · صور + 70 أداة'})</option>
               <option value="wllama">📱 Local CPU LLM — Wllama Qwen2.5 ({en ? '100% Unlimited Offline · Mobile & PC' : 'أوفلاين بلا حدود على كل الموبايلات واللاب'})</option>
               <option value="webllm">🧠 Local GPU LLM — WebLLM ({en ? 'WebGPU Qwen2.5 / Llama 3.2' : 'كارت الشاشة WebGPU أوفلاين'})</option>
               <option value="puter">☁️ Puter AI ({en ? 'GPT-4o / Claude · 1-Click Free Account' : 'GPT-4o / Claude · بحساب Puter مجاني'})</option>
               <option value="pollinations">⚡ Pollinations Free GPT ({en ? 'No Key · 1 msg / 45s' : 'بدون مفتاح · رسالة كل 45 ثانية'})</option>
               <option value="local">⚙️ {t('aiModeLocal')} + 🧠 Trained Brain</option>
             </optgroup>
-            <optgroup label={en ? 'Best Free Instant Cloud APIs (No Credit Card!)' : 'أقوى APIs مجانية فورية بدون فيزا (الأنسب للموبايل!)'}>
-              <option value="groq">⚡ Groq Free — Llama 3.3 70B ({en ? '14,400/day Free · No Card' : '14,400 رسالة/يوم مجاناً · بدون فيزا'})</option>
-              <option value="gemini">✨ Google Gemini 2.5 Flash ({en ? '1,500/day Free · Vision + Arabic' : '1,500/يوم مجاناً · عربي + صور'})</option>
+            <optgroup label={en ? 'Bring Your Own Free Cloud API Key' : 'ربط مفتاح API خاص بك (اختياري)'}>
+              <option value="groq">🚀 Groq Free — GPT-OSS 120B / Qwen 3.8 ({en ? '3,000/day Free · No Card' : '3,000 رسالة/يوم مجاناً · بدون فيزا'})</option>
+              <option value="gemini">✨ Google Gemini 4 / 3.8 Flash ({en ? 'Free Tier · Vision + Arabic' : 'مجاني · عربي + صور'})</option>
               <option value="cerebras">⚡ Cerebras Free — Llama 3.3 70B / Qwen3 ({en ? '14,400/day · 2000 tok/s' : '14,400/يوم مجاناً · أسرع رد'})</option>
               <option value="github">🐙 GitHub Models Free — GPT-4o / DeepSeek R1 ({en ? 'Your GitHub Account' : 'بحساب GitHub بتاعك مجاناً'})</option>
               <option value="openrouter">OpenRouter — DeepSeek R1 / Llama :free</option>
@@ -170,6 +171,18 @@ export function AiSettingsCard({ compact = false, onSaved }: { compact?: boolean
             <option value="strict">{en ? 'Strict Focus & Accountability Coach' : 'كوتش التزام صارم وتركيز'}</option>
           </Select>
         </Field>
+
+        {provider === 'cloud' && (
+          <Field label={en ? 'Preferred Cloud Model (Auto Failover stays active)' : 'الموديل السحابي المفضل (مع تحويل تلقائي عند الضغط)'} className="form-grid__full">
+            <Select value={model} onChange={(e) => setModel(e.target.value)}>
+              {CLOUD_MODEL_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {en ? opt.labelEn : opt.labelAr} [{opt.badge}]
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
 
         {provider !== 'local' && provider !== 'cloud' && (
           <>

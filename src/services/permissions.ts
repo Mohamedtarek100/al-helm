@@ -1,5 +1,6 @@
 import { LocalNotifications } from '@capacitor/local-notifications'
 import { PushNotifications } from '@capacitor/push-notifications'
+import { checkMobileDevicePermissions, requestMobileDevicePermissions } from './deviceBridge'
 import { isNative } from './reminders'
 
 /**
@@ -9,6 +10,8 @@ import { isNative } from './reminders'
  *  - Notifications (Local + Push)
  *  - Exact Alarms (Android 12+ SCHEDULE_EXACT_ALARM / USE_EXACT_ALARM)
  *  - Microphone (Voice AI input)
+ *  - Contacts (`READ_CONTACTS` — Android APK for AI contact dialing)
+ *  - Phone Calls (`CALL_PHONE` — Android APK for direct AI calling)
  */
 
 export type PermissionStateValue = 'granted' | 'denied' | 'prompt' | 'unsupported'
@@ -18,6 +21,8 @@ export interface PermissionsSnapshot {
   notifications: PermissionStateValue
   exactAlarms: PermissionStateValue
   microphone: PermissionStateValue
+  contacts: PermissionStateValue
+  phone: PermissionStateValue
 }
 
 const BANNER_DISMISSED_KEY = 'alhelm.v1.permBannerDismissed'
@@ -81,12 +86,22 @@ export async function getPermissionsSnapshot(): Promise<PermissionsSnapshot> {
     microphone = 'unsupported'
   }
 
+  const mobilePerms = await checkMobileDevicePermissions()
+
   return {
     platform: native ? 'android' : 'web',
     notifications,
     exactAlarms,
     microphone,
+    contacts: mobilePerms.contacts,
+    phone: mobilePerms.phone,
   }
+}
+
+export async function requestContactsAndPhonePermissions(
+  permission: 'contacts' | 'phone' | 'all' = 'all',
+): Promise<{ contacts: PermissionStateValue; phone: PermissionStateValue }> {
+  return requestMobileDevicePermissions(permission)
 }
 
 export async function requestNotificationPermissionAll(): Promise<PermissionStateValue> {

@@ -1,8 +1,11 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Button } from '../components/Button'
 import { Card } from '../components/Card'
 import { EmptyState, ProgressBar } from '../components/Display'
 import { AwardIcon, SparkIcon } from '../components/icons'
+import { PdfViewerModal, type PdfViewerDocument } from '../components/PdfViewerModal'
+import { generatePdfArtifact } from '../services/pdfGenerator'
 import {
   ActivityHeatmapSvg,
   DonutBreakdownSvg,
@@ -26,9 +29,38 @@ export function ProgressPage() {
   const locale = en ? 'en-US' : 'ar-EG'
 
   const analytics = useMemo(() => computeProductivityAnalytics(data), [data])
+  const [reportDoc, setReportDoc] = useState<PdfViewerDocument | null>(null)
   const goals = data.goals.filter((x) => x.completed).length
   const challenges = data.challenges.filter((x) => x.completed).length
   const hasActivity = analytics.tasks.total + analytics.focus.sessionsTotal + analytics.habits.total + goals + challenges > 0
+
+  const openProgressPdf = () => {
+    const title = en ? '4uLife Productivity & Progress Report' : 'تقرير الإنجاز والأداء — 4uLife'
+    const md = [
+      `## ${en ? 'Executive Summary' : 'الملخص التنفيذي'}`,
+      `| ${en ? 'Metric' : 'المؤشر'} | ${en ? 'Value' : 'القيمة'} |`,
+      `| --- | --- |`,
+      `| ${en ? 'Execution Score' : 'مؤشر الإنجاز'} | ${analytics.executionScore} / 100 |`,
+      `| ${en ? '7-Day Focus' : 'تركيز آخر 7 أيام'} | ${formatMinutes(analytics.focus.last7Minutes, locale)} |`,
+      `| ${en ? 'Tasks Completion' : 'نسبة إتمام المهام'} | ${analytics.tasks.completionRate}% (${analytics.tasks.completed}/${analytics.tasks.total}) |`,
+      `| ${en ? 'Active Streak' : 'سلسلة الالتزام'} | ${analytics.focus.streakDays} ${en ? 'days' : 'يوم'} |`,
+      `| ${en ? 'Habits Today' : 'عادات اليوم'} | ${analytics.habits.doneToday}/${analytics.habits.total} |`,
+      '',
+      `## ${en ? 'Key Insights' : 'أهم الملاحظات'}`,
+      ...(analytics.insights.length > 0
+        ? analytics.insights.map((ins) => `- ${en ? ins.en : ins.ar}`)
+        : [`- ${en ? 'Keep building daily focus blocks and completing scheduled tasks.' : 'استمر في جلسات التركيز اليومية وإنجاز مهامك أولاً بأول.'}`]),
+    ].join('\n')
+    const artifact = generatePdfArtifact({ title, content: md, filename: '4ulife-progress-report.pdf' })
+    setReportDoc({
+      title: artifact.title,
+      filename: artifact.filename,
+      sizeBytes: artifact.sizeBytes,
+      previewPages: artifact.previewPages,
+      sourceMarkdown: artifact.sourceMarkdown,
+      artifact,
+    })
+  }
 
   const prioritySlices = [
     { label: en ? 'Urgent' : 'عاجلة', value: analytics.tasks.byPriority.urgent, color: 'var(--danger)' },
@@ -52,6 +84,11 @@ export function ProgressPage() {
         eyebrow={t('progressEyebrow')}
         title={isCs ? t('analyticsExecutiveTitle') : t('progress')}
         subtitle={isCs ? t('analyticsExecutiveSub') : t('progressSubtitle')}
+        action={
+          <Button size="sm" variant="primary" onClick={openProgressPdf}>
+            📄 {en ? 'Open PDF Report' : 'فتح تقرير PDF'}
+          </Button>
+        }
       />
 
       {!hasActivity && (
@@ -284,6 +321,7 @@ export function ProgressPage() {
           </div>
         </Card>
       </div>
+      <PdfViewerModal doc={reportDoc} en={en} onClose={() => setReportDoc(null)} />
     </PageFrame>
   )
 }

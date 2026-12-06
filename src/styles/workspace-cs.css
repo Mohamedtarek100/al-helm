@@ -1948,3 +1948,820 @@
 .ai-free-keys-box a {
   text-decoration: none;
 }
+
+
+/* =====================================================================
+   v2.1.0 — ChatGPT / Gemini AI Studio, Multi-Chats, In-App PDF Viewer & CS Pro Command Dock
+   ===================================================================== */
+
+.ai-studio {
+  width: min(520px, 100vw);
+  flex-direction: row;
+  position: relative;
+  transition: width 0.22s ease;
+}
+
+.ai-studio--expanded {
+  width: min(1160px, 100vw);
+}
+
+.ai-studio__main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ai-studio__head {
+  padding: 10px 12px;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper-2);
+  position: relative;
+  z-index: 6;
+}
+
+.ai-icon-active {
+  background: color-mix(in srgb, var(--clay) 16%, transparent) !important;
+  color: var(--clay) !important;
+}
+
+@media (max-width: 720px) {
+  .ai-expand-btn {
+    display: none;
+  }
+}
+
+/* ---- ChatGPT / Gemini Conversations Sidebar ---- */
+.ai-chats-sidebar {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 265px;
+  max-width: 84vw;
+  height: 100%;
+  background: var(--paper-sunk);
+  border-inline-end: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  z-index: 20;
+}
+
+@media (min-width: 820px) {
+  .ai-studio--expanded .ai-chats-sidebar {
+    position: relative;
+    box-shadow: none;
+  }
+}
+
+.ai-chats-sidebar__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ai-chats-sidebar__search {
+  padding: 8px 10px;
+}
+
+.ai-chats-sidebar__search .input {
+  width: 100%;
+  font-size: 12px;
+  padding: 6px 10px;
+}
+
+.ai-chats-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 8px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-chat-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.ai-chat-item:hover {
+  background: color-mix(in srgb, var(--clay) 8%, var(--paper-2));
+}
+
+.ai-chat-item--active {
+  background: color-mix(in srgb, var(--clay) 14%, var(--paper-2));
+  border-color: color-mix(in srgb, var(--clay) 38%, var(--line));
+}
+
+.ai-chat-item__main {
+  flex: 1;
+  min-width: 0;
+  text-align: start;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.ai-chat-item__title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-chat-item__meta {
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+
+.ai-chat-item__acts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.ai-mini-icon {
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  padding: 3px 4px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.ai-mini-icon:hover {
+  background: color-mix(in srgb, var(--clay) 14%, transparent);
+  color: var(--ink);
+}
+
+/* ---- ChatGPT / Gemini Model Selector Dropdown ---- */
+.ai-model-picker-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.ai-model-selector {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper-sunk);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  max-width: 225px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.ai-model-selector:hover {
+  border-color: var(--clay);
+  background: color-mix(in srgb, var(--clay) 8%, var(--paper-sunk));
+}
+
+.ai-model-selector__label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-model-selector__caret {
+  font-size: 11px;
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+
+.ai-model-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  inset-inline-start: 0;
+  width: min(300px, 86vw);
+  max-height: 68vh;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper-2);
+  box-shadow: var(--shadow-lg);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ai-model-menu__group {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: var(--ink-3);
+  padding: 6px 8px 3px;
+}
+
+.ai-model-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: start;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ai-model-option:hover {
+  background: color-mix(in srgb, var(--clay) 10%, var(--paper-sunk));
+}
+
+.ai-model-option--active {
+  background: color-mix(in srgb, var(--clay) 16%, var(--paper-sunk));
+  border-color: color-mix(in srgb, var(--clay) 45%, var(--line));
+  font-weight: 800;
+}
+
+.ai-model-option__badge {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--clay) 18%, var(--paper-sunk));
+  color: var(--clay-strong);
+  flex-shrink: 0;
+}
+
+/* ---- ChatGPT / Gemini Welcome Hub ---- */
+.ai-welcome-hub {
+  margin: auto 0;
+  padding: 16px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.ai-welcome-hub__orb {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, var(--clay), var(--plum));
+  color: #fff;
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--clay) 34%, transparent);
+}
+
+.ai-welcome-hub__title {
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: var(--ink);
+  margin: 0;
+}
+
+.ai-welcome-hub__sub {
+  font-size: 12px;
+  color: var(--ink-3);
+  max-width: 440px;
+  line-height: 1.55;
+  margin: 0;
+}
+
+.ai-welcome-grid {
+  width: 100%;
+  max-width: 580px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 6px;
+}
+
+@media (max-width: 440px) {
+  .ai-welcome-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ai-welcome-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: start;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--paper-3);
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.ai-welcome-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--clay);
+  box-shadow: var(--shadow-sm);
+}
+
+.ai-welcome-card__icon {
+  font-size: 18px;
+}
+
+.ai-welcome-card__title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.ai-welcome-card__desc {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---- Message Header, Model Tag, Action Toolbar & Thinking Animation ---- */
+.ai-msg__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.ai-msg__role-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--clay-strong);
+}
+
+.ai-msg__model-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--clay) 13%, var(--paper-sunk));
+  color: var(--ink-2);
+}
+
+.ai-msg-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+}
+
+.ai-msg-filepill--clickable {
+  cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--clay) 40%, var(--line));
+}
+
+.ai-msg-filepill--clickable:hover {
+  background: color-mix(in srgb, var(--clay) 16%, var(--paper-sunk));
+}
+
+.ai-thinking-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+}
+
+.ai-thinking-dots {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.ai-thinking-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--clay);
+  animation: aiDotBounce 1.1s ease-in-out infinite;
+}
+
+.ai-thinking-dots i:nth-child(2) { animation-delay: 0.16s; }
+.ai-thinking-dots i:nth-child(3) { animation-delay: 0.32s; }
+
+@keyframes aiDotBounce {
+  0%, 80%, 100% { opacity: 0.35; transform: scale(0.8); }
+  40% { opacity: 1; transform: scale(1.15); }
+}
+
+/* ---- Prompt Library & Pill Composer ---- */
+.ai-prompt-lib {
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--paper-sunk);
+  max-height: 32vh;
+  overflow-y: auto;
+}
+
+.ai-prompt-lib__grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-prompt-lib__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ai-prompt-lib__item:hover {
+  border-color: var(--clay);
+  background: color-mix(in srgb, var(--clay) 10%, var(--paper-2));
+}
+
+.ai-studio__composer {
+  display: block;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line);
+  background: var(--paper-2);
+}
+
+.ai-composer-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 18px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--paper-3);
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.15s ease;
+}
+
+.ai-composer-pill:focus-within {
+  border-color: var(--clay);
+}
+
+.ai-composer-pill textarea {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  resize: none;
+  overflow-y: auto;
+  scrollbar-width: none;
+  min-height: 26px;
+  max-height: 120px;
+  padding: 2px 4px;
+}
+
+.ai-composer-pill textarea::-webkit-scrollbar {
+  display: none;
+}
+
+.ai-composer-pill__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* ---- Markdown Tables & Blockquotes ---- */
+.ai-md-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 8px 0;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
+
+.ai-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.ai-md-table th,
+.ai-md-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+}
+
+.ai-md-table th {
+  background: color-mix(in srgb, var(--clay) 12%, var(--paper-sunk));
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.ai-md-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.ai-md__quote {
+  margin: 6px 0;
+  padding: 6px 10px;
+  border-inline-start: 3px solid var(--clay);
+  background: color-mix(in srgb, var(--clay) 8%, var(--paper-sunk));
+  border-radius: 0 8px 8px 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.ai-md__num {
+  font-weight: 800;
+  color: var(--clay-strong);
+  min-width: 18px;
+}
+
+/* ---- World-Class In-App PDF & Document Viewer Modal ---- */
+.pdf-viewer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  background: rgba(9, 14, 26, 0.78);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+
+.pdf-viewer-shell {
+  width: min(1040px, 100%);
+  height: min(92dvh, 960px);
+  border-radius: 18px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: var(--paper-2);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pdf-viewer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper-3);
+}
+
+.pdf-viewer-head__info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pdf-viewer-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: #dc2626;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  flex-shrink: 0;
+}
+
+.pdf-viewer-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: min(360px, 55vw);
+}
+
+.pdf-viewer-sub {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.pdf-viewer-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pdf-viewer-seg {
+  display: inline-flex;
+  border-radius: 9px;
+  border: 1px solid var(--line-strong);
+  overflow: hidden;
+}
+
+.pdf-viewer-seg__btn {
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pdf-viewer-seg__btn--active {
+  background: var(--clay);
+  color: #fff;
+}
+
+.pdf-viewer-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pdf-viewer-zoom__val {
+  font-size: 11.5px;
+  font-weight: 800;
+  min-width: 38px;
+  text-align: center;
+  color: var(--ink);
+}
+
+.pdf-viewer-toast {
+  padding: 6px 16px;
+  background: color-mix(in srgb, var(--clay) 16%, var(--paper-sunk));
+  color: var(--clay-strong);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.pdf-viewer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 14px 28px;
+  background: #1e293b;
+}
+
+.pdf-viewer-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.pdf-page-sheet {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.pdf-page-img {
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  background: #fff;
+  display: block;
+}
+
+.pdf-page-num {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.pdf-doc-sheet {
+  max-width: 780px;
+  margin: 0 auto;
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+}
+
+.pdf-doc-sheet__banner {
+  background: linear-gradient(135deg, #0f172a, #1d4ed8);
+  color: #fff;
+  padding: 22px 26px;
+}
+
+.pdf-doc-sheet__eyebrow {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #93c5fd;
+  text-transform: uppercase;
+}
+
+.pdf-doc-sheet__banner h2 {
+  margin: 6px 0 0;
+  font-size: 20px;
+}
+
+.pdf-doc-sheet__content {
+  padding: 22px 26px;
+  color: #0f172a;
+}
+
+/* ---- CS Pro Connected Command Dock & Theme Polish (Strictly Scoped to CS Theme!) ---- */
+[data-workspace='cs'] .pro-kpi-card {
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+[data-workspace='cs'] .pro-kpi-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--clay) 48%, var(--line));
+  box-shadow: var(--shadow-md);
+}
+
+[data-workspace='cs'] .cs-command-dock {
+  background:
+    radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--clay) 14%, transparent), transparent 58%),
+    var(--paper-3);
+  border-color: color-mix(in srgb, var(--clay) 30%, var(--line));
+}
+
+.cs-dock-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 520px) {
+  .cs-dock-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cs-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper-2);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+}
+
+.cs-dock-btn:hover {
+  border-color: var(--clay);
+  background: color-mix(in srgb, var(--clay) 12%, var(--paper-2));
+  transform: translateY(-1px);
+}

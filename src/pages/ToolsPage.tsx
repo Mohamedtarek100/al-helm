@@ -5,6 +5,7 @@ import { Field, Select, TextArea, TextInput } from '../components/Field'
 import { CheckIcon, PlusIcon, TrashIcon } from '../components/icons'
 import { BudgetPanel, CheatSheetPanel, DevUtilsPanel, FlashcardsPanel } from '../components/ToolsProPanels'
 import { CodingDrillsPanel, CronColorUnitPanel, MarkdownEditorPanel } from '../components/ToolsV18Panels'
+import { MobileHubPanel } from '../components/MobileHubPanel'
 import { PageFrame, PageHeading } from './PageFrame'
 import { useI18n } from '../i18n/useI18n'
 import { useToast } from '../components/toastContext'
@@ -28,7 +29,7 @@ import {
 } from '../services/csTools'
 import { bitwiseCalc, calculateTargetGpa, inspectAscii, type BitwiseOp } from '../services/devUtils'
 
-type ToolTab = 'calc' | 'devtools' | 'drills' | 'markdown' | 'cronunits' | 'flashcards' | 'budget' | 'cheatsheet' | 'notes' | 'habits' | 'gpa' | 'stopwatch'
+type ToolTab = 'calc' | 'mobile' | 'devtools' | 'drills' | 'markdown' | 'cronunits' | 'flashcards' | 'budget' | 'cheatsheet' | 'notes' | 'habits' | 'gpa' | 'stopwatch'
 
 const CALC_BUTTONS = [
   '(', ')', '%', '÷',
@@ -64,10 +65,11 @@ export function ToolsPage() {
   const en = language === 'en'
   const { notify } = useToast()
   const settings = useSettings()
+  const isCs = settings.workspaceTheme === 'cs'
   const [tab, setTab] = useState<ToolTab>('calc')
 
   /* ---- Calculator, Base Converter, Bitwise & ASCII ---- */
-  const [expr, setExpr] = useState('2^10 + 256')
+  const [expr, setExpr] = useState(isCs ? '2^10 + 256' : '25 * 4 + 18')
   const [history, setHistory] = useState<Array<{ expr: string; result: string }>>([])
   const [baseInput, setBaseInput] = useState('255')
   const [fromBase, setFromBase] = useState<NumberBase>(10)
@@ -152,11 +154,19 @@ export function ToolsPage() {
   }
 
   /* ---- GPA Calculator + Target GPA Simulator ---- */
-  const [courses, setCourses] = useState<Array<{ id: string; name: string; credits: number; grade: string }>>([
-    { id: 'c1', name: en ? 'Data Structures' : 'هياكل البيانات', credits: 3, grade: 'A' },
-    { id: 'c2', name: en ? 'Algorithms' : 'الخوارزميات', credits: 3, grade: 'A-' },
-    { id: 'c3', name: en ? 'Databases' : 'قواعد البيانات', credits: 3, grade: 'B+' },
-  ])
+  const [courses, setCourses] = useState<Array<{ id: string; name: string; credits: number; grade: string }>>(() => (
+    isCs
+      ? [
+          { id: 'c1', name: en ? 'Data Structures' : 'هياكل البيانات', credits: 3, grade: 'A' },
+          { id: 'c2', name: en ? 'Algorithms' : 'الخوارزميات', credits: 3, grade: 'A-' },
+          { id: 'c3', name: en ? 'Databases' : 'قواعد البيانات', credits: 3, grade: 'B+' },
+        ]
+      : [
+          { id: 'c1', name: en ? 'Design Foundations' : 'أساسيات التصميم', credits: 3, grade: 'A' },
+          { id: 'c2', name: en ? 'History of Art' : 'تاريخ الفن', credits: 3, grade: 'A-' },
+          { id: 'c3', name: en ? 'Drawing Studio' : 'استوديو الرسم', credits: 3, grade: 'A' },
+        ]
+  ))
   const gpaSummary = useMemo(() => calculateGpa(courses), [courses])
   const [curGpa, setCurGpa] = useState(3.2)
   const [doneCreds, setDoneCreds] = useState(60)
@@ -185,24 +195,31 @@ export function ToolsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [swRunning])
 
-  const tabs: { id: ToolTab; label: string }[] = [
-    { id: 'calc', label: t('toolCalc') },
-    { id: 'devtools', label: t('toolsDevUtils') },
-    { id: 'drills', label: t('toolsCodingDrills') },
-    { id: 'markdown', label: t('toolsMarkdown') },
-    { id: 'cronunits', label: t('toolsCronUnits') },
+  const allTabs: { id: ToolTab; label: string; csOnly?: boolean }[] = [
+    { id: 'calc', label: isCs ? t('toolCalc') : (en ? 'Calculator' : 'الحاسبة') },
+    { id: 'mobile', label: en ? '📱 Mobile Hub' : '📱 تحكم الموبايل', csOnly: true },
+    { id: 'devtools', label: t('toolsDevUtils'), csOnly: true },
+    { id: 'drills', label: t('toolsCodingDrills'), csOnly: true },
+    { id: 'markdown', label: t('toolsMarkdown'), csOnly: true },
+    { id: 'cronunits', label: t('toolsCronUnits'), csOnly: true },
+    { id: 'cheatsheet', label: t('toolsCheatSheet'), csOnly: true },
+    { id: 'notes', label: isCs ? t('toolNotes') : (en ? 'Quick Notes' : 'ملاحظات سريعة') },
+    { id: 'habits', label: t('toolHabits') },
     { id: 'flashcards', label: t('toolsFlashcards') },
     { id: 'budget', label: t('toolsBudget') },
-    { id: 'cheatsheet', label: t('toolsCheatSheet') },
-    { id: 'notes', label: t('toolNotes') },
-    { id: 'habits', label: t('toolHabits') },
     { id: 'gpa', label: t('toolGpa') },
     { id: 'stopwatch', label: t('toolStopwatch') },
   ]
+  const tabs = allTabs.filter((item) => isCs || !item.csOnly)
+  const effectiveTab: ToolTab = tabs.some((item) => item.id === tab) ? tab : 'calc'
 
   return (
     <PageFrame className="page-stack">
-      <PageHeading eyebrow={t('toolsNav')} title={t('toolsNav')} subtitle={t('toolsSubtitle')} />
+      <PageHeading
+        eyebrow={t('toolsNav')}
+        title={t('toolsNav')}
+        subtitle={isCs ? t('toolsSubtitle') : (en ? 'Everyday study tools: Calculator, Notes, Habits, Flashcards, Budget, GPA & Stopwatch.' : 'أدوات المذاكرة اليومية: الحاسبة، الملاحظات، العادات، البطاقات، الميزانية، المعدل، وساعة الإيقاف.')}
+      />
 
       <div className="tools-tabs" role="tablist" aria-label={t('toolsNav')}>
         {tabs.map((item) => (
@@ -210,8 +227,8 @@ export function ToolsPage() {
             key={item.id}
             type="button"
             role="tab"
-            aria-selected={tab === item.id}
-            className={`tools-tab ${tab === item.id ? 'tools-tab--active' : ''}`}
+            aria-selected={effectiveTab === item.id}
+            className={`tools-tab ${effectiveTab === item.id ? 'tools-tab--active' : ''}`}
             onClick={() => setTab(item.id)}
           >
             {item.label}
@@ -219,9 +236,9 @@ export function ToolsPage() {
         ))}
       </div>
 
-      {tab === 'calc' && (
+      {effectiveTab === 'calc' && (
         <div className="page-stack">
-          <div className="grid grid--2">
+          <div className={isCs ? 'grid grid--2' : 'page-stack'}>
             <Card>
               <h2 className="section-head__title">{t('toolCalc')}</h2>
               <div className="calc-display" style={{ marginTop: 10 }}>
@@ -233,7 +250,7 @@ export function ToolsPage() {
                   value={expr}
                   onChange={(e) => setExpr(e.target.value)}
                   aria-label={t('calcExpression')}
-                  placeholder="sqrt(144) + 0xFF"
+                  placeholder={isCs ? 'sqrt(144) + 0xFF' : 'sqrt(144) + 25'}
                 />
                 <Button size="sm" variant="secondary" onClick={() => setExpr('')}>{t('calcClear')}</Button>
               </div>
@@ -250,7 +267,7 @@ export function ToolsPage() {
                 ))}
               </div>
               <div className="row row--wrap" style={{ marginTop: 10, gap: 6 }}>
-                {['sqrt(', 'log(', 'ln(', 'sin(', 'cos(', 'pi', '0x', '0b'].map((fn) => (
+                {(isCs ? ['sqrt(', 'log(', 'ln(', 'sin(', 'cos(', 'pi', '0x', '0b'] : ['sqrt(', 'log(', 'ln(', 'sin(', 'cos(', 'pi']).map((fn) => (
                   <Button key={fn} size="sm" variant="ghost" onClick={() => setExpr((p) => `${p}${fn}`)}>{fn}</Button>
                 ))}
               </div>
@@ -271,6 +288,7 @@ export function ToolsPage() {
               )}
             </Card>
 
+            {isCs && (
             <div className="page-stack">
               <Card>
                 <h2 className="section-head__title">{t('calcBaseTitle')}</h2>
@@ -338,33 +356,47 @@ export function ToolsPage() {
                 </div>
               </Card>
             </div>
+            )}
           </div>
         </div>
       )}
 
-      {tab === 'devtools' && <DevUtilsPanel />}
-      {tab === 'drills' && <CodingDrillsPanel />}
-      {tab === 'markdown' && <MarkdownEditorPanel />}
-      {tab === 'cronunits' && <CronColorUnitPanel />}
-      {tab === 'flashcards' && <FlashcardsPanel />}
-      {tab === 'budget' && <BudgetPanel />}
-      {tab === 'cheatsheet' && <CheatSheetPanel />}
+      {effectiveTab === 'mobile' && isCs && <MobileHubPanel />}
+      {effectiveTab === 'devtools' && isCs && <DevUtilsPanel />}
+      {effectiveTab === 'drills' && isCs && <CodingDrillsPanel />}
+      {effectiveTab === 'markdown' && isCs && <MarkdownEditorPanel />}
+      {effectiveTab === 'cronunits' && isCs && <CronColorUnitPanel />}
+      {effectiveTab === 'flashcards' && <FlashcardsPanel />}
+      {effectiveTab === 'budget' && <BudgetPanel />}
+      {effectiveTab === 'cheatsheet' && isCs && <CheatSheetPanel />}
 
-      {tab === 'notes' && (
+      {effectiveTab === 'notes' && (
         <div className="page-stack">
           <Card>
             <h2 className="section-head__title">{editingNoteId ? (en ? 'Edit note' : 'تعديل الملاحظة') : t('noteNew')}</h2>
             <div className="form-grid" style={{ marginTop: 10 }}>
-              <Field label={t('noteTitle')}>
-                <TextInput value={noteTitle} onChange={(e) => setNoteTitle(e.target.value)} maxLength={120} placeholder={en ? 'Binary search template' : 'مثلاً: كود Binary Search'} />
+              <Field label={t('noteTitle')} className={isCs ? undefined : 'form-grid__full'}>
+                <TextInput
+                  value={noteTitle}
+                  onChange={(e) => setNoteTitle(e.target.value)}
+                  maxLength={120}
+                  placeholder={isCs ? (en ? 'Binary search template' : 'مثلاً: كود Binary Search') : (en ? 'Study summary or idea…' : 'مثلاً: ملخص درس اليوم أو فكرة لطيفة…')}
+                />
               </Field>
-              <Field label={t('noteLang')}>
-                <Select value={noteLang} onChange={(e) => setNoteLang(e.target.value)}>
-                  {NOTE_LANGUAGES.map((lang) => <option key={lang} value={lang}>{lang.toUpperCase()}</option>)}
-                </Select>
-              </Field>
+              {isCs && (
+                <Field label={t('noteLang')}>
+                  <Select value={noteLang} onChange={(e) => setNoteLang(e.target.value)}>
+                    {NOTE_LANGUAGES.map((lang) => <option key={lang} value={lang}>{lang.toUpperCase()}</option>)}
+                  </Select>
+                </Field>
+              )}
               <Field label={t('noteBody')} className="form-grid__full">
-                <TextArea rows={4} value={noteBody} onChange={(e) => setNoteBody(e.target.value)} placeholder={en ? 'Write notes or paste code…' : 'اكتب ملاحظاتك أو الكود هنا…'} />
+                <TextArea
+                  rows={4}
+                  value={noteBody}
+                  onChange={(e) => setNoteBody(e.target.value)}
+                  placeholder={isCs ? (en ? 'Write notes or paste code…' : 'اكتب ملاحظاتك أو الكود هنا…') : (en ? 'Write your thoughts or study notes…' : 'اكتبي ملاحظاتك أو ملخصاتك هنا…')}
+                />
               </Field>
             </div>
             <div className="row row--end" style={{ marginTop: 10, gap: 8 }}>
@@ -414,7 +446,7 @@ export function ToolsPage() {
         </div>
       )}
 
-      {tab === 'habits' && (
+      {effectiveTab === 'habits' && (
         <Card>
           <h2 className="section-head__title">{t('toolHabits')}</h2>
           <div className="row" style={{ marginTop: 10, gap: 8 }}>
@@ -468,7 +500,7 @@ export function ToolsPage() {
         </Card>
       )}
 
-      {tab === 'gpa' && (
+      {effectiveTab === 'gpa' && (
         <div className="page-stack">
           <Card>
             <div className="row row--between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
@@ -551,7 +583,7 @@ export function ToolsPage() {
         </div>
       )}
 
-      {tab === 'stopwatch' && (
+      {effectiveTab === 'stopwatch' && (
         <Card>
           <h2 className="section-head__title">{t('toolStopwatch')}</h2>
           <div className="calc-display" style={{ marginTop: 12, textAlign: 'center' }}>

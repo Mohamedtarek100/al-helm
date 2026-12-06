@@ -7,6 +7,7 @@ import { EmptyState, ProgressBar } from '../components/Display'
 import { CheckIcon, CheckSquareIcon, ClockIcon, MonitorIcon, MoonIcon, PaletteIcon, PlusIcon, SparkIcon, SunIcon, TargetIcon, TimerIcon, BookIcon } from '../components/icons'
 import { WEEKDAY_SHORT, SUBJECT_COLOR_HEX, SESSION_TYPE_LABELS } from '../services/domain'
 import { computeProductivityAnalytics } from '../services/analytics'
+import { runAutomationRule } from '../services/automations'
 import { ActivityHeatmapSvg, SparklineSvg } from '../components/AnalyticsCharts'
 import { CustomWidgetsHost } from '../components/CustomWidgetsHost'
 import { formatMinutes, formatTime, todayKey } from '../services/date'
@@ -110,9 +111,25 @@ export function HomePage() {
           <div className="hero-card__actions">
             <Link to="/tasks"><Button variant="primary" leadingIcon={<PlusIcon size={17} />}>{t('taskNew')}</Button></Link>
             <Link to="/focus"><Button variant="secondary" leadingIcon={<TimerIcon size={17} />}>{t('focusTitle')}</Button></Link>
-            <Link to="/courses"><Button variant="secondary" leadingIcon={<BookIcon size={17} />}>{t('coursesNav')}</Button></Link>
-            <Link to="/automations"><Button variant="secondary" leadingIcon={<SparkIcon size={17} />}>{t('automationsNav')}</Button></Link>
-            {isCs && <Link to="/progress"><Button variant="secondary">{t('progress')} →</Button></Link>}
+            {isCs ? (
+              <>
+                <Link to="/courses"><Button variant="secondary" leadingIcon={<BookIcon size={17} />}>{t('coursesNav')}</Button></Link>
+                <Link to="/automations"><Button variant="secondary" leadingIcon={<SparkIcon size={17} />}>{t('automationsNav')}</Button></Link>
+                <Button
+                  variant="secondary"
+                  leadingIcon={<SparkIcon size={17} />}
+                  onClick={() => window.dispatchEvent(new CustomEvent('alhelm:open-ai'))}
+                >
+                  {language === 'en' ? 'AI Studio' : 'استوديو الـ AI'}
+                </Button>
+                <Link to="/progress"><Button variant="secondary">{t('progress')} →</Button></Link>
+              </>
+            ) : (
+              <>
+                <Link to="/studio"><Button variant="secondary" leadingIcon={<PaletteIcon size={17} />}>{t('studio')}</Button></Link>
+                <Link to="/schedule"><Button variant="secondary" leadingIcon={<ClockIcon size={17} />}>{t('schedule')}</Button></Link>
+              </>
+            )}
           </div>
         </div>
         {isCs ? <TechHero /> : <SketchHero />}
@@ -332,11 +349,76 @@ export function HomePage() {
             <CardHeader title={t('focusWeek')} subtitle={t('completedFocusOnly')} icon={<TimerIcon size={19} />} />
             {data.focusSessions.length ? <><div className="week-strip">{WEEKDAY_SHORT.map((day,index) => <div className="week-day" key={day}><span className="week-day__label">{language === 'en' ? ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][index] : day}</span><span className="week-day__bar"><span className="week-day__fill" style={{height:`${Math.max(4,weeklyMinutes[index]/max*100)}%`}} /></span></div>)}</div><p className="t-xs t-muted" style={{marginTop:12}}>{language === 'en' ? 'Every completed focus block appears here — real data only.' : 'كل جلسة مكتملة بتظهر هنا — دي بيانات رحلتك الفعلية.'}</p></> : <EmptyState compact icon={<BookIconSafe />} title={t('startJourney')} message={t('firstFocus')} />}
           </Card>
-          <div className="encouragement">{t('encouragement')}</div>
-          <Card className="dream-card"><div className="dream-card__mark"><PaletteIcon size={21}/></div><p className="dream-card__eyebrow">{t('studio')}</p><h3>{t('dreamStudioIntro')}</h3><p className="t-sm t-muted">{t('dreamStudioBody')}</p><Link to="/studio" className="text-link">{t('enterStudio')} →</Link></Card>
+
+          {isCs ? (
+            <Card className="cs-command-dock">
+              <CardHeader
+                title={language === 'en' ? 'Connected Command Dock' : 'مركز الربط السريع والأتمتة'}
+                subtitle={language === 'en' ? 'Run automations, launch AI PDFs & control your phone in 1 click' : 'شغّل الأتمتة، اعمل PDF بالذكاء الاصطناعي، وتحكم في موبايلك بضغطة واحدة'}
+                icon={<SparkIcon size={19} />}
+                action={<Link className="text-link" to="/automations">{t('automationsNav')} →</Link>}
+              />
+              {(settings.automations ?? []).filter((a) => a.enabled).length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
+                  {(settings.automations ?? []).filter((a) => a.enabled).slice(0, 3).map((rule) => (
+                    <div key={rule.id} className="pro-deadline-item">
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: 'var(--t-sm)' }}>⚡ {rule.name}</div>
+                        <div className="t-xs t-muted">
+                          {rule.trigger.time ?? rule.trigger.kind} · {formatNumber(rule.actions.length)} {language === 'en' ? 'actions' : 'إجراءات'}
+                        </div>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          void runAutomationRule(rule)
+                            .then((res) => notify(res.join(' · ') || rule.name, 'success'))
+                            .catch((err) => notify(err instanceof Error ? err.message : t('retry'), 'danger'))
+                        }}
+                      >
+                        ▶ {language === 'en' ? 'Run' : 'تشغيل'}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="cs-dock-actions">
+                <button
+                  type="button"
+                  className="cs-dock-btn"
+                  onClick={() => window.dispatchEvent(new CustomEvent('alhelm:open-ai', {
+                    detail: { prompt: language === 'en' ? 'Generate a PDF executive plan for my tasks, courses, and focus targets today' : 'اعملي ملف PDF تنفيذي بخطة مهامي وكورساتي وأهداف التركيز النهارده' },
+                  }))}
+                >
+                  <span>📄</span>
+                  <span>{language === 'en' ? 'Daily Plan PDF' : 'خطة اليوم PDF'}</span>
+                </button>
+                <Link to="/tools" className="cs-dock-btn">
+                  <span>📱</span>
+                  <span>{language === 'en' ? 'Tools & Mobile' : 'الأدوات والموبايل'}</span>
+                </Link>
+                <button
+                  type="button"
+                  className="cs-dock-btn"
+                  onClick={() => window.dispatchEvent(new CustomEvent('alhelm:open-ai', {
+                    detail: { prompt: language === 'en' ? 'Analyze my productivity score and build my action sprint for today' : 'حلل مؤشر إنجازي واعملي خطة سبرنت تنفيذية لليوم' },
+                  }))}
+                >
+                  <span>🤖</span>
+                  <span>{language === 'en' ? 'AI Sprint Coach' : 'كوتش الـ AI'}</span>
+                </button>
+              </div>
+            </Card>
+          ) : (
+            <>
+              <div className="encouragement">{t('encouragement')}</div>
+              <Card className="dream-card"><div className="dream-card__mark"><PaletteIcon size={21}/></div><p className="dream-card__eyebrow">{t('studio')}</p><h3>{t('dreamStudioIntro')}</h3><p className="t-sm t-muted">{t('dreamStudioBody')}</p><Link to="/studio" className="text-link">{t('enterStudio')} →</Link></Card>
+            </>
+          )}
         </div>
       </div>
-      <CustomWidgetsHost />
+      {isCs && <CustomWidgetsHost />}
     </PageFrame>
   )
 }
