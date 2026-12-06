@@ -269,6 +269,12 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
+  flex: 1;
+}
+
+.ai-drawer__brand > div {
+  min-width: 0;
+  overflow: hidden;
 }
 
 .ai-drawer__avatar {
@@ -288,6 +294,9 @@
   font-weight: 800;
   color: var(--ink);
   line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ai-drawer__mode {
@@ -296,6 +305,9 @@
   display: flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ai-drawer__mode-dot {
@@ -1854,4 +1866,85 @@
   background: rgba(255, 255, 255, 0.16);
   font-size: 11px;
   font-weight: 700;
+}
+
+/* ---- v2.0.0 Personal AI Brain Training Studio & Inline Teach Controls ---- */
+.ai-train-panel {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper-sunk);
+  max-height: 48vh;
+  overflow-y: auto;
+}
+
+.ai-train-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-train-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.ai-train-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+}
+
+.ai-train-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--clay) 18%, var(--paper-sunk));
+  color: var(--clay);
+  font-size: 9.5px;
+  font-weight: 800;
+  margin-inline-end: 6px;
+}
+
+.ai-teach-row {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  align-items: center;
+}
+
+.ai-teach-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.ai-teach-btn:hover {
+  color: var(--clay);
+  background: color-mix(in srgb, var(--clay) 10%, transparent);
+}
+
+.ai-free-keys-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--clay) 35%, var(--line));
+  background: color-mix(in srgb, var(--clay) 7%, var(--paper-2));
+}
+
+.ai-free-keys-box a {
+  text-decoration: none;
 }

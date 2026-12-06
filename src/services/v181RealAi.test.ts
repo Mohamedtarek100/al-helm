@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hasRemoteAiKey, saveAiConfig } from './aiConfig'
-import { runAiAgentTurn } from './aiAgent'
+import { resetPollinationsCooldown, runAiAgentTurn } from './aiAgent'
 import { parseInlineToolCalls } from './webLlmEngine'
 import { extractPuterText, extractPuterToolCalls } from './puterEngine'
 import { getState, initStore, resetAllData } from './store'
@@ -8,12 +8,14 @@ import { getState, initStore, resetAllData } from './store'
 describe('v1.8.1 Zero-Key Real LLM Engines (Pollinations, Puter, WebLLM)', () => {
   beforeEach(async () => {
     window.localStorage.clear()
+    resetPollinationsCooldown()
     await initStore(true)
     await resetAllData()
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
+    resetPollinationsCooldown()
   })
 
   it('marks Pollinations, Puter, and WebLLM as ready with zero API key', () => {
@@ -102,7 +104,7 @@ describe('v1.8.1 Zero-Key Real LLM Engines (Pollinations, Puter, WebLLM)', () =>
 
     const result = await runAiAgentTurn([], 'ضيف كورس Algorithms على YouTube دروس: Sorting, Graphs')
     expect(result.actions.some((a) => a.tool === 'create_course' && a.ok)).toBe(true)
-    expect(result.reply).toContain('Puter')
+    expect(result.reply).toContain('Qwen2.5')
     expect(getState().settings.courses?.some((c) => c.title.includes('Algorithms'))).toBe(true)
   })
 

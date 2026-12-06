@@ -8,7 +8,7 @@
 > the whole document.** This is the single source of truth for every future
 > developer and coding agent.
 
-**Last updated:** 2026-12-06 (1.9.0 Multimodal Super-Agent: Real PDF Generator, Image/File Uploads, Principal Coder Mode, Live App Patcher & GitHub Source Code Bridge)
+**Last updated:** 2026-12-06 (2.0.0 Trainable Personal AI Brain RAG, Wllama CPU/WASM Neural LLM, Supabase Cloud AI Edge Gateway & Hardened Multi-Engine AI)
 
 ---
 
@@ -21,7 +21,7 @@
 | Distribution repository | `Mohamedtarek100/al-helm-app` (public artifacts only — never source) |
 | Main development branch | `master` |
 | Android application ID | `com.alhelm.studyplanner` |
-| Current version | **1.9.0** (versionCode **21**) — see §7 for the release state |
+| Current version | **2.0.0** (versionCode **22**) — see §7 for the release state |
 | Production Supabase project ref | `warepmhybetvjzgvpuqf` |
 | Production Supabase URL | `https://warepmhybetvjzgvpuqf.supabase.co` |
 | Firebase project | `ulife-e4b04` — **Android FCM only** (see §3.8) |
@@ -354,3 +354,11 @@ Baseline established by the previous agent. Known defects: silent alarms, unreli
 - **Two-Tier App & Code Self-Modification (`appLivePatch.ts`, `githubCodeBridge.ts`, `CustomWidgetsHost.tsx`, `DeveloperPatchCard.tsx`):** Instant persistent live CSS patching & sandboxed Dashboard custom widgets with `?safemode=1` recovery + real GitHub public source read & confirmation-gated branch commit bridge for `Mohamedtarek100/al-helm`.
 
 - **2026-12-06** — 1.9.0 (versionCode 21). Verified via Vitest, TypeScript (app + edge), i18n parity, oxlint, secret scan, migration check, production build, and live Desktop + Mobile browser E2E verification.
+
+### 7.7 2.0.0 — versionCode 22 (Trainable Personal AI Brain RAG, Wllama CPU Neural LLM, Cloud AI Edge Gateway & Hardened Puter/Pollinations)
+
+- **Trainable Personal AI Brain & RAG (`aiMemory.ts`, `AiTrainingPanel.tsx`, 58 tools):** Persistent local knowledge base (`alhelm.v1.aiBrain.v1`) storing user facts, Q&A pairs + inline `Teach better answer` corrections, custom trigger skills (`لما أقولك X اعمل Y`), and chunked PDF/lecture/code docs retrieved via Arabic-normalized BM25 + character-trigram scoring across all AI engines.
+- **Universal CPU/WASM Local Neural LLM (`wllamaEngine.ts`):** Dynamically loads `@wllama/wllama@2.3.5` (`single-thread/wllama.wasm`) to run cached HuggingFace GGUF models (`Qwen2.5-0.5B`, `Qwen2.5-1.5B`, `SmolLM2-360M`) offline on mobile & desktop CPUs with zero WebGPU and zero rate limits.
+- **Production Cloud AI Edge Gateway (`supabase/functions/ai-chat/index.ts`) + Free No-Card Providers (`cerebras`, `github`, `groq`, `gemini`):** Multi-provider failover Edge Function deployed to production `warepmhybetvjzgvpuqf`, plus hardened `puterEngine.ts` (explicit auth check + 18s timeout — zero silent hangs) and Pollinations cooldown guard.
+
+- **2026-12-06** — 2.0.0 (versionCode 22). Verified via full Vitest suite, TypeScript (app + edge), i18n parity, oxlint, secret scan, migration check, live Edge Function check, production build, and live Desktop + Mobile browser E2E verification.

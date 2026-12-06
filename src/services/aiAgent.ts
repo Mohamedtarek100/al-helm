@@ -9,8 +9,10 @@ import {
 import { lookupCsKnowledge } from './aiKnowledge'
 import { normalizeArabic, parseNaturalDate, parseNaturalTime, splitCompoundCommands } from './aiNlu'
 import { formatAttachmentsForPrompt, type AiAttachment } from './aiAttachments'
-import { extractPuterText, extractPuterToolCalls, loadPuterSdk, runPuterVisionPrompt } from './puterEngine'
+import { buildTrainedMemoryContext, matchTrainedSkill, searchAiBrain } from './aiMemory'
+import { PuterAuthRequiredError, runPuterTextChat, runPuterVisionPrompt } from './puterEngine'
 import { ensureWebLlmEngine, parseInlineToolCalls } from './webLlmEngine'
+import { runWllamaChat } from './wllamaEngine'
 import type { ProductivityAnalytics } from './analytics'
 import { todayKey } from './date'
 import { getState } from './store'
@@ -22,6 +24,7 @@ export interface AiChatMessage {
   attachments?: AiAttachment[]
   actions?: ToolExecutionRecord[]
   pending?: PendingToolConfirmation | null
+  puterAuthNeeded?: boolean
   at: string
 }
 
@@ -29,6 +32,33 @@ export interface AgentTurnResult {
   reply: string
   actions: ToolExecutionRecord[]
   pending: PendingToolConfirmation | null
+  puterAuthNeeded?: boolean
+}
+
+const CLOUD_GATEWAY_URL = 'https://warepmhybetvjzgvpuqf.supabase.co/functions/v1/ai-chat'
+let pollinationsCooldownUntil = 0
+
+export function getPollinationsCooldownSeconds(): number {
+  const diff = Math.ceil((pollinationsCooldownUntil - Date.now()) / 1000)
+  return diff > 0 ? diff : 0
+}
+
+export function resetPollinationsCooldown(): void {
+  pollinationsCooldownUntil = 0
+}
+
+export async function checkCloudGatewayStatus(): Promise<{ configured: boolean; providers: string[]; primary: string | null }> {
+  try {
+    const res = await fetch(CLOUD_GATEWAY_URL, { method: 'GET' })
+    const json = await res.json().catch(() => ({})) as { configured?: boolean; providers?: string[]; primary?: string | null }
+    return {
+      configured: Boolean(json.configured),
+      providers: Array.isArray(json.providers) ? json.providers : [],
+      primary: json.primary ?? null,
+    }
+  } catch {
+    return { configured: false, providers: [], primary: null }
+  }
 }
 
 /** Tracks the most recent entity touched in this session for conversational follow-ups ("خلصتها", "خليها بكرة", "شغّلها"). */
@@ -56,12 +86,13 @@ function personaInstruction(persona: AiPersona): string {
   }
 }
 
-function buildSystemPrompt(config: AiConfig): string {
+function buildSystemPrompt(config: AiConfig, userQuery = ''): string {
   const { settings } = getState()
   const lang = settings.language === 'ar' ? 'Arabic (natural Egyptian / clean modern Arabic)' : 'English'
   const ws = settings.workspaceTheme === 'cs'
     ? 'CS & Tech Pro (sharp, masculine, concise, high-signal engineering cockpit)'
     : 'Dream & Fine Arts (warm, supportive, encouraging)'
+  const trainedMemory = buildTrainedMemoryContext(userQuery, 900)
   return [
     'You are the built-in 4uLife Full-Access Super AI Agent & Software Engineer with COMPLETE control over the entire application.',
     personaInstruction(config.persona),
@@ -69,12 +100,14 @@ function buildSystemPrompt(config: AiConfig): string {
     `You have direct function-calling access to ALL ${AI_TOOL_DEFS.length} tools across EVERY screen:`,
     '• Productivity & Study: tasks, Courses Hub, Automations Engine, Coding Drills, live analytics (`analyze_productivity`), auto day planning (`plan_my_day`), subjects, schedule, exams, alarms + custom ringtones, permissions, focus timer + 40Hz Gamma, notes, habits, SM-2 flashcards, budget/expenses, journal, goals, future letters, calculator, theme/appearance, navigation, notifications, admin tools.',
     '• Document & Code Generation: `generate_pdf` (real Arabic RTL + English + Code downloadable PDFs!), `generate_file` (downloadable `.py`/`.ts`/`.tsx`/`.html`/`.csv`/`.md`/`.json`/`.sql`), `run_code_sandbox` (live interactive HTML/CSS/JS preview).',
-    '• Live App Self-Modification & Real GitHub Source Code Editing: `apply_live_css_patch` (modify the running app UI/theme immediately), `create_custom_widget` (code & install interactive widgets on Dashboard), `list_live_patches`, `rollback_live_patch`, `get_app_architecture`, `github_list_files`, `github_read_file`, and confirmation-gated `github_propose_code_edit` (commits real code changes to `Mohamedtarek100/al-helm`).',
+    '• Live App Self-Modification & Real GitHub Source Code Editing: `apply_live_css_patch`, `create_custom_widget`, `list_live_patches`, `rollback_live_patch`, `get_app_architecture`, `github_list_files`, `github_read_file`, and confirmation-gated `github_propose_code_edit`.',
+    '• Self-Training Personal Brain: `train_ai_memory`, `train_ai_qa`, `train_ai_skill`, `search_ai_memory`. Whenever the user teaches you a fact, preference, or custom command, call `train_ai_memory` or `train_ai_skill` immediately!',
     'Execution rules:',
-    '1. Whenever the user asks to generate a PDF, create a file, code a widget, restyle the app live, inspect/edit the GitHub repo, or execute ANY app workflow — CALL THE TOOLS directly and chain calls until done.',
+    '1. Whenever the user asks to generate a PDF, create a file, code a widget, restyle the app live, inspect/edit GitHub, learn a fact, or execute ANY app workflow — CALL THE TOOLS directly.',
     '2. When asked about performance/analytics/trends, call `analyze_productivity` first and cite ONLY the real numbers returned.',
-    '3. When writing code, provide clean, well-structured, runnable code inside fenced language blocks (```ts, ```py, ```html, etc.) with complexity & edge-case notes.',
+    '3. When writing code, provide clean, well-structured, runnable code inside fenced language blocks (```ts, ```py, ```html, etc.).',
     '4. Respect confirmation gates on sensitive/destructive actions (deletions, clearing notifications, GitHub commits, admin broadcasts).',
+    ...(trainedMemory ? [`Personal Trained AI Memory (RAG — prioritize these user-taught facts/answers):\n${trainedMemory}`] : []),
     `Live app & telemetry state: ${buildCompactContext()}`,
   ].join('\n')
 }
@@ -163,7 +196,7 @@ async function runGeminiTurn(
         'x-goog-api-key': config.apiKey,
       },
       body: JSON.stringify({
-        system_instruction: { parts: [{ text: buildSystemPrompt(config) }] },
+        system_instruction: { parts: [{ text: buildSystemPrompt(config, userText) }] },
         contents,
         tools: [{ function_declarations: geminiDeclarations() }],
       }),
@@ -254,7 +287,7 @@ async function runOpenAiTurn(
     : combinedText
 
   const messages: Array<Record<string, unknown>> = [
-    { role: 'system', content: buildSystemPrompt(config) },
+    { role: 'system', content: buildSystemPrompt(config, userText) },
     ...history.slice(-16).map((m) => ({ role: m.role, content: m.content })),
     { role: 'user', content: userContent },
   ]
@@ -324,24 +357,26 @@ async function runOpenAiTurn(
 /* Zero-Key Real LLM #1: Pollinations.ai (pollinations/pollinations)   */
 /* ------------------------------------------------------------------ */
 
-function buildCompactPollinationsPrompt(config: AiConfig): string {
+function buildCompactPollinationsPrompt(config: AiConfig, userQuery = ''): string {
   const { settings } = getState()
   const lang = settings.language === 'ar' ? 'Egyptian/modern Arabic' : 'English'
   const ws = settings.workspaceTheme === 'cs' ? 'CS Pro' : 'Dream'
-  // Keep total payload compact (< 4.2 KB) so anonymous Pollinations never returns HTTP 413
+  // Keep total anonymous Pollinations payload strictly < 4.2 KB even with 58 tools + RAG memory!
   const compactTools = AI_TOOL_DEFS
     .map((t) => {
-      const keys = Object.keys(t.parameters.properties).slice(0, 4).join(',')
+      const keys = Object.keys(t.parameters.properties).slice(0, 3).join(',')
       return keys ? `${t.name}(${keys})` : t.name
     })
     .join('; ')
-  const ctx = buildCompactContext().slice(0, 220)
+  const ctx = buildCompactContext().slice(0, 170)
+  const mem = buildTrainedMemoryContext(userQuery, 260)
   return [
-    `You are 4uLife Full-Access Super AI & Principal Engineer (${config.persona}). Workspace:${ws}. Lang:${lang}. Reply naturally & deeply in user's language.`,
-    'You control ALL 54 app tools (tasks, alarms, courses, automations, generate_pdf, generate_file, run_code_sandbox, apply_live_css_patch, create_custom_widget, github_list_files, github_read_file, github_propose_code_edit, analytics, etc.). Reply naturally AND emit fenced JSON tool_call blocks for actions:',
+    `4uLife Super AI & Engineer (${config.persona}). WS:${ws}. Lang:${lang}. Reply naturally in user's language.`,
+    'You control ALL 58 app tools (tasks, alarms, courses, automations, generate_pdf, generate_file, run_code_sandbox, apply_live_css_patch, create_custom_widget, github_read_file, train_ai_memory, train_ai_skill, etc.). Emit fenced JSON tool_call blocks for actions:',
     '```tool_call',
     '{"name":"create_task","args":{"title":"...","priority":"urgent","dueTime":"21:00"}}',
     '```',
+    ...(mem ? [`Learned:${mem}`] : []),
     `Today:${todayKey()}. State:${ctx}`,
     `Tools:${compactTools}`,
   ].join('\n')
@@ -375,12 +410,11 @@ async function runPollinationsTurn(
   const ar = /[\u0600-\u06FF]/.test(userText) || getState().settings.language === 'ar'
   const imageAtts = attachments.filter((a) => a.kind === 'image' && a.dataUrl)
 
-  // Anonymous Pollinations `openai-fast` has vision=false: automatically route image turns
-  // through Puter Vision (GPT-4o, zero API key!) so mobile/desktop photo analysis works seamlessly!
+  // Anonymous Pollinations `openai-fast` has vision=false: try Puter Vision if already signed in
   if (imageAtts.length > 0 && !config.apiKey.trim()) {
     try {
       const visionPrompt = [
-        buildCompactPollinationsPrompt(config),
+        buildCompactPollinationsPrompt(config, userText),
         '',
         `User request: ${buildUserTextWithFileAttachments(userText || (ar ? 'اشرح وحلل الصورة دي بالتفصيل' : 'Analyze this image in detail'), attachments, 6000)}`,
       ].join('\n')
@@ -397,15 +431,16 @@ async function runPollinationsTurn(
           pending: exec.pending,
         }
       }
-    } catch {
-      // If Puter Vision CDN is offline, continue gracefully with clear note
+    } catch (err) {
+      const needsAuth = err instanceof PuterAuthRequiredError
       const fallback = await runLocalCommandTurn(userText, navigate, attachments)
       return {
         reply: ar
-          ? `${fallback.reply}\n\n🖼️ (ملاحظة: تم استلام ${imageAtts.length} صورة — لتحليل الصور بالرؤية الذكية بدون API Key تأكد من الاتصال بالإنترنت واختر **☁️ Puter AI (GPT-4o Vision)** من الشريط فوق أو اربط Gemini مجاناً!)`
-          : `${fallback.reply}\n\n🖼️ (Note: Received ${imageAtts.length} image(s) — for full AI Vision analysis with zero key, stay online and switch to **☁️ Puter AI (GPT-4o Vision)** above or connect Gemini.)`,
+          ? `${fallback.reply}\n\n🖼️ (تم استلام ${imageAtts.length} صورة — لتحليل الصور بالرؤية الذكية اضغط **ربط Puter المجاني** تحت أو أضف مفتاح **Gemini / Groq المجاني بدون فيزا** من ⚙️!)`
+          : `${fallback.reply}\n\n🖼️ (Received ${imageAtts.length} image(s) — tap **Connect Free Puter** below or add a free no-card **Gemini / Groq** key in ⚙️ for instant Vision!)`,
         actions: fallback.actions,
         pending: fallback.pending,
+        puterAuthNeeded: needsAuth,
       }
     }
   }
@@ -413,19 +448,33 @@ async function runPollinationsTurn(
   const url = 'https://text.pollinations.ai/openai'
   const hasKey = config.apiKey.trim().length > 0
 
+  // Avoid blind 402 spam during Pollinations' 45s anonymous cooldown!
+  const remainingWait = !hasKey ? getPollinationsCooldownSeconds() : 0
+  if (remainingWait > 0) {
+    const fallback = await runLocalCommandTurn(userText, navigate, attachments)
+    const note = ar
+      ? `\n\n⏱️ (وضع Pollinations المجاني يبرد لمدة **${remainingWait} ثانية** — نفّذنا ردك فوراً من عقلك المدرَّب! لردود فورية **بلا حدود أو انتظار** على الموبايل واللاب: اختر **📱 CPU أوفلاين (Qwen2.5)** أو أضف مفتاح **Groq / Gemini المجاني بدون فيزا** في 30 ثانية من ⚙️ فوق.)`
+      : `\n\n⏱️ (Anonymous Pollinations cooling down for **${remainingWait}s** — handled instantly via your trained local Brain! For **unlimited back-to-back replies**, pick **📱 Local CPU (Qwen2.5)** or add a free no-card **Groq / Gemini** key in 30s via ⚙️.)`
+    return {
+      reply: `${fallback.reply}${note}`,
+      actions: fallback.actions,
+      pending: fallback.pending,
+    }
+  }
+
   // Keep anonymous payload under Pollinations' size threshold even with uploaded files
-  const userWithFiles = buildUserTextWithFileAttachments(userText, attachments, hasKey ? 14_000 : 1400)
+  const userWithFiles = buildUserTextWithFileAttachments(userText, attachments, hasKey ? 14_000 : 1200)
 
   const messages: Array<Record<string, unknown>> = hasKey
     ? [
-        { role: 'system', content: buildSystemPrompt(config) },
+        { role: 'system', content: buildSystemPrompt(config, userText) },
         ...history.slice(-10).map((m) => ({ role: m.role, content: m.content })),
         { role: 'user', content: userWithFiles },
       ]
     : [
-        { role: 'system', content: buildCompactPollinationsPrompt(config) },
-        ...history.slice(-4).map((m) => ({ role: m.role, content: m.content.slice(0, 280) })),
-        { role: 'user', content: userWithFiles.slice(0, 1800) },
+        { role: 'system', content: buildCompactPollinationsPrompt(config, userText) },
+        ...history.slice(-3).map((m) => ({ role: m.role, content: m.content.slice(0, 220) })),
+        { role: 'user', content: userWithFiles.slice(0, 1500) },
       ]
 
   const headers: Record<string, string> = { 'content-type': 'application/json' }
@@ -469,18 +518,25 @@ async function runPollinationsTurn(
       }
 
       if (!res.ok) {
+        if (res.status === 402 && !hasKey) {
+          pollinationsCooldownUntil = Date.now() + 46_000
+        }
         // Rate limit (402 FREE_LIMIT) or temporary outage: fall back seamlessly!
         const fallback = await runLocalCommandTurn(userText, navigate, attachments)
         const cooldownNote = res.status === 402
           ? (ar
-              ? '\n\n⏱️ (ملاحظة: وضع Pollinations المجاني بدون مفتاح يسمح برسالة كل 45 ثانية — نفذنا ردك محلياً فوراً. لردود فورية متتالية بدون انتظار جرّب **Puter Free AI** أو **WebGPU LLM** من فوق!)'
-              : '\n\n⏱️ (Note: Anonymous Pollinations allows 1 reply / 45s — handled locally right away. Switch to **Puter AI** or **WebGPU LLM** above for instant back-to-back replies!)')
+              ? '\n\n⏱️ (ملاحظة: وضع Pollinations المجاني يسمح برسالة كل 45 ثانية — نفذنا ردك فوراً محلياً! لردود سريعة **بلا انتظار** اختر **📱 CPU أوفلاين (Qwen2.5)** أو أضف مفتاح **Groq / Gemini مجاني بدون فيزا** من ⚙️ فوق — بياخد 30 ثانية وبيديك 14,400 رسالة/يوم مجاناً!)'
+              : '\n\n⏱️ (Note: Anonymous Pollinations allows 1 reply / 45s — handled locally right away! For **unlimited instant replies**, switch to **📱 Local CPU (Qwen2.5)** or add a free no-card **Groq / Gemini** key in ⚙️ for 14,400 free msgs/day!)')
           : ''
         return {
           reply: `${fallback.reply}${cooldownNote}`,
           actions: fallback.actions,
           pending: fallback.pending,
         }
+      }
+
+      if (!hasKey) {
+        pollinationsCooldownUntil = Date.now() + 46_000
       }
 
       const msg = json.choices?.[0]?.message
@@ -573,7 +629,7 @@ async function runPollinationsTurn(
 }
 
 /* ------------------------------------------------------------------ */
-/* Zero-Key Real LLM #2: Puter.js Free Browser AI (HeyPuter/puter)     */
+/* Zero-Key Real LLM #2: Puter.js Free Browser AI (Fixed — No Hangs!) */
 /* ------------------------------------------------------------------ */
 
 async function runPuterTurn(
@@ -585,84 +641,205 @@ async function runPuterTurn(
 ): Promise<AgentTurnResult> {
   const ar = /[\u0600-\u06FF]/.test(userText) || getState().settings.language === 'ar'
   const imageAtts = attachments.filter((a) => a.kind === 'image' && a.dataUrl)
-  const combinedUserText = buildUserTextWithFileAttachments(userText, attachments, 16_000)
+  const combinedUserText = buildUserTextWithFileAttachments(userText, attachments, 12_000)
 
-  // Vision turn via Puter GPT-4o / Claude Vision
-  if (imageAtts.length > 0) {
-    const prompt = [
-      buildCompactPollinationsPrompt(config),
-      '',
-      `User: ${combinedUserText || (ar ? 'حلل هذه الصورة بالتفصيل' : 'Analyze this image in detail')}`,
-    ].join('\n')
-    const raw = await runPuterVisionPrompt(prompt, imageAtts.map((i) => i.dataUrl!), config.model || 'gpt-4o')
+  try {
+    if (imageAtts.length > 0) {
+      const prompt = [
+        buildCompactPollinationsPrompt(config, userText),
+        '',
+        `User: ${combinedUserText || (ar ? 'حلل هذه الصورة بالتفصيل' : 'Analyze this image in detail')}`,
+      ].join('\n')
+      const raw = await runPuterVisionPrompt(prompt, imageAtts.map((i) => i.dataUrl!), config.model || 'gpt-4o')
+      const exec = await runInlineToolCallsFromText(raw, navigate)
+      return {
+        reply: exec.cleanText || exec.actions.map((a) => `✓ ${a.summary}`).join('\n') || raw || 'Done.',
+        actions: exec.actions,
+        pending: exec.pending,
+      }
+    }
+
+    // Use compact inline tool_call prompt (avoids Puter choking/hanging on 58 raw JSON schemas!)
+    const messages = [
+      { role: 'system', content: buildCompactPollinationsPrompt(config, userText) },
+      ...history.slice(-10).map((m) => ({ role: m.role, content: m.content })),
+      { role: 'user', content: combinedUserText },
+    ]
+    const raw = await runPuterTextChat(messages, config.model || 'gpt-4o-mini')
     const exec = await runInlineToolCallsFromText(raw, navigate)
     return {
       reply: exec.cleanText || exec.actions.map((a) => `✓ ${a.summary}`).join('\n') || raw || 'Done.',
       actions: exec.actions,
       pending: exec.pending,
     }
+  } catch (err) {
+    if (err instanceof PuterAuthRequiredError) {
+      return {
+        reply: ar
+          ? '🔐 **Puter AI** محتاج ربط سريع بضغطة واحدة (مجاناً بدون فيزا ولا API Key) عشان يشتغل معاك بـ GPT-4o و Claude و DeepSeek بدون توقف.\n\nاضغط زر **ربط حساب Puter المجاني** تحت، أو اختار **📱 CPU أوفلاين (Qwen2.5)** لتشغيل موديل محلي بلا حدود!'
+          : '🔐 **Puter AI** needs a quick 1-click free sign-in (no card, no API key) so popups are never blocked.\n\nTap **Connect Free Puter Account** below, or switch to **📱 Local CPU (Qwen2.5)** for unlimited offline AI!',
+        actions: [],
+        pending: null,
+        puterAuthNeeded: true,
+      }
+    }
+    const fallback = await runLocalCommandTurn(userText, navigate, attachments)
+    const msg = err instanceof Error ? err.message : 'Puter unavailable'
+    return {
+      reply: `${fallback.reply}\n\n⚠️ (${ar ? `تعذر الاتصال بـ Puter (${msg}) — تم الرد محلياً فوراً.` : `Puter error (${msg}) — answered locally.`})`,
+      actions: fallback.actions,
+      pending: fallback.pending,
+    }
   }
+}
 
-  const puter = await loadPuterSdk()
-  const tools = AI_TOOL_DEFS.map((t) => ({
-    type: 'function',
-    function: {
-      name: t.name,
-      description: t.description,
-      parameters: t.parameters,
-    },
-  }))
+/* ------------------------------------------------------------------ */
+/* Zero-Key Real LLM #3: Wllama CPU/WASM (llama.cpp — ALL Phones & PC)*/
+/* ------------------------------------------------------------------ */
+
+async function runWllamaTurn(
+  config: AiConfig,
+  history: AiChatMessage[],
+  userText: string,
+  navigate?: (path: string) => void,
+  attachments: AiAttachment[] = [],
+): Promise<AgentTurnResult> {
+  const ar = /[\u0600-\u06FF]/.test(userText) || getState().settings.language === 'ar'
+  const combined = buildUserTextWithFileAttachments(userText, attachments, 2800)
+  const mem = buildTrainedMemoryContext(userText, 380)
+  const sys = [
+    `You are 4uLife Personal AI Assistant & Engineer (${config.persona}). Reply concisely in ${ar ? 'Arabic' : 'English'}.`,
+    'For app actions, output a fenced JSON block:\n```tool_call\n{"name":"create_task","args":{"title":"...","priority":"high"}}\n```',
+    ...(mem ? [`User Trained Memory:\n${mem}`] : []),
+    `Today: ${todayKey()}. Key tools: create_task, complete_task, create_alarm, create_course, create_automation, generate_pdf, generate_file, apply_live_css_patch, create_custom_widget, train_ai_memory, analyze_productivity, plan_my_day, control_focus_timer, navigate_to.`,
+  ].join('\n')
+
+  const messages = [
+    { role: 'system', content: sys },
+    ...history.slice(-4).map((m) => ({ role: m.role, content: m.content.slice(0, 320) })),
+    { role: 'user', content: combined.slice(0, 1800) },
+  ]
+  const raw = await runWllamaChat(config.model || 'qwen2.5-0.5b', messages, 380)
+  const exec = await runInlineToolCallsFromText(raw, navigate)
+  return {
+    reply: exec.cleanText || exec.actions.map((a) => `✓ ${a.summary}`).join('\n') || raw || (ar ? 'تم.' : 'Done.'),
+    actions: exec.actions,
+    pending: exec.pending,
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 4uLife Cloud AI Edge Gateway (Supabase `functions/v1/ai-chat`)      */
+/* ------------------------------------------------------------------ */
+
+async function runCloudGatewayTurn(
+  config: AiConfig,
+  history: AiChatMessage[],
+  userText: string,
+  navigate?: (path: string) => void,
+  attachments: AiAttachment[] = [],
+): Promise<AgentTurnResult> {
+  const ar = /[\u0600-\u06FF]/.test(userText) || getState().settings.language === 'ar'
+  const combinedText = buildUserTextWithFileAttachments(userText, attachments, 14_000)
+  const imageAtts = attachments.filter((a) => a.kind === 'image' && a.dataUrl)
+  const userContent: unknown = imageAtts.length > 0
+    ? [
+        { type: 'text', text: combinedText || (ar ? 'حلل هذه الصورة بالتفصيل' : 'Analyze this image in detail') },
+        ...imageAtts.map((img) => ({ type: 'image_url', image_url: { url: img.dataUrl } })),
+      ]
+    : combinedText
 
   const messages: Array<Record<string, unknown>> = [
-    { role: 'system', content: buildSystemPrompt(config) },
+    { role: 'system', content: buildSystemPrompt(config, userText) },
     ...history.slice(-14).map((m) => ({ role: m.role, content: m.content })),
-    { role: 'user', content: combinedUserText },
+    { role: 'user', content: userContent },
   ]
+  const tools = AI_TOOL_DEFS.map((t) => ({
+    type: 'function',
+    function: { name: t.name, description: t.description, parameters: t.parameters },
+  }))
 
   const actions: ToolExecutionRecord[] = []
   let pending: PendingToolConfirmation | null = null
 
-  for (let step = 0; step < 8; step += 1) {
-    const res = await puter.ai!.chat(messages, { model: config.model || 'gpt-4o-mini', tools })
-    const calls = extractPuterToolCalls(res)
-    if (calls.length === 0) {
-      const text = extractPuterText(res)
-      return { reply: text || actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.', actions, pending }
-    }
-    messages.push({ role: 'assistant', content: extractPuterText(res) || null, tool_calls: calls })
-    for (const call of calls) {
-      let parsedArgs: Record<string, unknown> = {}
-      try { parsedArgs = JSON.parse(call.function.arguments || '{}') as Record<string, unknown> } catch { parsedArgs = {} }
-      const outcome = await executeAgentTool(call.function.name, parsedArgs, { navigate })
-      if (outcome.status === 'needs_confirmation') {
-        pending = outcome.pending
-        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ status: 'awaiting_user_confirmation' }) })
+  try {
+    for (let step = 0; step < 8; step += 1) {
+      const res = await fetch(CLOUD_GATEWAY_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ messages, tools, hasImages: imageAtts.length > 0 }),
+      })
+      const json = await res.json().catch(() => ({})) as {
+        code?: string
+        error?: string
+        choices?: Array<{
+          message?: {
+            content?: string | null
+            tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>
+          }
+        }>
+      }
+      if (!res.ok) {
+        if (json.code === 'CLOUD_KEY_NOT_CONFIGURED') {
+          const fallback = await runLocalCommandTurn(userText, navigate, attachments)
+          const hint = ar
+            ? '\n\n☁️ (بوابة **4uLife Cloud AI** جاهزة ومرفوعة على السيرفر! لتفعيلها مجاناً لكل المستخدمين على الموبايل واللاب: اضغط ⚙️ فوق واتبع خطوة الـ 30 ثانية للحصول على مفتاح **Groq** أو **Gemini** المجاني بدون فيزا.)'
+            : '\n\n☁️ (**4uLife Cloud AI Gateway** is live! To activate instant 14,400/day free replies for all mobile & web users, open ⚙️ above and follow the 30-second no-card **Groq / Gemini** setup.)'
+          return { reply: `${fallback.reply}${hint}`, actions: fallback.actions, pending: fallback.pending }
+        }
+        throw new Error(json.error || `Cloud gateway error (${res.status})`)
+      }
+
+      const msg = json.choices?.[0]?.message
+      const nativeCalls = msg?.tool_calls ?? []
+      const rawContent = (msg?.content ?? '').trim()
+      const inline = parseInlineToolCalls(rawContent)
+
+      if (nativeCalls.length === 0 && inline.calls.length === 0) {
+        return { reply: rawContent || actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.', actions, pending }
+      }
+
+      if (nativeCalls.length > 0) {
+        messages.push({ role: 'assistant', content: msg?.content ?? null, tool_calls: nativeCalls })
+        for (const call of nativeCalls) {
+          let parsedArgs: Record<string, unknown> = {}
+          try { parsedArgs = JSON.parse(call.function.arguments || '{}') as Record<string, unknown> } catch { parsedArgs = {} }
+          const outcome = await executeAgentTool(call.function.name, parsedArgs, { navigate })
+          if (outcome.status === 'needs_confirmation') {
+            pending = outcome.pending
+            messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ status: 'awaiting_user_confirmation' }) })
+          } else {
+            actions.push(outcome.record)
+            messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(outcome.record) })
+          }
+        }
+        if (pending) {
+          return {
+            reply: ar ? 'الإجراء ده حساس ومحتاج موافقتك قبل التنفيذ. اضغط تأكيد تحت.' : 'Confirmation required below.',
+            actions,
+            pending,
+          }
+        }
       } else {
-        actions.push(outcome.record)
-        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(outcome.record) })
+        const exec = await runInlineToolCallsFromText(rawContent, navigate)
+        actions.push(...exec.actions)
+        return { reply: exec.cleanText || actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.', actions, pending: exec.pending }
       }
     }
-    if (pending) {
-      return {
-        reply: ar
-          ? 'الإجراء ده حساس ومحتاج موافقتك قبل التنفيذ. اضغط تأكيد تحت.'
-          : 'This action requires your confirmation below before execution.',
-        actions,
-        pending,
-      }
-    }
+    return { reply: actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.', actions, pending }
+  } catch {
+    return runLocalCommandTurn(userText, navigate, attachments)
   }
-  return { reply: actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.', actions, pending }
 }
 
 /* ------------------------------------------------------------------ */
-/* Zero-Key Real LLM #3: WebLLM In-Browser Offline GPU (mlc-ai/web-llm)*/
+/* Zero-Key Real LLM #4: WebLLM In-Browser Offline GPU (mlc-ai/web-llm)*/
 /* ------------------------------------------------------------------ */
 
-function buildCompactWebLlmPrompt(config: AiConfig): string {
+function buildCompactWebLlmPrompt(config: AiConfig, userQuery = ''): string {
   const toolList = AI_TOOL_DEFS.map((t) => `${t.name}(${Object.keys(t.parameters.properties).join(', ')})`).join('; ')
   return [
-    buildSystemPrompt(config),
+    buildSystemPrompt(config, userQuery),
     '',
     'To call any app tool, output a fenced block like:',
     '```tool_call',
@@ -683,7 +860,7 @@ async function runWebLlmTurn(
   const engine = await ensureWebLlmEngine(config.model || 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC')
   const combined = buildUserTextWithFileAttachments(userText, attachments, 4000)
   const messages = [
-    { role: 'system', content: buildCompactWebLlmPrompt(config) },
+    { role: 'system', content: buildCompactWebLlmPrompt(config, userText) },
     ...history.slice(-8).map((m) => ({ role: m.role, content: m.content })),
     { role: 'user', content: combined },
   ]
@@ -1222,7 +1399,28 @@ async function runSingleLocalCommand(
     }
   }
 
-  // 22. Built-in CS / Software Engineering / Study Knowledge Base Q&A
+  // 22. Query Personal Trained AI Brain (BM25 + Arabic RAG!)
+  const brainHits = searchAiBrain(text, 3)
+  if (brainHits.length > 0 && brainHits[0].score >= 2.8) {
+    const top = brainHits[0].item
+    await run('search_ai_memory', { query: text })
+    if (top.kind === 'qa') {
+      return `🧠 ${top.content}`
+    }
+    if (top.kind === 'fact') {
+      const extras = brainHits.slice(1).map((h) => `• ${h.item.content}`).join('\n')
+      return ar
+        ? `🧠 من ذاكرتي المدرَّبة عليك:\n• ${top.content}${extras ? `\n${extras}` : ''}`
+        : `🧠 From your trained AI memory:\n• ${top.content}${extras ? `\n${extras}` : ''}`
+    }
+    if (top.kind === 'doc') {
+      return ar
+        ? `🧠 من الملفات اللي درّبتني عليها (**${top.title}**):\n\n${top.content}`
+        : `🧠 From your trained documents (**${top.title}**):\n\n${top.content}`
+    }
+  }
+
+  // 24. Built-in CS / Software Engineering / Study Knowledge Base Q&A
   const kb = lookupCsKnowledge(text, ar ? 'ar' : 'en')
   if (kb) {
     await run('lookup_cs_knowledge', { query: text })
@@ -1236,17 +1434,64 @@ async function runLocalCommandTurn(
   userText: string,
   navigate?: (path: string) => void,
   attachments: AiAttachment[] = [],
+  depth = 0,
 ): Promise<AgentTurnResult> {
   const text = userText.trim()
   const ar = /[\u0600-\u06FF]/.test(text) || getState().settings.language === 'ar'
   const actions: ToolExecutionRecord[] = []
   let pending: PendingToolConfirmation | null = null
 
+  // Check custom user-taught skill triggers ("لما أقولك X اعمل Y") first!
+  if (depth === 0) {
+    const matchedSkill = matchTrainedSkill(text)
+    if (matchedSkill) {
+      const skillRes = await runLocalCommandTurn(matchedSkill.content, navigate, attachments, 1)
+      return {
+        reply: `${ar ? `🧠⚡ تنفيذ مهارتك المدرَّبة «${matchedSkill.title}»:\n\n` : `🧠⚡ Running your trained skill "${matchedSkill.title}":\n\n`}${skillRes.reply}`,
+        actions: skillRes.actions,
+        pending: skillRes.pending,
+      }
+    }
+  }
+
   const run = async (tool: string, args: Record<string, unknown>) => {
     const res = await executeAgentTool(tool, args, { navigate })
     if (res.status === 'needs_confirmation') pending = res.pending
     else actions.push(res.record)
     return res
+  }
+
+  // Handle explicit self-training BEFORE compound command splitting so multi-step skills stay intact!
+  const skillMatchAr = /^(?:لما\s+(?:اقولك|أقولك|اكتبلك|أكتبلك))\s+(.+?)\s+(?:اعمل|نفذ|قول|رد|شغل|ابدا|ابدأ|->|=>|:)\s+(.+)$/i.exec(text)
+  const skillMatchEn = /^when\s+i\s+say\s+["']?(.+?)["']?\s+(?:do|run|reply|->|=>|:)\s+(.+)$/i.exec(text)
+  if (skillMatchAr || skillMatchEn) {
+    const m = (skillMatchAr || skillMatchEn)!
+    const trigger = m[1].trim()
+    const actionCommand = m[2].trim()
+    await run('train_ai_skill', { trigger, actionCommand })
+    return {
+      reply: ar
+        ? `تم تدريبي على الأمر المخصص بنجاح! 🧠⚡\nمن الآن كل ما تقولي «${trigger}» هنفّذ تلقائياً: «${actionCommand}».`
+        : `Trained custom skill! 🧠⚡ Whenever you say "${trigger}", I will execute "${actionCommand}".`,
+      actions,
+      pending,
+    }
+  }
+
+  const factMatchAr = /^(?:اتعلم|تعلّم|تعلم|افتكر|تذكر|احفظ المعلومة|احفظ المعلومه|احفظ عني|سجل في ذاكرتك|سجل عندك)\s*(?:ان|إن|اني|إني|:)?\s+(.+)$/i.exec(text)
+  const factMatchEn = /^(?:learn|remember|memorize|train)\s+(?:that\s+)?(.+)$/i.exec(text)
+  if (factMatchAr || factMatchEn) {
+    const fact = (factMatchAr || factMatchEn)![1].trim()
+    if (fact.length >= 3) {
+      await run('train_ai_memory', { fact })
+      return {
+        reply: ar
+          ? `تم حفظ المعلومة وتدريب ذاكرتي الشخصية عليها بنجاح! 🧠✅\n«${fact}»\n(هفتكرها تلقائياً في كل محادثاتنا الجاية سواء أونلاين أو أوفلاين).`
+          : `Saved permanently to your personal AI Brain! 🧠✅\n"${fact}"`,
+        actions,
+        pending,
+      }
+    }
   }
 
   // If user uploaded a file and asked to convert/make PDF directly in offline mode
@@ -1344,9 +1589,21 @@ export async function runAiAgentTurn(
   navigate?: (path: string) => void,
   attachments: AiAttachment[] = [],
 ): Promise<AgentTurnResult> {
+  // Custom user-taught skills ("لما أقولك X اعمل Y") & explicit inline training execute immediately!
+  const trimmed = userText.trim()
+  const isExplicitTrain = /^(?:لما\s+(?:اقولك|أقولك|اكتبلك|أكتبلك)|when\s+i\s+say|اتعلم|تعلّم|تعلم|افتكر|تذكر|احفظ المعلومة|احفظ المعلومه|احفظ عني|سجل في ذاكرتك|سجل عندك|remember\s+that|memorize\s+that)/i.test(trimmed)
+  if (matchTrainedSkill(trimmed) || isExplicitTrain) {
+    return runLocalCommandTurn(userText, navigate, attachments)
+  }
   const config = loadAiConfig()
   if (!hasRemoteAiKey(config)) {
     return runLocalCommandTurn(userText, navigate, attachments)
+  }
+  if (config.provider === 'cloud') {
+    return runCloudGatewayTurn(config, history, userText, navigate, attachments)
+  }
+  if (config.provider === 'wllama') {
+    return runWllamaTurn(config, history, userText, navigate, attachments)
   }
   if (config.provider === 'pollinations') {
     return runPollinationsTurn(config, history, userText, navigate, attachments)

@@ -66,6 +66,7 @@ import {
   removeLivePatch,
 } from './appLivePatch'
 import { githubCommitFileEdit, githubListFiles, githubReadFile } from './githubCodeBridge'
+import { addBrainFact, addBrainQa, addBrainSkill, searchAiBrain } from './aiMemory'
 import { getAdminOverview, sendAnnouncement } from './edge/admin'
 import { getAdminGateState } from './edge/adminGate'
 import type { AmbientKind } from './ambientAudio'
@@ -785,6 +786,53 @@ export const AI_TOOL_DEFS: AgentToolDef[] = [
         branchName: { type: 'string', description: 'Optional branch name (defaults to ai-edit/...)' },
       },
       required: ['path', 'content', 'message'],
+    },
+  },
+  {
+    name: 'train_ai_memory',
+    description: 'Save a permanent personal fact, preference, rule, or study note into the user’s trainable AI Brain.',
+    parameters: {
+      type: 'object',
+      properties: {
+        fact: { type: 'string', description: 'The personal fact, rule, or knowledge to learn permanently' },
+        title: { type: 'string', description: 'Optional short topic title' },
+      },
+      required: ['fact'],
+    },
+  },
+  {
+    name: 'train_ai_qa',
+    description: 'Train a permanent Question -> Ideal Answer pair in the user’s personal AI Brain.',
+    parameters: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', description: 'User question or prompt' },
+        answer: { type: 'string', description: 'Exact trained answer' },
+      },
+      required: ['question', 'answer'],
+    },
+  },
+  {
+    name: 'train_ai_skill',
+    description: 'Teach the AI a custom personal trigger command/macro ("when I say X, run Y").',
+    parameters: {
+      type: 'object',
+      properties: {
+        trigger: { type: 'string', description: 'Trigger phrase (Arabic or English)' },
+        actionCommand: { type: 'string', description: 'Command or workflow to run when triggered' },
+      },
+      required: ['trigger', 'actionCommand'],
+    },
+  },
+  {
+    name: 'search_ai_memory',
+    description: 'Search the user’s personal trained AI Brain (facts, Q&As, skills, uploaded docs/PDFs) using semantic RAG.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Search query' },
+      },
+      required: ['query'],
     },
   },
 ]
@@ -1763,6 +1811,45 @@ export async function executeAgentTool(
             ok: true,
             summary: `Committed ${committed.path} to branch ${committed.branch} (${committed.commitSha.slice(0, 7)})`,
             data: committed,
+          },
+        }
+      }
+
+      case 'train_ai_memory': {
+        const fact = String(args.fact ?? '').trim()
+        if (!fact) throw new Error('Fact text is required.')
+        const saved = addBrainFact(fact, typeof args.title === 'string' ? args.title : undefined)
+        return {
+          status: 'done',
+          record: { tool: name, ok: true, summary: `Learned fact: "${saved.title}"`, data: saved },
+        }
+      }
+
+      case 'train_ai_qa': {
+        const saved = addBrainQa(String(args.question ?? ''), String(args.answer ?? ''))
+        return {
+          status: 'done',
+          record: { tool: name, ok: true, summary: `Trained Q&A: "${saved.title.slice(0, 48)}"`, data: saved },
+        }
+      }
+
+      case 'train_ai_skill': {
+        const saved = addBrainSkill(String(args.trigger ?? ''), String(args.actionCommand ?? ''))
+        return {
+          status: 'done',
+          record: { tool: name, ok: true, summary: `Learned custom skill "${saved.title}"`, data: saved },
+        }
+      }
+
+      case 'search_ai_memory': {
+        const hits = searchAiBrain(String(args.query ?? ''), 5)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Found ${hits.length} trained memory match(es)`,
+            data: hits.map((h) => ({ kind: h.item.kind, title: h.item.title, content: h.item.content, score: Number(h.score.toFixed(2)) })),
           },
         }
       }

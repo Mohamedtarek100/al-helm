@@ -1,10 +1,12 @@
 /**
  * Puter.js Free Browser AI Engine (open-source GitHub: HeyPuter/puter).
  *
- * Dynamically loads https://js.puter.com/v2/ on demand — zero bundle bloat and
- * zero developer API key required. Works on both Mobile browsers/WebViews and Desktop.
- * Supports GPT-4o, Claude 3.5/3.7 Sonnet, Gemini 2.5 Flash, DeepSeek Chat/Reasoner,
- * native Vision (image reading), OCR (`img2txt`), and JSON-Schema tool calling.
+ * v2.0.0 Hardening (Fixes silent hangs!):
+ *  - Checks `puter.auth.isSignedIn()` BEFORE calling `puter.ai.chat` so blocked popups
+ *    NEVER leave the chat spinning forever!
+ *  - Provides `signInPuterInteractive()` to be called directly inside a button click.
+ *  - Wraps EVERY call in a strict 18-second timeout (`Promise.race`) so it never hangs.
+ *  - Uses compact inline `tool_call` prompts instead of dumping 58 raw JSON tool schemas.
  */
 
 interface PuterToolCall {
@@ -22,6 +24,10 @@ interface PuterChatResult {
 }
 
 interface PuterGlobal {
+  auth?: {
+    isSignedIn?: () => boolean
+    signIn?: () => Promise<unknown>
+  }
   ai?: {
     chat: (
       messagesOrPrompt: unknown,
@@ -32,7 +38,24 @@ interface PuterGlobal {
   }
 }
 
+export class PuterAuthRequiredError extends Error {
+  readonly code = 'PUTER_AUTH_REQUIRED'
+  constructor() {
+    super('Puter requires a quick 1-click free sign-in before replying.')
+  }
+}
+
 let loadPromise: Promise<PuterGlobal> | null = null
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      const id = setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s.`)), ms)
+      promise.finally(() => clearTimeout(id)).catch(() => undefined)
+    }),
+  ])
+}
 
 export function loadPuterSdk(): Promise<PuterGlobal> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -48,8 +71,8 @@ export function loadPuterSdk(): Promise<PuterGlobal> {
     script.async = true
     const timer = window.setTimeout(() => {
       loadPromise = null
-      reject(new Error('Puter.js load timed out.'))
-    }, 12_000)
+      reject(new Error('Puter.js SDK load timed out.'))
+    }, 10_000)
     script.onload = () => {
       window.clearTimeout(timer)
       const p = (window as unknown as { puter?: PuterGlobal }).puter
@@ -69,6 +92,25 @@ export function loadPuterSdk(): Promise<PuterGlobal> {
   return loadPromise
 }
 
+export function isPuterSignedInSync(): boolean {
+  if (typeof window === 'undefined') return false
+  const p = (window as unknown as { puter?: PuterGlobal }).puter
+  try {
+    return Boolean(p?.auth?.isSignedIn?.())
+  } catch {
+    return false
+  }
+}
+
+/** Must be called directly from a user button click so popup blockers allow the login sheet. */
+export async function signInPuterInteractive(): Promise<boolean> {
+  const puter = await loadPuterSdk()
+  if (puter.auth?.isSignedIn?.()) return true
+  if (!puter.auth?.signIn) return false
+  await withTimeout(puter.auth.signIn(), 45_000, 'Puter sign-in')
+  return Boolean(puter.auth?.isSignedIn?.())
+}
+
 export function extractPuterText(res: PuterChatResult | string | null | undefined): string {
   if (!res) return ''
   if (typeof res === 'string') return res.trim()
@@ -86,8 +128,24 @@ export function extractPuterToolCalls(res: PuterChatResult | string | null | und
   return Array.isArray(res.message?.tool_calls) ? res.message.tool_calls : []
 }
 
+export async function runPuterTextChat(
+  messages: Array<{ role: string; content: string }>,
+  model = 'gpt-4o-mini',
+): Promise<string> {
+  const puter = await loadPuterSdk()
+  if (puter.auth?.isSignedIn && !puter.auth.isSignedIn()) {
+    throw new PuterAuthRequiredError()
+  }
+  const res = await withTimeout(
+    puter.ai!.chat(messages, { model }),
+    18_000,
+    'Puter AI',
+  )
+  return extractPuterText(res)
+}
+
 /**
- * Vision call via Puter.js (GPT-4o / Claude / Gemini Vision) with OCR fallback.
+ * Vision call via Puter.js (GPT-4o / Claude / Gemini Vision) with OCR fallback + timeout guard.
  */
 export async function runPuterVisionPrompt(
   prompt: string,
@@ -95,13 +153,20 @@ export async function runPuterVisionPrompt(
   model = 'gpt-4o',
 ): Promise<string> {
   const puter = await loadPuterSdk()
+  if (puter.auth?.isSignedIn && !puter.auth.isSignedIn()) {
+    throw new PuterAuthRequiredError()
+  }
   const targetModel = /deepseek/i.test(model) ? 'gpt-4o' : model
   const imgArg = imageDataUrls.length === 1 ? imageDataUrls[0] : imageDataUrls
-  const res = await puter.ai!.chat(prompt, imgArg, { model: targetModel })
+  const res = await withTimeout(
+    puter.ai!.chat(prompt, imgArg, { model: targetModel }),
+    22_000,
+    'Puter Vision',
+  )
   const text = extractPuterText(res)
   if (text) return text
   if (puter.ai?.img2txt && imageDataUrls[0]) {
-    const ocr = await puter.ai.img2txt(imageDataUrls[0]).catch(() => '')
+    const ocr = await withTimeout(puter.ai.img2txt(imageDataUrls[0]), 12_000, 'Puter OCR').catch(() => '')
     if (ocr) return ocr
   }
   return ''
