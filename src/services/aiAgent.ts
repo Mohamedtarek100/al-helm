@@ -5,7 +5,9 @@ import {
   executeAgentTool,
   type PendingToolConfirmation,
   type ToolExecutionRecord,
+  type ToolSourceItem,
 } from './aiTools'
+import { emitAgentProgress } from './aiProgress'
 import { lookupCsKnowledge } from './aiKnowledge'
 import { normalizeArabic, parseNaturalDate, parseNaturalTime, splitCompoundCommands } from './aiNlu'
 import { formatAttachmentsForPrompt, type AiAttachment } from './aiAttachments'
@@ -23,6 +25,7 @@ export interface AiChatMessage {
   content: string
   attachments?: AiAttachment[]
   actions?: ToolExecutionRecord[]
+  sources?: ToolSourceItem[]
   pending?: PendingToolConfirmation | null
   puterAuthNeeded?: boolean
   usedModel?: string
@@ -33,10 +36,15 @@ export interface AiChatMessage {
 export interface AgentTurnResult {
   reply: string
   actions: ToolExecutionRecord[]
+  sources?: ToolSourceItem[]
   pending: PendingToolConfirmation | null
   puterAuthNeeded?: boolean
   usedModel?: string
   usedProvider?: string
+}
+
+export interface AgentTurnOptions {
+  webSearchMode?: boolean
 }
 
 const CLOUD_GATEWAY_URL = 'https://warepmhybetvjzgvpuqf.supabase.co/functions/v1/ai-chat'
@@ -104,30 +112,32 @@ function personaInstruction(persona: AiPersona): string {
   }
 }
 
-function buildSystemPrompt(config: AiConfig, userQuery = ''): string {
+function buildSystemPrompt(config: AiConfig, userQuery = '', webSearchMode = false): string {
   const { settings } = getState()
   const lang = settings.language === 'ar' ? 'Arabic (natural Egyptian / clean modern Arabic)' : 'English'
   const ws = settings.workspaceTheme === 'cs'
-    ? 'CS & Tech Pro (sharp, masculine, concise, high-signal engineering cockpit)'
-    : 'Dream & Fine Arts (warm, supportive, encouraging)'
+    ? 'CS & Tech Pro (sharp, executive, high-signal engineering cockpit)'
+    : 'Dream & Fine Arts (warm, supportive, aesthetic, encouraging)'
   const trainedMemory = buildTrainedMemoryContext(userQuery, 900)
   return [
-    'You are the built-in 4uLife Full-Access Super AI Agent & Software Engineer with COMPLETE control over the entire application.',
+    'You are the built-in 4uLife Full-Access Super AI Agent with COMPLETE omniscient access across the entire application, live web search, real code execution, and real Android mobile control.',
     personaInstruction(config.persona),
     `Active workspace theme: ${ws}. Preferred user language: ${lang}. Always respond in the language the user writes in.`,
     `You have direct function-calling access to ALL ${AI_TOOL_DEFS.length} tools across EVERY screen:`,
-    '• Productivity & Study: tasks, Courses Hub, Automations Engine, Coding Drills, live analytics (`analyze_productivity`), auto day planning (`plan_my_day`), subjects, schedule, exams, alarms + custom ringtones, permissions, focus timer + 40Hz Gamma, notes, habits, SM-2 flashcards, budget/expenses, journal, goals, future letters, calculator, theme/appearance, navigation, notifications, admin tools.',
-    '• Document & Code Generation: `generate_pdf` (real Arabic RTL + English + Tables + Code viewable directly in the In-App PDF Reader!), `generate_file` (downloadable `.py`/`.ts`/`.tsx`/`.html`/`.csv`/`.md`/`.json`/`.sql`), `run_code_sandbox` (live interactive HTML/CSS/JS preview).',
-    '• Mobile Device & Android OS Control: `search_contacts`, `call_phone` (calls phone number or contact name), `send_sms`, `send_whatsapp`, `compose_email`, `open_email_inbox`, `set_native_alarm`, `open_mobile_app` (gmail, whatsapp, maps, youtube, chrome, camera, clock, storage, settings, contacts), `open_maps`, `get_device_status` (real storage/cache/battery), `clear_app_cache`, `open_device_settings`. Note honestly: Android blocks reading private Gmail emails silently without OAuth, so use `open_email_inbox` and invite the user to paste/screenshot any email for instant AI analysis!',
-    '• Live App Self-Modification & Real GitHub Source Code Editing: `apply_live_css_patch`, `create_custom_widget`, `list_live_patches`, `rollback_live_patch`, `get_app_architecture`, `github_list_files`, `github_read_file`, and confirmation-gated `github_propose_code_edit`.',
-    '• Self-Training Personal Brain: `train_ai_memory`, `train_ai_qa`, `train_ai_skill`, `search_ai_memory`. Whenever the user teaches you a fact, preference, or custom command, call `train_ai_memory` or `train_ai_skill` immediately!',
+    '• Full-App Omniscience & Reports: `get_full_snapshot` (inspect EVERY collection: tasks, courses, focus, schedule, exams, habits, flashcards, notes, coding, budget, journal, goals, artworks, challenges, letters, alarms), `search_app`, `generate_report` (daily/weekly/monthly/full stats + optional PDF!), `analyze_productivity`, `plan_my_day`, plus full CRUD on tasks, subjects, schedule, courses, automations, exams, alarms, focus timer, notes, habits, flashcards, budget, journal, goals, letters, theme, navigation, notifications, admin.',
+    '• Live Internet Search & URL/YouTube Reader: `web_search` (Wikipedia EN/AR, Stack Overflow, GitHub, Hacker News, DuckDuckGo + deep synthesis) and `read_url` (read ANY webpage, docs link, article, or YouTube video!). Whenever the user pastes a URL or asks about live facts/docs/news, call `read_url` or `web_search` immediately and ALWAYS cite links as `[Title](https://...)`!',
+    '• Real Code Execution & Visual Reports: `run_code` (runs REAL Python on cloud sandbox and returns stdout, OR runs JS/HTML/SVG in live preview!), `generate_pdf` (Arabic RTL + English + Tables + Code viewable in the In-App PDF Viewer), `generate_file`, `run_code_sandbox`. When presenting statistics or reports, you may also emit a ```chart JSON block like `{"type":"bar","title":"...","data":[{"label":"Mon","value":45}]}` to render a crisp interactive chart inside chat!',
+    '• Real Native Android Mobile Control: `toggle_flashlight`, `set_volume`, `vibrate_device`, `set_timer`, `add_calendar_event`, `list_installed_apps`, `launch_app` (opens ANY installed phone app by name!), `open_url`, `share_text`, `copy_to_clipboard`, `search_contacts`, `call_phone`, `send_sms`, `send_whatsapp`, `compose_email`, `open_email_inbox`, `set_native_alarm`, `open_mobile_app`, `open_maps`, `get_device_status`, `clear_app_cache`, `open_device_settings`.',
+    '• Live App Self-Modification, GitHub & Personal AI Brain: `apply_live_css_patch`, `create_custom_widget`, `list_live_patches`, `rollback_live_patch`, `get_app_architecture`, `github_list_files`, `github_read_file`, `github_propose_code_edit`, `train_ai_memory`, `train_ai_qa`, `train_ai_skill`, `search_ai_memory`.',
     'Execution rules:',
-    '1. Whenever the user asks to generate a PDF, create a file, code a widget, restyle the app live, inspect/edit GitHub, learn a fact, or execute ANY app workflow — CALL THE TOOLS directly.',
-    '2. When asked about performance/analytics/trends, call `analyze_productivity` first and cite ONLY the real numbers returned.',
-    '3. When writing code, provide clean, well-structured, runnable code inside fenced language blocks (```ts, ```py, ```html, etc.).',
-    '4. Respect confirmation gates on sensitive/destructive actions (deletions, clearing notifications, GitHub commits, admin broadcasts).',
+    '1. Whenever asked for reports, statistics, summaries of user progress, or anything inside the app — ALWAYS call `generate_report`, `get_full_snapshot`, or `analyze_productivity` first and cite ONLY real numbers from the tool output (never invent user stats!).',
+    '2. Whenever the user asks to run Python/JS/HTML code — call `run_code` and display the real execution output.',
+    '3. Whenever the user asks to search online, check docs, or passes an `http(s)://` link — call `web_search` or `read_url` immediately.',
+    '4. Whenever the user asks to control the phone (flashlight, volume, open an app, call, WhatsApp, email, alarm, timer, calendar, storage, cache) — call the matching mobile tool directly.',
+    '5. Respect confirmation gates on sensitive/destructive actions (deletions, clearing notifications, GitHub commits, admin broadcasts).',
+    ...(webSearchMode ? ['IMPORTANT: The user explicitly enabled Live Web Search mode for this message! You MUST call `web_search` (with `deep: true`) or `read_url` FIRST before answering, and cite clickable `[Title](https://...)` links in your reply.'] : []),
     ...(trainedMemory ? [`Personal Trained AI Memory (RAG — prioritize these user-taught facts/answers):\n${trainedMemory}`] : []),
-    `Live app & telemetry state: ${buildCompactContext()}`,
+    `Live full-app telemetry & current screen: ${buildCompactContext()}`,
   ].join('\n')
 }
 
@@ -757,6 +767,7 @@ async function runCloudGatewayTurn(
   userText: string,
   navigate?: (path: string) => void,
   attachments: AiAttachment[] = [],
+  webSearchMode = false,
 ): Promise<AgentTurnResult> {
   const ar = /[\u0600-\u06FF]/.test(userText) || getState().settings.language === 'ar'
   const combinedText = buildUserTextWithFileAttachments(userText, attachments, 14_000)
@@ -769,7 +780,7 @@ async function runCloudGatewayTurn(
     : combinedText
 
   const messages: Array<Record<string, unknown>> = [
-    { role: 'system', content: buildSystemPrompt(config, userText) },
+    { role: 'system', content: buildSystemPrompt(config, userText, webSearchMode) },
     ...history.slice(-14).map((m) => ({ role: m.role, content: m.content })),
     { role: 'user', content: userContent },
   ]
@@ -779,12 +790,30 @@ async function runCloudGatewayTurn(
   }))
 
   const actions: ToolExecutionRecord[] = []
+  const collectedSources: ToolSourceItem[] = []
   let pending: PendingToolConfirmation | null = null
   let lastUsedModel: string | undefined
   let lastUsedProvider: string | undefined
 
+  const dedupeSources = (): ToolSourceItem[] | undefined => {
+    if (collectedSources.length === 0) return undefined
+    const map = new Map<string, ToolSourceItem>()
+    for (const src of collectedSources) if (src.url && !map.has(src.url)) map.set(src.url, src)
+    return Array.from(map.values()).slice(0, 10)
+  }
+
   try {
     for (let step = 0; step < 8; step += 1) {
+      const thinkId = `think_${step}_${Date.now()}`
+      emitAgentProgress({
+        id: thinkId,
+        kind: 'thinking',
+        label: step === 0
+          ? (webSearchMode ? (ar ? 'بيجهّز البحث على الإنترنت…' : 'Planning live web search…') : (ar ? 'بيفكّر ويحلل طلبك…' : 'Thinking & analyzing…'))
+          : (ar ? 'بيصيغ الرد النهائي من النتائج…' : 'Synthesizing final answer…'),
+        status: 'running',
+      })
+
       const res = await fetch(CLOUD_GATEWAY_URL, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -809,6 +838,13 @@ async function runCloudGatewayTurn(
       }
       if (json.model) lastUsedModel = json.model
       if (json.provider) lastUsedProvider = json.provider
+      emitAgentProgress({
+        id: thinkId,
+        kind: 'thinking',
+        label: step === 0 ? (ar ? 'تم تحليل الطلب' : 'Analyzed request') : (ar ? 'تم تجهيز الرد' : 'Prepared response'),
+        detail: lastUsedModel,
+        status: res.ok ? 'done' : 'error',
+      })
       if (!res.ok) {
         if (json.code === 'CLOUD_KEY_NOT_CONFIGURED') {
           const fallback = await runLocalCommandTurn(userText, navigate, attachments)
@@ -829,6 +865,7 @@ async function runCloudGatewayTurn(
         return {
           reply: rawContent || actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.',
           actions,
+          sources: dedupeSources(),
           pending,
           usedModel: lastUsedModel,
           usedProvider: lastUsedProvider,
@@ -846,19 +883,22 @@ async function runCloudGatewayTurn(
             messages.push({ role: 'tool', tool_call_id: call.id, name: call.function.name, content: JSON.stringify({ status: 'awaiting_user_confirmation' }) })
           } else {
             actions.push(outcome.record)
+            if (outcome.record.sources?.length) collectedSources.push(...outcome.record.sources)
             const compactToolResult = {
               ok: outcome.record.ok,
               summary: outcome.record.summary,
               ...(outcome.record.artifact ? { filename: outcome.record.artifact.filename, sizeBytes: outcome.record.artifact.sizeBytes } : {}),
+              ...(outcome.record.codeOutput ? { codeOutput: outcome.record.codeOutput } : {}),
               ...(outcome.record.data && !outcome.record.artifact ? { data: outcome.record.data } : {}),
             }
-            messages.push({ role: 'tool', tool_call_id: call.id, name: call.function.name, content: JSON.stringify(compactToolResult).slice(0, 6000) })
+            messages.push({ role: 'tool', tool_call_id: call.id, name: call.function.name, content: JSON.stringify(compactToolResult).slice(0, 7500) })
           }
         }
         if (pending) {
           return {
             reply: ar ? 'الإجراء ده حساس ومحتاج موافقتك قبل التنفيذ. اضغط تأكيد تحت.' : 'Confirmation required below.',
             actions,
+            sources: dedupeSources(),
             pending,
             usedModel: lastUsedModel,
             usedProvider: lastUsedProvider,
@@ -867,9 +907,11 @@ async function runCloudGatewayTurn(
       } else {
         const exec = await runInlineToolCallsFromText(rawContent, navigate)
         actions.push(...exec.actions)
+        for (const a of exec.actions) if (a.sources?.length) collectedSources.push(...a.sources)
         return {
           reply: exec.cleanText || actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.',
           actions,
+          sources: dedupeSources(),
           pending: exec.pending,
           usedModel: lastUsedModel,
           usedProvider: lastUsedProvider,
@@ -879,6 +921,7 @@ async function runCloudGatewayTurn(
     return {
       reply: actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.',
       actions,
+      sources: dedupeSources(),
       pending,
       usedModel: lastUsedModel,
       usedProvider: lastUsedProvider,
@@ -886,8 +929,9 @@ async function runCloudGatewayTurn(
   } catch {
     if (actions.length > 0) {
       return {
-        reply: (ar ? 'تم تنفيذ طلبك بنجاح ⚡:\n' : 'Executed your request ⚡:\n') + actions.map((a) => `${a.ok ? '✅' : '⚠️'} ${a.summary}`).join('\n'),
+        reply: (ar ? 'تم تنفيذ طلبك بنجاح:\n' : 'Executed your request:\n') + actions.map((a) => `${a.ok ? '✓' : '✕'} ${a.summary}`).join('\n'),
         actions,
+        sources: dedupeSources(),
         pending,
         usedModel: lastUsedModel,
         usedProvider: lastUsedProvider,
@@ -1640,6 +1684,30 @@ async function runLocalCommandTurn(
     }
   }
 
+  if (/(?:شغل|افتح|طفي|اقفل)\s*(?:الكشاف|الفلاش|الضوء)|(?:turn\s+(?:on|off)|toggle)\s+(?:the\s+)?(?:flashlight|torch)/i.test(text)) {
+    const off = /(?:طفي|اقفل|off)/i.test(text)
+    const on = /(?:شغل|افتح|on)/i.test(text)
+    const outcome = await run('toggle_flashlight', on && !off ? { enabled: true } : off && !on ? { enabled: false } : {})
+    const summary = outcome.status === 'done' ? outcome.record.summary : ''
+    return { reply: summary, actions, pending, usedModel: 'local-smart' }
+  }
+
+  const volMatch = text.match(/(?:الصوت|فوليوم|volume)\s*(?:على|لـ?|to)?\s*(\d{1,3})%?/i)
+  if (volMatch) {
+    const levelPercent = Math.min(100, Math.max(0, Number(volMatch[1])))
+    const outcome = await run('set_volume', { stream: 'media', levelPercent })
+    const summary = outcome.status === 'done' ? outcome.record.summary : ''
+    return { reply: summary, actions, pending, usedModel: 'local-smart' }
+  }
+
+  if (/(?:تقرير|احصائيات|إحصائيات)\s*(?:شامل|اسبوعي|أسبوعي|شهري|يومي|ادائي|أدائي|التطبيق)?|(?:generate|show)\s+(?:a\s+)?(?:full|weekly|monthly|daily)?\s*report/i.test(text)) {
+    const exportPdf = /(?:pdf|بي دي اف)/i.test(text)
+    const period = /(?:شهري|monthly)/i.test(text) ? 'monthly' : /(?:يومي|daily)/i.test(text) ? 'daily' : /(?:شامل|full)/i.test(text) ? 'full' : 'weekly'
+    const outcome = await run('generate_report', { period, exportPdf })
+    const summary = outcome.status === 'done' ? outcome.record.summary : ''
+    return { reply: summary, actions, pending, usedModel: 'local-smart' }
+  }
+
   if (/(?:حاله|حالة|مساحه|مساحة|بطاريه|بطارية)\s*(?:الموبيل|الموبايل|الجهاز|التليفون)|(?:device|phone|battery|storage)\s+status/i.test(text)) {
     const outcome = await run('get_device_status', {})
     const summary = outcome.status === 'done' ? outcome.record.summary : ''
@@ -1705,6 +1773,7 @@ export async function runAiAgentTurn(
   userText: string,
   navigate?: (path: string) => void,
   attachments: AiAttachment[] = [],
+  options: AgentTurnOptions = {},
 ): Promise<AgentTurnResult> {
   // Custom user-taught skills ("لما أقولك X اعمل Y") & explicit inline training execute immediately!
   const trimmed = userText.trim()
@@ -1717,7 +1786,7 @@ export async function runAiAgentTurn(
     return runLocalCommandTurn(userText, navigate, attachments)
   }
   if (config.provider === 'cloud') {
-    return runCloudGatewayTurn(config, history, userText, navigate, attachments)
+    return runCloudGatewayTurn(config, history, userText, navigate, attachments, Boolean(options.webSearchMode))
   }
   if (config.provider === 'wllama') {
     return runWllamaTurn(config, history, userText, navigate, attachments)

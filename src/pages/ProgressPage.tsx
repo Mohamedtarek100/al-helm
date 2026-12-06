@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { Button } from '../components/Button'
 import { Card } from '../components/Card'
 import { EmptyState, ProgressBar } from '../components/Display'
-import { AwardIcon, SparkIcon } from '../components/icons'
+import { AwardIcon, BotSparkIcon, FileDocIcon, SparkIcon } from '../components/icons'
 import { PdfViewerModal, type PdfViewerDocument } from '../components/PdfViewerModal'
 import { generatePdfArtifact } from '../services/pdfGenerator'
 import {
@@ -85,9 +85,25 @@ export function ProgressPage() {
         title={isCs ? t('analyticsExecutiveTitle') : t('progress')}
         subtitle={isCs ? t('analyticsExecutiveSub') : t('progressSubtitle')}
         action={
-          <Button size="sm" variant="primary" onClick={openProgressPdf}>
-            📄 {en ? 'Open PDF Report' : 'فتح تقرير PDF'}
-          </Button>
+          <div className="row row--wrap" style={{ gap: 8 }}>
+            <Button
+              size="sm"
+              variant="secondary"
+              leadingIcon={<BotSparkIcon size={15} />}
+              onClick={() => window.dispatchEvent(new CustomEvent('alhelm:open-ai', {
+                detail: {
+                  prompt: en
+                    ? 'Generate a full analytics report of my app data with key stats, an interactive chart, and 3 concrete recommendations.'
+                    : 'اعمل لي تقرير تحليلي شامل لكل بياناتي في التطبيق مع إحصائيات دقيقة ورسم بياني تفاعلي و3 نصائح عملية.',
+                },
+              }))}
+            >
+              {en ? 'AI Insights' : 'تحليل AI شامل'}
+            </Button>
+            <Button size="sm" variant="primary" leadingIcon={<FileDocIcon size={15} />} onClick={openProgressPdf}>
+              {en ? 'Open PDF Report' : 'فتح تقرير PDF'}
+            </Button>
+          </div>
         }
       />
 

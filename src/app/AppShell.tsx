@@ -1,7 +1,8 @@
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
-import { BellIcon, BookIcon, CogIcon, HomeIcon, CalendarIcon, CheckSquareIcon, MenuIcon, CloseIcon, PaletteIcon, SparkIcon, TimerIcon, TrendIcon, SunIcon, MoonIcon, MonitorIcon } from '../components/icons'
+import { BellIcon, BookIcon, BotSparkIcon, CogIcon, HomeIcon, CalendarIcon, CheckSquareIcon, MenuIcon, CloseIcon, PaletteIcon, SparkIcon, TimerIcon, TrendIcon, SunIcon, MoonIcon, MonitorIcon } from '../components/icons'
 import { useCollection, updateSettings, useSettings, syncServerAnnouncements } from '../services/store'
+import { setAgentUiContext } from '../services/aiProgress'
 import { useAdminGate } from '../services/edge/adminGate'
 import { UpdateBanner } from '../components/UpdateBanner'
 import { SyncIndicator } from '../components/SyncIndicator'
@@ -74,8 +75,13 @@ function ThemeToggle() {
 
 export function AppShell() {
   const { t, language, setLanguage } = useI18n()
+  const location = useLocation()
   const settings = useSettings()
   const isCs = settings.workspaceTheme === 'cs'
+
+  useEffect(() => {
+    setAgentUiContext({ route: location.pathname })
+  }, [location.pathname])
   const notifications = useCollection('notifications')
   const tasks = useCollection('tasks')
   const unread = notifications.filter((item) => !item.read).length
@@ -176,7 +182,7 @@ export function AppShell() {
             aria-label={t('aiTitle')}
             onClick={() => setAiOpen(true)}
           >
-            <SparkIcon size={15} />
+            <BotSparkIcon size={16} />
             <span>{t('aiOpen')}</span>
           </button>
           <SyncIndicator />
@@ -273,7 +279,7 @@ export function AppShell() {
       </nav>
       {!aiOpen && (
         <button type="button" className="ai-fab" aria-label={t('aiTitle')} onClick={() => setAiOpen(true)}>
-          <SparkIcon size={18} />
+          <BotSparkIcon size={20} />
           <span>{t('aiOpen')}</span>
         </button>
       )}

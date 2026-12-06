@@ -1,17 +1,27 @@
 package com.alhelm.studyplanner;
 
 import android.Manifest;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Environment;
 import android.os.StatFs;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.provider.AlarmClock;
+import android.provider.CalendarContract;
 import android.provider.ContactsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
@@ -34,6 +44,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Locale;
 
 @CapacitorPlugin(
     name = "DeviceBridge",
@@ -43,6 +55,8 @@ import java.nio.charset.StandardCharsets;
     }
 )
 public class DeviceBridgePlugin extends Plugin {
+
+    private boolean torchOn = false;
 
     @PluginMethod
     public void checkMobilePermissions(PluginCall call) {
@@ -285,8 +299,301 @@ public class DeviceBridgePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setNativeTimer(PluginCall call) {
+        Integer seconds = call.getInt("seconds");
+        String message = call.getString("message", "4uLife Timer");
+        if (seconds == null || seconds <= 0) {
+            call.reject("seconds must be positive.");
+            return;
+        }
+        try {
+            Intent intent = new Intent(AlarmClock.ACTION_SET_TIMER);
+            intent.putExtra(AlarmClock.EXTRA_LENGTH, seconds);
+            intent.putExtra(AlarmClock.EXTRA_MESSAGE, message);
+            intent.putExtra(AlarmClock.EXTRA_SKIP_UI, false);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            out.put("seconds", seconds);
+            call.resolve(out);
+        } catch (Exception e) {
+            call.reject("Unable to start system timer: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void toggleFlashlight(PluginCall call) {
+        try {
+            CameraManager cm = (CameraManager) getContext().getSystemService(Context.CAMERA_SERVICE);
+            if (cm == null) {
+                call.reject("Camera service unavailable.");
+                return;
+            }
+            String flashCameraId = null;
+            for (String id : cm.getCameraIdList()) {
+                CameraCharacteristics chars = cm.getCameraCharacteristics(id);
+                Boolean hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
+                if (Boolean.TRUE.equals(hasFlash)) {
+                    flashCameraId = id;
+                    if (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) break;
+                }
+            }
+            if (flashCameraId == null) {
+                call.reject("No flashlight hardware found on this device.");
+                return;
+            }
+            Boolean requested = call.getBoolean("enabled");
+            boolean nextState = requested != null ? requested : !torchOn;
+            cm.setTorchMode(flashCameraId, nextState);
+            torchOn = nextState;
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            out.put("enabled", torchOn);
+            call.resolve(out);
+        } catch (Exception e) {
+            call.reject("Unable to control flashlight: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void setVolume(PluginCall call) {
+        String streamName = call.getString("stream", "media").toLowerCase(Locale.US).trim();
+        Integer pct = call.getInt("levelPercent");
+        if (pct == null) {
+            call.reject("levelPercent (0..100) is required.");
+            return;
+        }
+        int clamped = Math.max(0, Math.min(100, pct));
+        int streamType;
+        switch (streamName) {
+            case "ring":
+            case "ringer":
+                streamType = AudioManager.STREAM_RING;
+                break;
+            case "alarm":
+                streamType = AudioManager.STREAM_ALARM;
+                break;
+            case "notification":
+                streamType = AudioManager.STREAM_NOTIFICATION;
+                break;
+            case "call":
+                streamType = AudioManager.STREAM_VOICE_CALL;
+                break;
+            default:
+                streamType = AudioManager.STREAM_MUSIC;
+                break;
+        }
+        try {
+            AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) {
+                call.reject("AudioManager unavailable.");
+                return;
+            }
+            int max = am.getStreamMaxVolume(streamType);
+            int target = Math.round((clamped / 100f) * max);
+            am.setStreamVolume(streamType, target, AudioManager.FLAG_SHOW_UI);
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            out.put("stream", streamName);
+            out.put("levelPercent", clamped);
+            call.resolve(out);
+        } catch (Exception e) {
+            call.reject("Unable to adjust volume: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void vibrateDevice(PluginCall call) {
+        int duration = Math.max(50, Math.min(2000, call.getInt("durationMs", 250)));
+        try {
+            Vibrator vibrator;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vm = (VibratorManager) getContext().getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                vibrator = vm != null ? vm.getDefaultVibrator() : null;
+            } else {
+                vibrator = (Vibrator) getContext().getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (vibrator == null || !vibrator.hasVibrator()) {
+                call.reject("No vibrator available.");
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                vibrator.vibrate(duration);
+            }
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            out.put("durationMs", duration);
+            call.resolve(out);
+        } catch (Exception e) {
+            call.reject("Unable to vibrate: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void addCalendarEvent(PluginCall call) {
+        String title = call.getString("title", "4uLife Event");
+        String description = call.getString("description", "");
+        String location = call.getString("location", "");
+        Long startMs = call.getLong("startTimeMs");
+        Long endMs = call.getLong("endTimeMs");
+        try {
+            Intent intent = new Intent(Intent.ACTION_INSERT)
+                .setData(CalendarContract.Events.CONTENT_URI)
+                .putExtra(CalendarContract.Events.TITLE, title);
+            if (!description.isEmpty()) intent.putExtra(CalendarContract.Events.DESCRIPTION, description);
+            if (!location.isEmpty()) intent.putExtra(CalendarContract.Events.EVENT_LOCATION, location);
+            if (startMs != null && startMs > 0) intent.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMs);
+            if (endMs != null && endMs > 0) intent.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMs);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            out.put("title", title);
+            call.resolve(out);
+        } catch (Exception e) {
+            call.reject("Unable to open Calendar event: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void listInstalledApps(PluginCall call) {
+        String query = call.getString("query", "").toLowerCase(Locale.ROOT).trim();
+        PackageManager pm = getContext().getPackageManager();
+        Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+        mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> list = pm.queryIntentActivities(mainIntent, 0);
+        JSArray apps = new JSArray();
+        int count = 0;
+        for (ResolveInfo ri : list) {
+            String label = ri.loadLabel(pm) != null ? ri.loadLabel(pm).toString() : "";
+            String pkg = ri.activityInfo != null ? ri.activityInfo.packageName : "";
+            if (!query.isEmpty()
+                && !label.toLowerCase(Locale.ROOT).contains(query)
+                && !pkg.toLowerCase(Locale.ROOT).contains(query)) {
+                continue;
+            }
+            JSObject item = new JSObject();
+            item.put("name", label);
+            item.put("packageName", pkg);
+            apps.put(item);
+            count++;
+            if (count >= 40) break;
+        }
+        JSObject out = new JSObject();
+        out.put("ok", true);
+        out.put("apps", apps);
+        call.resolve(out);
+    }
+
+    @PluginMethod
+    public void launchApp(PluginCall call) {
+        String query = call.getString("query", "").toLowerCase(Locale.ROOT).trim();
+        if (query.isEmpty()) {
+            call.reject("App name or package is required.");
+            return;
+        }
+        Context ctx = getContext();
+        PackageManager pm = ctx.getPackageManager();
+        Intent direct = pm.getLaunchIntentForPackage(query);
+        if (direct != null) {
+            direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(direct);
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            out.put("name", query);
+            out.put("packageName", query);
+            call.resolve(out);
+            return;
+        }
+        Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+        mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> list = pm.queryIntentActivities(mainIntent, 0);
+        for (ResolveInfo ri : list) {
+            String label = ri.loadLabel(pm) != null ? ri.loadLabel(pm).toString() : "";
+            String pkg = ri.activityInfo != null ? ri.activityInfo.packageName : "";
+            if (label.toLowerCase(Locale.ROOT).contains(query) || pkg.toLowerCase(Locale.ROOT).contains(query)) {
+                Intent launch = pm.getLaunchIntentForPackage(pkg);
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(launch);
+                    JSObject out = new JSObject();
+                    out.put("ok", true);
+                    out.put("name", label);
+                    out.put("packageName", pkg);
+                    call.resolve(out);
+                    return;
+                }
+            }
+        }
+        JSObject out = new JSObject();
+        out.put("ok", false);
+        out.put("error", "App not found: " + query);
+        call.resolve(out);
+    }
+
+    @PluginMethod
+    public void openUrl(PluginCall call) {
+        String url = call.getString("url", "").trim();
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            call.reject("Only http/https URLs are supported.");
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            out.put("url", url);
+            call.resolve(out);
+        } catch (Exception e) {
+            call.reject("Unable to open URL: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void shareText(PluginCall call) {
+        String title = call.getString("title", "4uLife");
+        String text = call.getString("text", "");
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_SUBJECT, title);
+            send.putExtra(Intent.EXTRA_TEXT, text);
+            Intent chooser = Intent.createChooser(send, title);
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(chooser);
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            call.resolve(out);
+        } catch (Exception e) {
+            call.reject("Unable to share text: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void copyToClipboard(PluginCall call) {
+        String text = call.getString("text", "");
+        try {
+            ClipboardManager cb = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cb != null) {
+                cb.setPrimaryClip(ClipData.newPlainText("4uLife AI", text));
+            }
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            call.resolve(out);
+        } catch (Exception e) {
+            call.reject("Unable to copy to clipboard: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
     public void openMobileApp(PluginCall call) {
-        String app = call.getString("app", "").toLowerCase().trim();
+        String app = call.getString("app", "").toLowerCase(Locale.US).trim();
         String query = call.getString("query", "").trim();
         Context ctx = getContext();
         try {
@@ -358,7 +665,7 @@ public class DeviceBridgePlugin extends Plugin {
 
     @PluginMethod
     public void openDeviceSettings(PluginCall call) {
-        String section = call.getString("section", "general").toLowerCase().trim();
+        String section = call.getString("section", "general").toLowerCase(Locale.US).trim();
         Context ctx = getContext();
         Intent intent;
         switch (section) {
@@ -377,6 +684,12 @@ public class DeviceBridgePlugin extends Plugin {
                 break;
             case "wifi":
                 intent = new Intent(Settings.ACTION_WIFI_SETTINGS);
+                break;
+            case "bluetooth":
+                intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+                break;
+            case "display":
+                intent = new Intent(Settings.ACTION_DISPLAY_SETTINGS);
                 break;
             case "battery":
                 intent = new Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS);
@@ -454,7 +767,7 @@ public class DeviceBridgePlugin extends Plugin {
     @PluginMethod
     public void openPdfBase64(PluginCall call) {
         String filename = call.getString("filename", "4ulife-document.pdf").replaceAll("[^a-zA-Z0-9._-]", "_");
-        if (!filename.toLowerCase().endsWith(".pdf")) filename = filename + ".pdf";
+        if (!filename.toLowerCase(Locale.US).endsWith(".pdf")) filename = filename + ".pdf";
         String base64 = call.getString("base64", "");
         boolean share = Boolean.TRUE.equals(call.getBoolean("share", false));
         if (base64.isEmpty()) {

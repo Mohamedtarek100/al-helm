@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react'
-import { CloseIcon } from './icons'
+import {
+  CloseIcon,
+  CopyIcon,
+  DownloadIcon,
+  FileDocIcon,
+  ShareIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+} from './icons'
 import { AiChatMarkdown } from './AiChatMarkdown'
 import {
   downloadArtifact,
@@ -106,23 +114,24 @@ export function PdfViewerModal({
                   className={`pdf-viewer-seg__btn ${viewMode === 'pages' ? 'pdf-viewer-seg__btn--active' : ''}`}
                   onClick={() => setViewMode('pages')}
                 >
-                  📄 {en ? 'Pages' : 'صفحات'}
+                  <FileDocIcon size={12} />
+                  <span>{en ? 'Pages' : 'صفحات'}</span>
                 </button>
                 <button
                   type="button"
                   className={`pdf-viewer-seg__btn ${viewMode === 'text' ? 'pdf-viewer-seg__btn--active' : ''}`}
                   onClick={() => setViewMode('text')}
                 >
-                  📝 {en ? 'Text' : 'نص'}
+                  <span>{en ? 'Text' : 'نص'}</span>
                 </button>
               </div>
             )}
 
             {viewMode === 'pages' && hasVisualPages && (
               <div className="pdf-viewer-zoom">
-                <button type="button" className="ai-code-btn" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(70, z - 15))}>−</button>
+                <button type="button" className="ai-code-btn" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(70, z - 15))}><ZoomOutIcon size={13} /></button>
                 <span className="pdf-viewer-zoom__val">{zoom}%</span>
-                <button type="button" className="ai-code-btn" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(160, z + 15))}>+</button>
+                <button type="button" className="ai-code-btn" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(160, z + 15))}><ZoomInIcon size={13} /></button>
               </div>
             )}
 
@@ -133,35 +142,39 @@ export function PdfViewerModal({
                   className="ai-code-btn ai-code-btn--run"
                   onClick={() => {
                     const ok = downloadArtifact(doc.artifact!)
-                    setStatus(ok ? (en ? 'Downloaded ✓' : 'تم التحميل ✓') : (en ? 'Unavailable' : 'غير متاح'))
+                    setStatus(ok ? (en ? 'Downloaded' : 'تم التحميل') : (en ? 'Unavailable' : 'غير متاح'))
                   }}
                 >
-                  ⬇ {en ? 'Download' : 'تحميل'}
+                  <DownloadIcon size={13} />
+                  <span>{en ? 'Download' : 'تحميل'}</span>
                 </button>
                 <button
                   type="button"
                   className="ai-code-btn"
                   onClick={() => {
                     void shareOrDownloadArtifact(doc.artifact!, false).then((r) => {
-                      setStatus(r === 'shared' ? (en ? 'Shared ✓' : 'تمت المشاركة ✓') : r === 'downloaded' ? (en ? 'Saved ✓' : 'تم الحفظ ✓') : '')
+                      setStatus(r === 'shared' ? (en ? 'Shared' : 'تمت المشاركة') : r === 'downloaded' ? (en ? 'Saved' : 'تم الحفظ') : '')
                     })
                   }}
                 >
-                  📤 {en ? 'Share' : 'مشاركة'}
+                  <ShareIcon size={13} />
+                  <span>{en ? 'Share' : 'مشاركة'}</span>
                 </button>
                 <button
                   type="button"
                   className="ai-code-btn"
                   onClick={() => openPrintablePdfSheet(doc.artifact!)}
                 >
-                  🖨 {en ? 'Print' : 'طباعة'}
+                  <FileDocIcon size={13} />
+                  <span>{en ? 'Print' : 'طباعة'}</span>
                 </button>
               </>
             )}
 
             {doc.sourceMarkdown && (
               <button type="button" className="ai-code-btn" onClick={() => { void handleCopyText() }}>
-                📋 {en ? 'Copy' : 'نسخ'}
+                <CopyIcon size={13} />
+                <span>{en ? 'Copy' : 'نسخ'}</span>
               </button>
             )}
 

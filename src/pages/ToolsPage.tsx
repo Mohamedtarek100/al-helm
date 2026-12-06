@@ -197,7 +197,7 @@ export function ToolsPage() {
 
   const allTabs: { id: ToolTab; label: string; csOnly?: boolean }[] = [
     { id: 'calc', label: isCs ? t('toolCalc') : (en ? 'Calculator' : 'الحاسبة') },
-    { id: 'mobile', label: en ? '📱 Mobile Hub' : '📱 تحكم الموبايل', csOnly: true },
+    { id: 'mobile', label: en ? 'Mobile Hub' : 'تحكم الموبايل' },
     { id: 'devtools', label: t('toolsDevUtils'), csOnly: true },
     { id: 'drills', label: t('toolsCodingDrills'), csOnly: true },
     { id: 'markdown', label: t('toolsMarkdown'), csOnly: true },
@@ -218,7 +218,7 @@ export function ToolsPage() {
       <PageHeading
         eyebrow={t('toolsNav')}
         title={t('toolsNav')}
-        subtitle={isCs ? t('toolsSubtitle') : (en ? 'Everyday study tools: Calculator, Notes, Habits, Flashcards, Budget, GPA & Stopwatch.' : 'أدوات المذاكرة اليومية: الحاسبة، الملاحظات، العادات، البطاقات، الميزانية، المعدل، وساعة الإيقاف.')}
+        subtitle={isCs ? t('toolsSubtitle') : (en ? 'Everyday study & mobile tools: Calculator, Mobile Hub, Notes, Habits, Flashcards, Budget, GPA & Stopwatch.' : 'أدوات المذاكرة والموبايل اليومية: الحاسبة، تحكم الموبايل، الملاحظات، العادات، البطاقات، الميزانية، المعدل، وساعة الإيقاف.')}
       />
 
       <div className="tools-tabs" role="tablist" aria-label={t('toolsNav')}>
@@ -361,7 +361,7 @@ export function ToolsPage() {
         </div>
       )}
 
-      {effectiveTab === 'mobile' && isCs && <MobileHubPanel />}
+      {effectiveTab === 'mobile' && <MobileHubPanel />}
       {effectiveTab === 'devtools' && isCs && <DevUtilsPanel />}
       {effectiveTab === 'drills' && isCs && <CodingDrillsPanel />}
       {effectiveTab === 'markdown' && isCs && <MarkdownEditorPanel />}
