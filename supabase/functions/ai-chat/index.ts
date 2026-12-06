@@ -5,7 +5,7 @@
  * multimodal, 58-tool AI — zero API key needed on client devices!
  *
  * Server-side secrets (`supabase secrets set`):
- *   - GEMINI_API_KEY      (Primary: Gemini 3.8 Flash -> 3.5 Flash -> 3.5 Flash Lite · Native Tools + Vision!)
+ *   - GEMINI_API_KEY      (Primary: Gemini 4 Hydrogen -> 3.8 Flash -> 3.5 Flash -> 3.5 Flash Lite · Native Tools + Vision!)
  *   - GROQ_API_KEY        (Ultra-Fast Failover: openai/gpt-oss-120b -> qwen/qwen3.8-27b -> openai/gpt-oss-20b · ~450ms!)
  *   - CEREBRAS_API_KEY    (Optional failover: Llama 3.3 70B @ 2,000 tok/s)
  *   - GITHUB_MODELS_TOKEN (Optional failover: GPT-4o / GPT-4o-mini)
@@ -55,6 +55,7 @@ interface GatewayBody {
 }
 
 const GEMINI_FAILOVER_MODELS = [
+  'gemini-4-hydrogen',
   'gemini-3.8-flash',
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
