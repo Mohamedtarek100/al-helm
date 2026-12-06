@@ -52,6 +52,7 @@ interface GatewayBody {
   tools?: OpenAiToolDef[]
   hasImages?: boolean
   preferredProvider?: 'gemini' | 'groq'
+  preferredModel?: string
 }
 
 const GEMINI_FAILOVER_MODELS = [
@@ -190,15 +191,20 @@ async function callGeminiWithFailover(
   apiKey: string,
   messages: IncomingMessage[],
   tools?: OpenAiToolDef[],
+  preferredModel?: string,
 ): Promise<{ ok: boolean; status: number; data: unknown }> {
   const sys = messages.filter((m) => m.role === 'system').map((m) => String(m.content ?? '')).join('\n')
   const contents = convertMessagesToGeminiContents(messages)
   const decls = convertToolsToGeminiDeclarations(tools)
 
+  const orderedModels = preferredModel && GEMINI_FAILOVER_MODELS.includes(preferredModel)
+    ? [preferredModel, ...GEMINI_FAILOVER_MODELS.filter((m) => m !== preferredModel)]
+    : GEMINI_FAILOVER_MODELS
+
   let lastStatus = 500
   let lastData: unknown = {}
 
-  for (const model of GEMINI_FAILOVER_MODELS) {
+  for (const model of orderedModels) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
     const payload: Record<string, unknown> = {
       ...(sys ? { system_instruction: { parts: [{ text: sys }] } } : {}),
@@ -343,12 +349,17 @@ async function callGroqWithFailover(
   apiKey: string,
   messages: IncomingMessage[],
   tools?: OpenAiToolDef[],
+  preferredModel?: string,
 ): Promise<{ ok: boolean; status: number; model: string; data: unknown }> {
+  const orderedModels = preferredModel && GROQ_FAILOVER_MODELS.includes(preferredModel)
+    ? [preferredModel, ...GROQ_FAILOVER_MODELS.filter((m) => m !== preferredModel)]
+    : GROQ_FAILOVER_MODELS
+
   let lastStatus = 500
-  let lastModel = GROQ_FAILOVER_MODELS[0]
+  let lastModel = orderedModels[0]
   let lastData: unknown = {}
 
-  for (const model of GROQ_FAILOVER_MODELS) {
+  for (const model of orderedModels) {
     lastModel = model
     let out = await callOpenAiCompat(
       'https://api.groq.com/openai/v1/chat/completions',
@@ -433,8 +444,22 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonRes({ ok: false, error: 'messages array is required' }, 400)
   }
 
-  const orderedProviders = body.preferredProvider && providers.includes(body.preferredProvider)
-    ? [body.preferredProvider, ...providers.filter((p) => p !== body.preferredProvider)]
+  const prefModel = typeof body.preferredModel === 'string' && body.preferredModel.trim() && body.preferredModel !== 'auto-cloud'
+    ? body.preferredModel.trim()
+    : undefined
+
+  let inferredProvider = body.preferredProvider
+  if (!inferredProvider && prefModel) {
+    if (GEMINI_FAILOVER_MODELS.includes(prefModel)) inferredProvider = 'gemini'
+    else if (GROQ_FAILOVER_MODELS.includes(prefModel)) inferredProvider = 'groq'
+  }
+  // If images are attached and Groq was pinned, prefer Gemini first since Groq models here are text-only
+  if (body.hasImages && inferredProvider === 'groq' && providers.includes('gemini')) {
+    inferredProvider = 'gemini'
+  }
+
+  const orderedProviders = inferredProvider && providers.includes(inferredProvider)
+    ? [inferredProvider, ...providers.filter((p) => p !== inferredProvider)]
     : providers
 
   let lastError = 'All configured cloud AI providers failed.'
@@ -443,12 +468,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
     try {
       if (prov === 'gemini') {
         const key = Deno.env.get('GEMINI_API_KEY')!.trim()
-        const out = await callGeminiWithFailover(key, messages, body.tools)
+        const out = await callGeminiWithFailover(key, messages, body.tools, prefModel)
         if (out.ok) return jsonRes(out.data)
         lastError = `gemini (${out.status})`
       } else if (prov === 'groq') {
         const key = Deno.env.get('GROQ_API_KEY')!.trim()
-        const out = await callGroqWithFailover(key, messages, body.tools)
+        const out = await callGroqWithFailover(key, messages, body.tools, prefModel)
         if (out.ok) return jsonRes({ ...(out.data as Record<string, unknown>), provider: 'groq', model: out.model })
         lastError = `groq (${out.status})`
       } else if (prov === 'cerebras') {

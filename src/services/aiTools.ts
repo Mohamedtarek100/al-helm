@@ -69,6 +69,20 @@ import { githubCommitFileEdit, githubListFiles, githubReadFile } from './githubC
 import { addBrainFact, addBrainQa, addBrainSkill, searchAiBrain } from './aiMemory'
 import { getAdminOverview, sendAnnouncement } from './edge/admin'
 import { getAdminGateState } from './edge/adminGate'
+import {
+  clearAppCacheStorage,
+  composeDeviceEmail,
+  dialPhoneNumber,
+  formatBytesReadable,
+  getDeviceStatusSnapshot,
+  openDeviceSettingsScreen,
+  openEmailInbox,
+  openMobileApp,
+  searchDeviceContacts,
+  sendDeviceSms,
+  sendWhatsappMessage,
+  setNativeSystemAlarm,
+} from './deviceBridge'
 import type { AmbientKind } from './ambientAudio'
 import type { CsAccentPreset, ReminderTone, SessionType, SubjectColorKey, TaskCategory, TaskPriority, Weekday } from '../types'
 
@@ -833,6 +847,141 @@ export const AI_TOOL_DEFS: AgentToolDef[] = [
         query: { type: 'string', description: 'Search query' },
       },
       required: ['query'],
+    },
+  },
+  // ---- Mobile Device Bridge & Native Android OS Control (12 Tools -> 70 Total!) ----
+  {
+    name: 'search_contacts',
+    description: 'Search Android device contacts by name or phone number (requires Contacts permission on Android APK).',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Contact name or partial phone number' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'call_phone',
+    description: 'Call or dial a phone number or contact name on the user’s phone (looks up Android contacts automatically when given a name).',
+    parameters: {
+      type: 'object',
+      properties: {
+        target: { type: 'string', description: 'Phone number (e.g. +2010...) OR contact name (e.g. Ahmed / أحمد)' },
+        direct: { type: 'boolean', description: 'Attempt direct call if CALL_PHONE permission is granted (otherwise opens dialer)' },
+      },
+      required: ['target'],
+    },
+  },
+  {
+    name: 'send_sms',
+    description: 'Open the SMS app with a pre-filled recipient phone number and message text.',
+    parameters: {
+      type: 'object',
+      properties: {
+        phone: { type: 'string', description: 'Recipient phone number' },
+        body: { type: 'string', description: 'SMS message body' },
+      },
+      required: ['phone'],
+    },
+  },
+  {
+    name: 'send_whatsapp',
+    description: 'Open WhatsApp chat with a contact/number and a pre-filled message ready to send.',
+    parameters: {
+      type: 'object',
+      properties: {
+        phone: { type: 'string', description: 'Optional phone number with country code (e.g. 2010...)' },
+        text: { type: 'string', description: 'Message text to send on WhatsApp' },
+      },
+      required: ['text'],
+    },
+  },
+  {
+    name: 'compose_email',
+    description: 'Open Gmail / Email app with pre-filled recipient, subject, and body ready to review and send.',
+    parameters: {
+      type: 'object',
+      properties: {
+        to: { type: 'string', description: 'Recipient email address' },
+        subject: { type: 'string', description: 'Email subject line' },
+        body: { type: 'string', description: 'Email message body' },
+      },
+      required: ['subject', 'body'],
+    },
+  },
+  {
+    name: 'open_email_inbox',
+    description: 'Open the user’s Gmail / default Email inbox app directly to review emails. (Note: Android/browsers block silent inbox reading without Google OAuth; user can paste/screenshot emails here for instant AI summary.)',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'set_native_alarm',
+    description: 'Set a real system Clock alarm on Android (and also create a synced 4uLife alarm reminder).',
+    parameters: {
+      type: 'object',
+      properties: {
+        time: { type: 'string', description: 'Alarm time in HH:mm 24-hour format (e.g. 07:30)' },
+        label: { type: 'string', description: 'Alarm message/label' },
+      },
+      required: ['time'],
+    },
+  },
+  {
+    name: 'open_mobile_app',
+    description: 'Launch a mobile app or system tool (gmail, whatsapp, maps, youtube, chrome, camera, clock, storage, settings, contacts).',
+    parameters: {
+      type: 'object',
+      properties: {
+        app: {
+          type: 'string',
+          description: 'App identifier',
+          enum: ['gmail', 'whatsapp', 'maps', 'youtube', 'chrome', 'camera', 'clock', 'storage', 'settings', 'contacts'],
+        },
+        query: { type: 'string', description: 'Optional search query for maps, youtube, or chrome' },
+      },
+      required: ['app'],
+    },
+  },
+  {
+    name: 'open_maps',
+    description: 'Open Google Maps / device Maps searching for a place, address, or direction.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Location, address, or place name' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'get_device_status',
+    description: 'Inspect real mobile device health: free/total storage GB, app cache size, battery %, charging status, and network status.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'clear_app_cache',
+    description: 'Safely clear 4uLife app temporary cache files to free space, and optionally open Android System Storage Cleaner for device-wide cleanup.',
+    parameters: {
+      type: 'object',
+      properties: {
+        openSystemCleaner: { type: 'boolean', description: 'Also open Android System Storage Manager for cleaning other apps' },
+      },
+    },
+  },
+  {
+    name: 'open_device_settings',
+    description: 'Open a specific Android system settings screen (storage, notifications, app, wifi, battery, general).',
+    parameters: {
+      type: 'object',
+      properties: {
+        section: {
+          type: 'string',
+          description: 'Settings section to open',
+          enum: ['storage', 'notifications', 'app', 'wifi', 'battery', 'general'],
+        },
+      },
+      required: ['section'],
     },
   },
 ]
@@ -1850,6 +1999,215 @@ export async function executeAgentTool(
             ok: true,
             summary: `Found ${hits.length} trained memory match(es)`,
             data: hits.map((h) => ({ kind: h.item.kind, title: h.item.title, content: h.item.content, score: Number(h.score.toFixed(2)) })),
+          },
+        }
+      }
+
+      case 'search_contacts': {
+        const query = String(args.query ?? '').trim()
+        const res = await searchDeviceContacts(query)
+        if (!res.ok) {
+          return {
+            status: 'done',
+            record: {
+              tool: name,
+              ok: false,
+              summary: res.permissionRequired
+                ? 'Contacts permission required — enable Contacts in Settings → App Permissions'
+                : (res.note || 'Contacts unavailable on this platform'),
+              data: res,
+            },
+          }
+        }
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Found ${res.contacts.length} contact(s) matching "${query}"`,
+            data: res.contacts,
+          },
+        }
+      }
+
+      case 'call_phone': {
+        const rawTarget = String(args.target ?? '').trim()
+        if (!rawTarget) throw new Error('Phone number or contact name is required.')
+        let number = rawTarget
+        let matchedName = ''
+        if (!/^[+0-9\s\-()*#]{3,}$/.test(rawTarget)) {
+          const found = await searchDeviceContacts(rawTarget)
+          if (found.ok && found.contacts.length > 0) {
+            number = found.contacts[0].number
+            matchedName = found.contacts[0].name
+          } else {
+            return {
+              status: 'done',
+              record: {
+                tool: name,
+                ok: false,
+                summary: found.permissionRequired
+                  ? `Need Contacts permission to look up "${rawTarget}" — grant Contacts in Settings or give me the phone number`
+                  : `Could not find contact "${rawTarget}" — please pass the phone number directly`,
+                data: found,
+              },
+            }
+          }
+        }
+        const dialed = await dialPhoneNumber(number, Boolean(args.direct))
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: dialed.ok,
+            summary: matchedName
+              ? `Dialing ${matchedName} (${dialed.phone})`
+              : `Dialing ${dialed.phone}`,
+            data: { ...dialed, contactName: matchedName || undefined },
+          },
+        }
+      }
+
+      case 'send_sms': {
+        const phone = String(args.phone ?? '').trim()
+        const body = String(args.body ?? '')
+        await sendDeviceSms(phone, body)
+        return {
+          status: 'done',
+          record: { tool: name, ok: true, summary: `Opened SMS to ${phone}` },
+        }
+      }
+
+      case 'send_whatsapp': {
+        const phone = typeof args.phone === 'string' ? args.phone : ''
+        const text = String(args.text ?? '')
+        await sendWhatsappMessage(phone, text)
+        return {
+          status: 'done',
+          record: { tool: name, ok: true, summary: phone ? `Opened WhatsApp chat with ${phone}` : 'Opened WhatsApp with message ready' },
+        }
+      }
+
+      case 'compose_email': {
+        const to = typeof args.to === 'string' ? args.to : ''
+        const subject = String(args.subject ?? '')
+        const body = String(args.body ?? '')
+        await composeDeviceEmail({ to, subject, body })
+        return {
+          status: 'done',
+          record: { tool: name, ok: true, summary: `Opened email draft "${subject || 'New Email'}"${to ? ` to ${to}` : ''}` },
+        }
+      }
+
+      case 'open_email_inbox': {
+        const res = await openEmailInbox()
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: res.ok,
+            summary: res.platform === 'android' ? 'Opened Email / Gmail inbox app' : 'Opened Gmail inbox in browser',
+            data: {
+              ...res,
+              note: 'For privacy/OS security, apps cannot silently read private Gmail messages without OAuth; screenshot or paste any email here and I will summarize/reply immediately.',
+            },
+          },
+        }
+      }
+
+      case 'set_native_alarm': {
+        const timeStr = String(args.time ?? '').trim()
+        const match = /^(\d{1,2}):(\d{2})$/.exec(timeStr)
+        if (!match) throw new Error('Time must be HH:mm (e.g. 07:30).')
+        const hour = Number(match[1])
+        const minute = Number(match[2])
+        const label = String(args.label ?? '4uLife Alarm').trim()
+        const padded = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+        await createAlarm({ label, time: padded, enabled: true })
+        await syncReminders(getState().settings.reminders).catch(() => undefined)
+        const nativeRes = await setNativeSystemAlarm(hour, minute, label)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: nativeRes.native
+              ? `Set Android System Clock & 4uLife alarm "${label}" at ${padded}`
+              : `Set 4uLife alarm "${label}" at ${padded}`,
+            data: { time: padded, label, nativeClockOpened: nativeRes.native },
+          },
+        }
+      }
+
+      case 'open_mobile_app': {
+        const app = String(args.app ?? 'chrome')
+        const query = typeof args.query === 'string' ? args.query : ''
+        const res = await openMobileApp(app, query)
+        return {
+          status: 'done',
+          record: { tool: name, ok: res.ok, summary: `Opened ${app}${query ? ` (${query})` : ''}` },
+        }
+      }
+
+      case 'open_maps': {
+        const query = String(args.query ?? '').trim()
+        const res = await openMobileApp('maps', query)
+        return {
+          status: 'done',
+          record: { tool: name, ok: res.ok, summary: `Opened Maps for "${query}"` },
+        }
+      }
+
+      case 'get_device_status': {
+        const snap = await getDeviceStatusSnapshot()
+        const freeLabel = snap.freeBytes > 0 ? formatBytesReadable(snap.freeBytes) : 'N/A'
+        const totalLabel = snap.totalBytes > 0 ? formatBytesReadable(snap.totalBytes) : 'N/A'
+        const cacheLabel = formatBytesReadable(snap.appCacheBytes)
+        const batLabel = snap.batteryPercent >= 0 ? `${snap.batteryPercent}%${snap.isCharging ? ' ⚡' : ''}` : 'N/A'
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Device (${snap.platform}): Free ${freeLabel} / ${totalLabel} · Cache ${cacheLabel} · Battery ${batLabel}`,
+            data: { ...snap, freeLabel, totalLabel, cacheLabel, batLabel },
+          },
+        }
+      }
+
+      case 'clear_app_cache': {
+        const res = await clearAppCacheStorage()
+        let openedCleaner = false
+        if (args.openSystemCleaner) {
+          const s = await openDeviceSettingsScreen('storage')
+          openedCleaner = s.ok
+        }
+        const freedLabel = formatBytesReadable(res.freedBytes)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: res.ok,
+            summary: `Cleared 4uLife cache (${freedLabel} freed)${openedCleaner ? ' & opened Android Storage Manager' : ''}`,
+            data: { ...res, freedLabel, openedCleaner },
+          },
+        }
+      }
+
+      case 'open_device_settings': {
+        const section = (['storage', 'notifications', 'app', 'wifi', 'battery', 'general'].includes(String(args.section))
+          ? String(args.section)
+          : 'general') as 'storage' | 'notifications' | 'app' | 'wifi' | 'battery' | 'general'
+        const res = await openDeviceSettingsScreen(section)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: res.native
+              ? `Opened Android ${section} settings`
+              : `Android system settings (${section}) are available on the Android APK app`,
+            data: res,
           },
         }
       }

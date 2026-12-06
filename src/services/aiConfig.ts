@@ -76,8 +76,27 @@ export const DEFAULT_MODELS: Record<AiProvider, string> = {
   custom: 'gpt-4o-mini',
 }
 
+export interface CloudModelOption {
+  id: string
+  labelEn: string
+  labelAr: string
+  badge: string
+  tier: 'auto' | 'gemini' | 'groq'
+  supportsVision: boolean
+}
+
+export const CLOUD_MODEL_OPTIONS: CloudModelOption[] = [
+  { id: 'auto-cloud', labelEn: 'Auto Smart (10 Models)', labelAr: 'تلقائي ذكي (10 موديلات)', badge: 'AUTO', tier: 'auto', supportsVision: true },
+  { id: 'gemini-4-hydrogen', labelEn: 'Gemini 4 Hydrogen', labelAr: 'Gemini 4 Hydrogen (الأقوى)', badge: '1M', tier: 'gemini', supportsVision: true },
+  { id: 'gemini-3.8-flash', labelEn: 'Gemini 3.8 Flash', labelAr: 'Gemini 3.8 Flash', badge: 'VISION', tier: 'gemini', supportsVision: true },
+  { id: 'gemini-3.5-flash-lite', labelEn: 'Gemini 3.5 Flash Lite', labelAr: 'Gemini 3.5 Lite (500/يوم)', badge: '500/d', tier: 'gemini', supportsVision: true },
+  { id: 'openai/gpt-oss-120b', labelEn: 'Groq GPT-OSS 120B', labelAr: 'Groq GPT-OSS 120B (صاروخي)', badge: '120B', tier: 'groq', supportsVision: false },
+  { id: 'qwen/qwen3.8-27b', labelEn: 'Groq Qwen 3.8 27B', labelAr: 'Groq Qwen 3.8 27B (عربي وكود)', badge: '27B', tier: 'groq', supportsVision: false },
+  { id: 'openai/gpt-oss-20b', labelEn: 'Groq GPT-OSS 20B', labelAr: 'Groq GPT-OSS 20B (فوري)', badge: '20B', tier: 'groq', supportsVision: false },
+]
+
 export const MODEL_PRESETS: Record<Exclude<AiProvider, 'local'>, string[]> = {
-  cloud: ['auto-cloud'],
+  cloud: CLOUD_MODEL_OPTIONS.map((m) => m.id),
   wllama: ['qwen2.5-0.5b', 'qwen2.5-1.5b', 'smollm2-360m'],
   pollinations: ['openai-fast', 'openai'],
   puter: ['gpt-4o-mini', 'gpt-4o', 'claude-3-5-sonnet', 'claude-3-7-sonnet', 'google/gemini-2.5-flash', 'deepseek-chat'],
@@ -87,9 +106,9 @@ export const MODEL_PRESETS: Record<Exclude<AiProvider, 'local'>, string[]> = {
     'Llama-3.2-1B-Instruct-q4f16_1-MLC',
     'SmolLM2-1.7B-Instruct-q4f16_1-MLC',
   ],
-  groq: ['llama-3.3-70b-versatile', 'meta-llama/llama-4-scout-17b-16e-instruct', 'qwen-qwq-32b', 'llama-3.1-8b-instant'],
+  groq: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'allam-2-7b'],
   cerebras: ['llama-3.3-70b', 'qwen-3-32b', 'llama3.1-8b'],
-  gemini: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+  gemini: ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'],
   github: ['openai/gpt-4o-mini', 'openai/gpt-4o', 'deepseek/DeepSeek-R1', 'meta/Llama-3.3-70B-Instruct'],
   openrouter: [
     'meta-llama/llama-3.3-70b-instruct:free',

@@ -10,6 +10,7 @@ import {
   isPermissionBannerDismissed,
   openExactAlarmPermissionSettings,
   requestAllCorePermissions,
+  requestContactsAndPhonePermissions,
   requestMicrophonePermission,
   requestNotificationPermissionAll,
   type PermissionsSnapshot,
@@ -153,9 +154,22 @@ export function PermissionsSettingsCard() {
     }
   }
 
+  const reqMobile = async (perm: 'contacts' | 'phone') => {
+    setBusy(true)
+    try {
+      await requestContactsAndPhonePermissions(perm)
+      await refresh()
+      notify(en ? 'Mobile permission updated.' : 'تم تحديث إذن الموبايل.', 'success')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const notifBadge = badgeFor(snap?.notifications ?? 'prompt', en)
   const exactBadge = badgeFor(snap?.exactAlarms ?? 'unsupported', en)
   const micBadge = badgeFor(snap?.microphone ?? 'prompt', en)
+  const contactsBadge = badgeFor(snap?.contacts ?? 'unsupported', en)
+  const phoneBadge = badgeFor(snap?.phone ?? 'unsupported', en)
 
   return (
     <Card className="settings-card">
@@ -213,6 +227,44 @@ export function PermissionsSettingsCard() {
             <span className={`pro-kpi-delta ${micBadge.cls}`}>{micBadge.text}</span>
             {snap?.microphone !== 'granted' && snap?.microphone !== 'unsupported' && (
               <Button size="sm" variant="secondary" loading={busy} onClick={() => { void reqMic() }}>
+                {en ? 'Allow' : 'سماح'}
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="pro-deadline-item">
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 'var(--t-sm)' }}>{en ? 'Contacts (AI Smart Dialing)' : 'جهات الاتصال (الاتصال الذكي بالـ AI)'}</div>
+            <div className="t-xs t-muted">
+              {snap?.platform === 'android'
+                ? (en ? 'Let AI find a contact by name when you say "Call Ahmed"' : 'يسمح للـ AI بالبحث عن الرقم بالاسم لما تقوله "اتصل بأحمد"')
+                : (en ? 'Available on Android APK builds' : 'متاح على تطبيق أندرويد APK')}
+            </div>
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            <span className={`pro-kpi-delta ${contactsBadge.cls}`}>{contactsBadge.text}</span>
+            {snap?.platform === 'android' && snap.contacts !== 'granted' && (
+              <Button size="sm" variant="secondary" loading={busy} onClick={() => { void reqMobile('contacts') }}>
+                {en ? 'Allow' : 'سماح'}
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="pro-deadline-item">
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 'var(--t-sm)' }}>{en ? 'Phone Calls (Android)' : 'المكالمات الهاتفية (أندرويد)'}</div>
+            <div className="t-xs t-muted">
+              {snap?.platform === 'android'
+                ? (en ? 'Place calls directly via AI (or use safe dialer without permission)' : 'إجراء المكالمات مباشرة عبر الـ AI (أو فتح شاشة الاتصال بدون إذن)')
+                : (en ? 'Available on Android APK builds' : 'متاح على تطبيق أندرويد APK')}
+            </div>
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            <span className={`pro-kpi-delta ${phoneBadge.cls}`}>{phoneBadge.text}</span>
+            {snap?.platform === 'android' && snap.phone !== 'granted' && (
+              <Button size="sm" variant="secondary" loading={busy} onClick={() => { void reqMobile('phone') }}>
                 {en ? 'Allow' : 'سماح'}
               </Button>
             )}

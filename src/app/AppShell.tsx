@@ -14,15 +14,15 @@ import { useI18n } from '../i18n/useI18n'
 import type { TranslationKey } from '../i18n/translations'
 import type { Settings } from '../types'
 
-const nav: { to: string; key: TranslationKey; icon: typeof HomeIcon; end?: boolean }[] = [
+const nav: { to: string; key: TranslationKey; icon: typeof HomeIcon; end?: boolean; csOnly?: boolean; dreamOnly?: boolean }[] = [
   { to: '/', key: 'home', icon: HomeIcon, end: true },
   { to: '/schedule', key: 'schedule', icon: CalendarIcon },
   { to: '/calendar', key: 'calendarPage', icon: CalendarIcon },
   { to: '/tasks', key: 'tasks', icon: CheckSquareIcon },
   { to: '/focus', key: 'focus', icon: TimerIcon },
-  { to: '/courses', key: 'coursesNav', icon: BookIcon },
-  { to: '/automations', key: 'automationsNav', icon: SparkIcon },
-  { to: '/studio', key: 'studio', icon: PaletteIcon },
+  { to: '/courses', key: 'coursesNav', icon: BookIcon, csOnly: true },
+  { to: '/automations', key: 'automationsNav', icon: SparkIcon, csOnly: true },
+  { to: '/studio', key: 'studio', icon: PaletteIcon, dreamOnly: true },
   { to: '/tools', key: 'toolsNav', icon: SparkIcon },
   { to: '/progress', key: 'progress', icon: TrendIcon },
   { to: '/review', key: 'review', icon: CalendarIcon },
@@ -74,6 +74,8 @@ function ThemeToggle() {
 
 export function AppShell() {
   const { t, language, setLanguage } = useI18n()
+  const settings = useSettings()
+  const isCs = settings.workspaceTheme === 'cs'
   const notifications = useCollection('notifications')
   const tasks = useCollection('tasks')
   const unread = notifications.filter((item) => !item.read).length
@@ -116,13 +118,26 @@ export function AppShell() {
         setCmdkOpen((open) => !open)
       }
     }
+    const onOpenAi = (event: Event) => {
+      const custom = event as CustomEvent<{ prompt?: string }>
+      if (custom.detail?.prompt) setQueuedAiPrompt(custom.detail.prompt)
+      setAiOpen(true)
+    }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('alhelm:open-ai', onOpenAi)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('alhelm:open-ai', onOpenAi)
+    }
   }, [])
   const adminGate = useAdminGate()
-  // Only a server-confirmed answer adds the entry; loading/error/denied show
-  // nothing rather than flashing a link that may not be usable.
-  const items = adminGate.state === 'authorized' ? [...nav, adminNavItem] : nav
+  // Strictly isolate CS Pro navigation from Dream (Girls) navigation while keeping
+  // all routes reachable by direct URL or AI actions.
+  const themedNav = nav.filter((item) => (isCs ? !item.dreamOnly : !item.csOnly))
+  const items = adminGate.state === 'authorized' ? [...themedNav, adminNavItem] : themedNav
+  const mobileBottomTargets = isCs
+    ? ['/', '/tasks', '/focus', '/courses', '/tools']
+    : ['/', '/tasks', '/focus', '/studio', '/schedule']
   // The drawer is closed by the user (backdrop, close button, link tap) rather
   // than by an effect watching the route. Closing on tap is what actually
   // happens, it leaves no half-closed drawer if a navigation is cancelled, and
@@ -144,15 +159,17 @@ export function AppShell() {
               {String(Math.floor(focusTimer.remaining / 60)).padStart(2, '0')}:{String(focusTimer.remaining % 60).padStart(2, '0')}
             </NavLink>
           )}
-          <button
-            type="button"
-            className="cmdk-trigger"
-            aria-label={t('cmdkButton')}
-            onClick={() => setCmdkOpen(true)}
-          >
-            <span>{t('cmdkButton')}</span>
-            <span className="cmdk-kbd">Ctrl K</span>
-          </button>
+          {isCs && (
+            <button
+              type="button"
+              className="cmdk-trigger"
+              aria-label={t('cmdkButton')}
+              onClick={() => setCmdkOpen(true)}
+            >
+              <span>{t('cmdkButton')}</span>
+              <span className="cmdk-kbd">Ctrl K</span>
+            </button>
+          )}
           <button
             type="button"
             className="topbar-ai-btn"
@@ -246,7 +263,7 @@ export function AppShell() {
       </div>
       <nav className="mobile-nav" aria-label={t('quickNavigation')}>
         <div className="mobile-nav__items">
-          {nav.filter((item) => ['/', '/tasks', '/focus', '/studio', '/tools'].includes(item.to)).map(({ to, key, icon: Icon, end }) => (
+          {themedNav.filter((item) => mobileBottomTargets.includes(item.to)).map(({ to, key, icon: Icon, end }) => (
             <NavLink key={to} to={to} end={end} className={({ isActive }) => cn('mobile-nav__link', isActive && 'mobile-nav__link--active')}>
               <span className="mobile-nav__icon"><Icon size={20} />{to === '/tasks' && openTasks > 0 && <span className="mobile-nav__badge">{openTasks}</span>}</span>
               <span>{t(key)}</span>

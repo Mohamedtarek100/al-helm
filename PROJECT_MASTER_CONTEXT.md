@@ -8,7 +8,7 @@
 > the whole document.** This is the single source of truth for every future
 > developer and coding agent.
 
-**Last updated:** 2026-12-06 (2.0.1 Live 4uLife Cloud AI Default — Google Gemini 3.8 Flash Native 58-Tool Calling + Vision + Auto-Failover)
+**Last updated:** 2026-12-06 (2.1.0 ChatGPT/Gemini AI Studio, 10-Model Gemini 4 + Groq 120B Switcher, In-App PDF Viewer, Strict Theme Isolation & Native Android DeviceBridge — 70 Tools)
 
 ---
 
@@ -21,7 +21,7 @@
 | Distribution repository | `Mohamedtarek100/al-helm-app` (public artifacts only — never source) |
 | Main development branch | `master` |
 | Android application ID | `com.alhelm.studyplanner` |
-| Current version | **2.0.1** (versionCode **23**) — see §7 for the release state |
+| Current version | **2.1.0** (versionCode **24**) — see §7 for the release state |
 | Production Supabase project ref | `warepmhybetvjzgvpuqf` |
 | Production Supabase URL | `https://warepmhybetvjzgvpuqf.supabase.co` |
 | Firebase project | `ulife-e4b04` — **Android FCM only** (see §3.8) |
@@ -369,3 +369,13 @@ Baseline established by the previous agent. Known defects: silent alarms, unreli
 - **Default Cloud AI (`aiConfig.ts`, `AiAgentDrawer.tsx`):** Switched default browser/APK provider to `cloud` (`⚡ Gemini Cloud`) with one-time auto-upgrade for existing keyless Pollinations/Puter users and updated Gemini presets to `gemini-3.8-flash`.
 
 - **2026-12-06** — 2.0.1 (versionCode 23). Verified via full Vitest suite, TypeScript (app + edge), i18n parity, oxlint, secret scan, migration check, live Gemini 3.8 back-to-back browser E2E verification (native tool calling, coding, PDF generation).
+
+### 7.9 2.1.0 — versionCode 24 (ChatGPT/Gemini AI Studio, 10-Model Failover, In-App PDF Viewer, Theme Isolation & Native Android DeviceBridge)
+
+- **10-Model Dual-Provider Cloud Gateway (`supabase/functions/ai-chat/index.ts`):** Configured both `GEMINI_API_KEY` and `GROQ_API_KEY` server-side secrets on `warepmhybetvjzgvpuqf`; promoted `gemini-4-hydrogen` to #1 with automatic 10-model failover (`gemini-4-hydrogen` → `3.8-flash` → `3.7-flash` → `3.6-flash` → `3.5-flash` → `3.5-flash-lite` → `3.1-flash-lite` → Groq `openai/gpt-oss-120b` → `qwen/qwen3.8-27b` → `openai/gpt-oss-20b`), `preferredModel` selection, `thoughtSignature` sanitization, `<think>` stripping, and Groq 8K TPM compact retry.
+- **ChatGPT/Gemini AI Studio (`AiAgentDrawer.tsx`, `aiConversations.ts`, `AiChatMarkdown.tsx`):** Multi-conversation history sidebar (New, Search, Pin, Rename, Delete, legacy migration), expandable Full-Screen Studio mode, live Model Switcher dropdown, per-message model badges + Copy/PDF/Regenerate/Listen/Teach toolbar, Prompt Library, and Markdown tables/blockquotes.
+- **In-App PDF & Document Reader (`PdfViewerModal.tsx`, `pdfGenerator.ts`):** Renders multi-page A4 PDFs (including Markdown tables, callouts, numbered lists) natively inside the app with zoom + Visual Pages / Selectable Text toggle + Android native `FileProvider` sharing/opening.
+- **Strict Theme Isolation & Connected CS Pro (`AppShell.tsx`, `HomePage.tsx`, `ToolsPage.tsx`, `SettingsPage.tsx`, `ProgressPage.tsx`, `MobileHubPanel.tsx`):** Removed CS/Developer tools, `DeveloperPatchCard`, Courses/Automations hero buttons, and `Ctrl K` from the Dream (Girls) theme; upgraded CS Pro with a Connected Command Dock, 1-click automation runner, Progress PDF export, and Mobile Hub tab.
+- **Native Android Mobile Bridge (`DeviceBridgePlugin.java`, `MainActivity.java`, `AndroidManifest.xml`, `deviceBridge.ts`, 70 AI Tools):** Added native Android Capacitor plugin for Contacts search (`READ_CONTACTS`), Phone dialing/calling (`CALL_PHONE`), SMS, WhatsApp, Email/Gmail launch & compose, native Clock alarms, app launching, real `StatFs`/Battery telemetry, safe own-app cache clearing, system storage settings, and native PDF FileProvider viewer.
+
+- **2026-12-06** — 2.1.0 (versionCode 24). Verified via full Vitest suite, TypeScript (app + edge), i18n parity, oxlint, secret scan, migration check, live Desktop + Mobile browser QA across both Dream & CS Pro themes, and signed Android Release APK compilation.

@@ -231,7 +231,7 @@ export function SettingsPage() {
 
           <AiSettingsCard />
 
-          <DeveloperPatchCard />
+          {workspace === 'cs' && <DeveloperPatchCard />}
 
           <AuthPanel />
 

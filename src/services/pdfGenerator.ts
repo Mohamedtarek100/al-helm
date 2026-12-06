@@ -9,6 +9,8 @@
  *   in desktop browsers, AND inside Android Capacitor WebView (plus native Mobile Share!).
  */
 
+import { openPdfOnAndroidNative } from './deviceBridge'
+
 export interface AiGeneratedArtifact {
   id: string
   filename: string
@@ -19,8 +21,12 @@ export interface AiGeneratedArtifact {
   previewText: string
   /** Kept in-memory for instant Download / Share / Print inside the session. */
   blobUrl?: string
-  /** Optional raw Markdown/text source so PDFs can also be opened in Vector Print view. */
+  /** Optional raw Markdown/text source so PDFs can also be opened in Vector Print / Selectable view. */
   sourceMarkdown?: string
+  /** Rendered A4 page data URLs so the In-App PDF Reader displays crisp pages inside Web & Android WebView. */
+  previewPages?: string[]
+  /** Total page count for PDFs. */
+  pageCount?: number
 }
 
 const artifactBlobs = new Map<string, { blob: Blob; artifact: AiGeneratedArtifact }>()
@@ -221,9 +227,38 @@ function buildMinimalTextPdf(title: string, body: string): Uint8Array {
 }
 
 interface ParsedBlock {
-  kind: 'h1' | 'h2' | 'h3' | 'bullet' | 'code' | 'paragraph' | 'divider'
+  kind: 'h1' | 'h2' | 'h3' | 'bullet' | 'numbered' | 'quote' | 'table' | 'code' | 'paragraph' | 'divider'
   text: string
   lang?: string
+  num?: string
+  rows?: string[][]
+}
+
+function splitPdfTableRow(line: string): string[] {
+  const inner = line.trim().replace(/^\|/, '').replace(/\|$/, '')
+  const cells: string[] = []
+  let current = ''
+  let parenDepth = 0
+  let inCode = false
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]
+    if (ch === '\\' && inner[i + 1] === '|') {
+      current += '|'
+      i += 1
+      continue
+    }
+    if (ch === '`') inCode = !inCode
+    else if (!inCode && (ch === '(' || ch === '[')) parenDepth += 1
+    else if (!inCode && (ch === ')' || ch === ']')) parenDepth = Math.max(0, parenDepth - 1)
+    if (ch === '|' && !inCode && parenDepth === 0) {
+      cells.push(current.trim().replace(/\*\*/g, '').replace(/\\\(|\\\)/g, ''))
+      current = ''
+      continue
+    }
+    current += ch
+  }
+  cells.push(current.trim().replace(/\*\*/g, '').replace(/\\\(|\\\)/g, ''))
+  return cells
 }
 
 function parseMarkdownBlocks(markdown: string): ParsedBlock[] {
@@ -232,8 +267,10 @@ function parseMarkdownBlocks(markdown: string): ParsedBlock[] {
   let inCode = false
   let codeLang = ''
   let codeBuf: string[] = []
+  let i = 0
 
-  for (const raw of lines) {
+  while (i < lines.length) {
+    const raw = lines[i]
     const trimmed = raw.trim()
     if (trimmed.startsWith('```')) {
       if (inCode) {
@@ -245,13 +282,36 @@ function parseMarkdownBlocks(markdown: string): ParsedBlock[] {
         inCode = true
         codeLang = trimmed.slice(3).trim()
       }
+      i += 1
       continue
     }
     if (inCode) {
       codeBuf.push(raw)
+      i += 1
       continue
     }
-    if (!trimmed) continue
+    if (!trimmed) {
+      i += 1
+      continue
+    }
+
+    // Markdown table block (`| a | b |`) — ignores `|` inside `O(|V|)` or inline code
+    if (trimmed.startsWith('|') && trimmed.endsWith('|') && splitPdfTableRow(trimmed).length >= 2) {
+      const rows: string[][] = []
+      while (i < lines.length) {
+        const t = lines[i].trim()
+        if (!t.startsWith('|') || !t.endsWith('|')) break
+        const cells = splitPdfTableRow(t)
+        const isSeparator = cells.every((c) => /^:?-{2,}:?$/.test(c))
+        if (!isSeparator) rows.push(cells)
+        i += 1
+      }
+      if (rows.length > 0) {
+        blocks.push({ kind: 'table', text: '', rows })
+      }
+      continue
+    }
+
     if (/^[-*_]{3,}$/.test(trimmed)) {
       blocks.push({ kind: 'divider', text: '' })
     } else if (trimmed.startsWith('### ')) {
@@ -260,11 +320,17 @@ function parseMarkdownBlocks(markdown: string): ParsedBlock[] {
       blocks.push({ kind: 'h2', text: trimmed.slice(3).replace(/\*\*/g, '') })
     } else if (trimmed.startsWith('# ')) {
       blocks.push({ kind: 'h1', text: trimmed.slice(2).replace(/\*\*/g, '') })
+    } else if (trimmed.startsWith('> ')) {
+      blocks.push({ kind: 'quote', text: trimmed.slice(2).replace(/\*\*/g, '') })
+    } else if (/^\d+[.)]\s+/.test(trimmed)) {
+      const m = /^(\d+)[.)]\s+(.+)$/.exec(trimmed)
+      blocks.push({ kind: 'numbered', num: m ? m[1] : '1', text: (m ? m[2] : trimmed).replace(/\*\*/g, '') })
     } else if (/^[-*•]\s+/.test(trimmed)) {
       blocks.push({ kind: 'bullet', text: trimmed.replace(/^[-*•]\s+/, '').replace(/\*\*/g, '') })
     } else {
       blocks.push({ kind: 'paragraph', text: trimmed.replace(/\*\*/g, '') })
     }
+    i += 1
   }
   if (inCode && codeBuf.length > 0) {
     blocks.push({ kind: 'code', text: codeBuf.join('\n'), lang: codeLang })
@@ -290,7 +356,7 @@ function wrapCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth: n
   return lines
 }
 
-function renderDocumentToCanvasPages(title: string, subtitle: string, markdown: string): Array<{ jpegBytes: Uint8Array; width: number; height: number }> | null {
+function renderDocumentToCanvasPages(title: string, subtitle: string, markdown: string): Array<{ jpegBytes: Uint8Array; dataUrl: string; width: number; height: number }> | null {
   if (typeof document === 'undefined') return null
   const testCanvas = document.createElement('canvas')
   let testCtx: CanvasRenderingContext2D | null = null
@@ -456,6 +522,91 @@ function renderDocumentToCanvasPages(title: string, subtitle: string, markdown: 
       continue
     }
 
+    if (block.kind === 'quote') {
+      ctx.font = `500 23px ${fontFamily}`
+      const lines = wrapCanvasText(ctx, block.text, maxTextW - 52)
+      const lineH = 36
+      const boxH = lines.length * lineH + 28
+      ensureSpace(boxH + 16)
+      ctx.fillStyle = '#eff6ff'
+      ctx.fillRect(marginX, y - 16, maxTextW, boxH)
+      ctx.fillStyle = '#2563eb'
+      ctx.fillRect(blockRtl ? W - marginX - 6 : marginX, y - 16, 6, boxH)
+      ctx.fillStyle = '#1e3a8a'
+      let qy = y + 14
+      for (const line of lines) {
+        ctx.fillText(line, blockRtl ? xAnchor - 24 : xAnchor + 24, qy)
+        qy += lineH
+      }
+      y = y - 16 + boxH + 18
+      continue
+    }
+
+    if (block.kind === 'table' && block.rows && block.rows.length > 0) {
+      const colCount = Math.max(...block.rows.map((r) => r.length), 1)
+      const colW = maxTextW / colCount
+      const cellPad = 12
+      const cellLineH = 26
+      for (let rIdx = 0; rIdx < block.rows.length; rIdx += 1) {
+        const row = block.rows[rIdx]
+        const isHeader = rIdx === 0
+        ctx.font = isHeader ? `700 19px ${fontFamily}` : `400 18px ${fontFamily}`
+        const wrappedCells = Array.from({ length: colCount }, (_, c) =>
+          wrapCanvasText(ctx, row[c] ?? '', Math.max(40, colW - cellPad * 2)).slice(0, 4),
+        )
+        const maxLines = Math.max(1, ...wrappedCells.map((lines) => lines.length))
+        const rowH = Math.max(42, maxLines * cellLineH + 18)
+        ensureSpace(rowH + 10)
+
+        ctx.fillStyle = isHeader ? '#0f172a' : rIdx % 2 === 1 ? '#f8fafc' : '#ffffff'
+        ctx.fillRect(marginX, y - 14, maxTextW, rowH)
+        ctx.strokeStyle = '#cbd5e1'
+        ctx.lineWidth = 1
+        ctx.strokeRect(marginX, y - 14, maxTextW, rowH)
+
+        ctx.fillStyle = isHeader ? '#ffffff' : '#1e293b'
+        for (let c = 0; c < colCount; c += 1) {
+          const colVisualIdx = isRtl ? (colCount - 1 - c) : c
+          const cellX = marginX + colVisualIdx * colW
+          if (c > 0) {
+            ctx.beginPath()
+            ctx.moveTo(marginX + c * colW, y - 14)
+            ctx.lineTo(marginX + c * colW, y - 14 + rowH)
+            ctx.stroke()
+          }
+          ctx.save()
+          ctx.beginPath()
+          ctx.rect(cellX + 4, y - 14, Math.max(10, colW - 8), rowH)
+          ctx.clip()
+          ctx.direction = isRtl ? 'rtl' : 'ltr'
+          ctx.textAlign = isRtl ? 'right' : 'left'
+          let ly = y + 12
+          for (const line of wrappedCells[c]) {
+            ctx.fillText(line, isRtl ? cellX + colW - cellPad : cellX + cellPad, ly)
+            ly += cellLineH
+          }
+          ctx.restore()
+        }
+        y += rowH
+      }
+      y += 18
+      continue
+    }
+
+    if (block.kind === 'numbered') {
+      ctx.font = `400 24px ${fontFamily}`
+      const lines = wrapCanvasText(ctx, `${block.num || '1'}. ${block.text}`, maxTextW - 18)
+      const lineH = 38
+      ensureSpace(lines.length * lineH + 10)
+      ctx.fillStyle = '#0f172a'
+      for (const line of lines) {
+        ctx.fillText(line, blockRtl ? xAnchor - 12 : xAnchor + 12, y)
+        y += lineH
+      }
+      y += 6
+      continue
+    }
+
     if (block.kind === 'bullet') {
       ctx.font = `400 24px ${fontFamily}`
       const lines = wrapCanvasText(ctx, `• ${block.text}`, maxTextW - 18)
@@ -485,7 +636,7 @@ function renderDocumentToCanvasPages(title: string, subtitle: string, markdown: 
 
   // Add page numbers & footer to every page
   const total = pages.length
-  const jpegPages: Array<{ jpegBytes: Uint8Array; width: number; height: number }> = []
+  const jpegPages: Array<{ jpegBytes: Uint8Array; dataUrl: string; width: number; height: number }> = []
   pages.forEach((pg, i) => {
     const pctx = pg.getContext('2d')
     if (pctx) {
@@ -500,22 +651,22 @@ function renderDocumentToCanvasPages(title: string, subtitle: string, markdown: 
       pctx.fillStyle = '#64748b'
       pctx.font = `500 18px ${fontFamily}`
       pctx.textAlign = 'left'
-      pctx.fillText('Generated by 4uLife Super AI', marginX, H - 40)
+      pctx.fillText('Generated by 4uLife AI Studio', marginX, H - 40)
       pctx.textAlign = 'right'
       pctx.fillText(`${i + 1} / ${total}`, W - marginX, H - 40)
     }
     const dataUrl = pg.toDataURL('image/jpeg', 0.9)
     const base64 = dataUrl.split(',')[1]
     if (!base64) return
-    jpegPages.push({ jpegBytes: base64ToUint8Array(base64), width: W, height: H })
+    jpegPages.push({ jpegBytes: base64ToUint8Array(base64), dataUrl, width: W, height: H })
   })
 
   return jpegPages.length > 0 ? jpegPages : null
 }
 
 /**
- * Generates a real downloadable `.pdf` file (Arabic RTL + English + Code supported)
- * and registers it in the in-memory artifact store.
+ * Generates a real downloadable `.pdf` file (Arabic RTL + English + Tables + Code supported)
+ * and registers it in the in-memory artifact store with high-DPI preview pages for the In-App PDF Reader.
  */
 export function generatePdfArtifact(options: {
   title: string
@@ -547,6 +698,8 @@ export function generatePdfArtifact(options: {
     previewText: content.slice(0, 180),
     blobUrl,
     sourceMarkdown: `# ${title}\n${subtitle ? `_${subtitle}_\n\n` : '\n'}${content}`,
+    previewPages: canvasPages ? canvasPages.map((p) => p.dataUrl) : undefined,
+    pageCount: canvasPages ? canvasPages.length : 1,
   }
   artifactBlobs.set(id, { blob, artifact })
   return artifact
@@ -613,9 +766,13 @@ export function downloadArtifact(artifact: AiGeneratedArtifact): boolean {
   return true
 }
 
-/** Uses native Mobile/Android Share Sheet when supported, falling back to direct download. */
-export async function shareOrDownloadArtifact(artifact: AiGeneratedArtifact): Promise<'shared' | 'downloaded' | 'failed'> {
+/** Uses Android native FileProvider Share/Viewer when on APK, Web Share API on mobile web, or direct download. */
+export async function shareOrDownloadArtifact(artifact: AiGeneratedArtifact, openExternally = false): Promise<'shared' | 'downloaded' | 'failed'> {
   const stored = artifactBlobs.get(artifact.id)
+  if (stored && artifact.kind === 'pdf') {
+    const handledNatively = await openPdfOnAndroidNative(stored.blob, artifact.filename, !openExternally)
+    if (handledNatively) return 'shared'
+  }
   if (stored && typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof File !== 'undefined') {
     try {
       const file = new File([stored.blob], artifact.filename, { type: artifact.mimeType })
