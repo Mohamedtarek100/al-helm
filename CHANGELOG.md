@@ -5,6 +5,16 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
+## 2.2.0 — versionCode 26
+
+### Omniscient AI Studio Across Both Themes (88 Tools), Live Web Search + Sources, Real Python Cloud Execution, Interactive Charts, Libraries Vault & Real Android Hardware Controls
+- **Flagship Dual-Theme AI Studio Overhaul (`AiAgentDrawer.tsx`, `AiChatMarkdown.tsx`, `icons.tsx`):** Completely redesigned ChatGPT/Claude/Gemini-grade UI with **25 crisp custom SVG icons** (zero ugly emojis!), bespoke luxury glass styling for **BOTH Dream (Girls) & CS Pro themes**, centered reading layout in expanded mode, live **Search & Tool Activity Timeline**, clickable **Citations/Sources Cards**, inline clickable URLs, and a **3-Tab Studio Library** (`Prompts`, `Generated PDFs`, `Saved Links`).
+- **Live Web Search, URL Deep-Reading & Real Python Cloud Execution (`supabase/functions/ai-chat` + `aiCloudActions.ts`):** Added `Web Search` toggle mode backed by a multi-engine live search (`Wikipedia EN/AR`, `Stack Overflow`, `GitHub`, `Hacker News`, `DuckDuckGo` + Gemini `url_context` deep reading), clickable web links, and real server-side **Python Execution (`Run Python` button & `run_code` tool)** via Gemini `code_execution` with a live dark terminal output card alongside interactive JS/HTML/SVG sandbox & inline **SVG Charts (` ```chart `)**.
+- **Omniscient Full-App Awareness & Analytics Reports (`aiTools.ts`, `AppShell.tsx`, `ProgressPage.tsx`, `HomePage.tsx`):** AI now tracks the active route and has full visibility across every app collection via `get_full_snapshot`, `search_app`, and `generate_report` (instant comprehensive stats, charts, & PDF reports), wired into **Home**, **Progress (`AI Insights`)**, **Topbar**, and **FAB** in **both themes**.
+- **Real Native Android Mobile & Hardware Control (`DeviceBridgePlugin.java`, `AndroidManifest.xml`, `deviceBridge.ts`, `MobileHubPanel.tsx` — 88 Total AI Tools!):** Added real native **Flashlight/Torch (`CameraManager`)**, **System Volume (`AudioManager`)**, **Haptic Vibration (`Vibrator`)**, **Native Countdown Timer (`AlarmClock`)**, **Calendar Event Creator (`CalendarContract`)**, **Installed App Discovery & Launching (`list_installed_apps` + `launch_app` with Android 11+ `<queries>`)**, **Open URL**, **Native Share Sheet**, and **Clipboard Copy** — accessible via AI commands AND the upgraded **Mobile Hub** in Tools for **both themes** (while CS-only developer tools remain strictly isolated to CS Pro).
+
+---
+
 ## 2.1.1 — OTA & Cloud AI 14-Model Expansion (33,000+ Free RPD!)
 
 ### Added Gemma 4 31B & 26B (28,800 RPD!), Gemini 3 Flash, Gemini 3.1 Flash Lite & Groq ALLaM 2

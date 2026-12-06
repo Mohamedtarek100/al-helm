@@ -35,6 +35,11 @@ export interface DeviceStatusSnapshot {
   online: boolean
 }
 
+export interface InstalledAppInfo {
+  name: string
+  packageName: string
+}
+
 interface DeviceBridgeNative {
   checkMobilePermissions(): Promise<{ contacts: string; phone: string }>
   requestMobilePermissions(opts: { permission: 'contacts' | 'phone' | 'all' }): Promise<{ contacts: string; phone: string }>
@@ -45,6 +50,16 @@ interface DeviceBridgeNative {
   openEmailApp(): Promise<{ ok: boolean }>
   composeEmail(opts: { to?: string; subject?: string; body?: string }): Promise<{ ok: boolean }>
   setNativeAlarm(opts: { hour: number; minute: number; message?: string }): Promise<{ ok: boolean }>
+  setNativeTimer(opts: { seconds: number; message?: string }): Promise<{ ok: boolean; seconds: number }>
+  toggleFlashlight(opts: { enabled?: boolean }): Promise<{ ok: boolean; enabled: boolean }>
+  setVolume(opts: { stream?: string; levelPercent: number }): Promise<{ ok: boolean; stream: string; levelPercent: number }>
+  vibrateDevice(opts: { durationMs?: number }): Promise<{ ok: boolean; durationMs: number }>
+  addCalendarEvent(opts: { title: string; description?: string; location?: string; startTimeMs?: number; endTimeMs?: number }): Promise<{ ok: boolean; title: string }>
+  listInstalledApps(opts: { query?: string }): Promise<{ ok: boolean; apps: InstalledAppInfo[] }>
+  launchApp(opts: { query: string }): Promise<{ ok: boolean; name?: string; packageName?: string; error?: string }>
+  openUrl(opts: { url: string }): Promise<{ ok: boolean; url: string }>
+  shareText(opts: { title?: string; text: string }): Promise<{ ok: boolean }>
+  copyToClipboard(opts: { text: string }): Promise<{ ok: boolean }>
   openMobileApp(opts: { app: string; query?: string }): Promise<{ ok: boolean; app: string }>
   openDeviceSettings(opts: { section: string }): Promise<{ ok: boolean; section: string }>
   getDeviceStatus(): Promise<Omit<DeviceStatusSnapshot, 'online'>>
@@ -225,12 +240,129 @@ export async function openMobileApp(app: string, query = ''): Promise<{ ok: bool
   return { ok: true, app: norm }
 }
 
-export async function openDeviceSettingsScreen(section: 'storage' | 'notifications' | 'app' | 'wifi' | 'battery' | 'general' = 'general'): Promise<{ ok: boolean; native: boolean }> {
+export async function openDeviceSettingsScreen(
+  section: 'storage' | 'notifications' | 'app' | 'wifi' | 'bluetooth' | 'display' | 'battery' | 'general' = 'general',
+): Promise<{ ok: boolean; native: boolean }> {
   if (isAndroidNative()) {
     await NativeBridge.openDeviceSettings({ section })
     return { ok: true, native: true }
   }
   return { ok: false, native: false }
+}
+
+export async function toggleDeviceFlashlight(enabled?: boolean): Promise<{ ok: boolean; enabled?: boolean; native: boolean }> {
+  if (isAndroidNative()) {
+    const res = await NativeBridge.toggleFlashlight(enabled === undefined ? {} : { enabled })
+    return { ok: Boolean(res.ok), enabled: res.enabled, native: true }
+  }
+  return { ok: false, native: false }
+}
+
+export async function setDeviceVolume(
+  stream: 'media' | 'ring' | 'alarm' | 'notification' | 'call',
+  levelPercent: number,
+): Promise<{ ok: boolean; levelPercent: number; native: boolean }> {
+  const clamped = Math.max(0, Math.min(100, Math.round(levelPercent)))
+  if (isAndroidNative()) {
+    const res = await NativeBridge.setVolume({ stream, levelPercent: clamped })
+    return { ok: Boolean(res.ok), levelPercent: res.levelPercent, native: true }
+  }
+  return { ok: false, levelPercent: clamped, native: false }
+}
+
+export async function vibrateDevice(durationMs = 250): Promise<{ ok: boolean; native: boolean }> {
+  if (isAndroidNative()) {
+    await NativeBridge.vibrateDevice({ durationMs })
+    return { ok: true, native: true }
+  }
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    navigator.vibrate(durationMs)
+    return { ok: true, native: false }
+  }
+  return { ok: false, native: false }
+}
+
+export async function setNativeCountdownTimer(seconds: number, message = '4uLife Timer'): Promise<{ ok: boolean; native: boolean }> {
+  const sec = Math.max(1, Math.round(seconds))
+  if (isAndroidNative()) {
+    await NativeBridge.setNativeTimer({ seconds: sec, message })
+    return { ok: true, native: true }
+  }
+  return { ok: false, native: false }
+}
+
+export async function addDeviceCalendarEvent(opts: {
+  title: string
+  description?: string
+  location?: string
+  startTimeMs?: number
+  endTimeMs?: number
+}): Promise<{ ok: boolean; native: boolean }> {
+  if (isAndroidNative()) {
+    await NativeBridge.addCalendarEvent(opts)
+    return { ok: true, native: true }
+  }
+  const start = opts.startTimeMs ? new Date(opts.startTimeMs) : new Date(Date.now() + 3600_000)
+  const end = opts.endTimeMs ? new Date(opts.endTimeMs) : new Date(start.getTime() + 3600_000)
+  const fmt = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
+  const url = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(opts.title)}&dates=${fmt(start)}/${fmt(end)}&details=${encodeURIComponent(opts.description ?? '')}&location=${encodeURIComponent(opts.location ?? '')}`
+  openWebHref(url, true)
+  return { ok: true, native: false }
+}
+
+export async function listDeviceInstalledApps(query = ''): Promise<{ ok: boolean; apps: InstalledAppInfo[]; native: boolean }> {
+  if (isAndroidNative()) {
+    const res = await NativeBridge.listInstalledApps({ query })
+    return { ok: Boolean(res.ok), apps: Array.isArray(res.apps) ? res.apps : [], native: true }
+  }
+  return { ok: false, apps: [], native: false }
+}
+
+export async function launchDeviceApp(query: string): Promise<{ ok: boolean; name?: string; packageName?: string; native: boolean }> {
+  if (isAndroidNative()) {
+    const res = await NativeBridge.launchApp({ query })
+    return { ok: Boolean(res.ok), name: res.name, packageName: res.packageName, native: true }
+  }
+  await openMobileApp(query)
+  return { ok: true, name: query, native: false }
+}
+
+export async function openExternalUrl(url: string): Promise<{ ok: boolean }> {
+  if (isAndroidNative()) {
+    await NativeBridge.openUrl({ url })
+    return { ok: true }
+  }
+  openWebHref(url, true)
+  return { ok: true }
+}
+
+export async function shareDeviceText(title: string, text: string): Promise<{ ok: boolean }> {
+  if (isAndroidNative()) {
+    await NativeBridge.shareText({ title, text })
+    return { ok: true }
+  }
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title, text })
+      return { ok: true }
+    } catch { /* fallback to clipboard */ }
+  }
+  await copyDeviceClipboard(text)
+  return { ok: true }
+}
+
+export async function copyDeviceClipboard(text: string): Promise<{ ok: boolean }> {
+  if (isAndroidNative()) {
+    await NativeBridge.copyToClipboard({ text })
+    return { ok: true }
+  }
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      await navigator.clipboard.writeText(text)
+      return { ok: true }
+    }
+  } catch { /* ignore */ }
+  return { ok: false }
 }
 
 export async function getDeviceStatusSnapshot(): Promise<DeviceStatusSnapshot> {

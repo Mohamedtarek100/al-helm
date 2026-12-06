@@ -441,3 +441,190 @@ export const SaveIcon = (p: IconProps) => (
     <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" /><path d="M17 21v-8H7v8M7 3v5h8" />
   </svg>
 )
+
+
+/* ---- v2.2.0 Pro AI Studio & Mobile Hardware SVG Icons ---- */
+
+export const BotSparkIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M12 2.8 14.1 8.8 20.2 11 14.1 13.2 12 19.2 9.9 13.2 3.8 11 9.9 8.8Z" fill="currentColor" fillOpacity="0.16" />
+    <path d="M18.5 3.5v3M17 5h3" />
+    <circle cx="6" cy="18.2" r="1.2" fill="currentColor" stroke="none" />
+  </Svg>
+)
+
+export const SendArrowIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M12 19V5" />
+    <path d="m6.5 10.5 5.5-5.5 5.5 5.5" />
+  </Svg>
+)
+
+export const PaperclipIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="m21.4 11.1-9.2 9.2a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.4" />
+  </Svg>
+)
+
+export const MicIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5.5 11a6.5 6.5 0 0 0 13 0" />
+    <path d="M12 17.5V21M9 21h6" />
+  </Svg>
+)
+
+export const GlobeIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="8.8" />
+    <path d="M3.4 12h17.2" />
+    <path d="M12 3.2a13.5 13.5 0 0 1 3.6 8.8 13.5 13.5 0 0 1-3.6 8.8 13.5 13.5 0 0 1-3.6-8.8A13.5 13.5 0 0 1 12 3.2Z" />
+  </Svg>
+)
+
+export const ExternalLinkIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M14 4h6v6" />
+    <path d="M10 14 20 4" />
+    <path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" />
+  </Svg>
+)
+
+export const TerminalIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+    <path d="m7.5 10 2.6 2.5-2.6 2.5" />
+    <path d="M12.5 15h4" />
+  </Svg>
+)
+
+export const FileDocIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5Z" />
+    <path d="M14 3.5V8.5h5" />
+    <path d="M9 13h6M9 16.5h4" />
+  </Svg>
+)
+
+export const LibraryIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 19.5V5a1.5 1.5 0 0 1 1.5-1.5H9A1.5 1.5 0 0 1 10.5 5v14.5" />
+    <path d="M10.5 19.5V7a1.5 1.5 0 0 1 1.5-1.5h2.5A1.5 1.5 0 0 1 16 7v12.5" />
+    <path d="m16 8.5 3.6-1 2.2 12-3.6 1Z" />
+    <path d="M3 19.5h18" />
+  </Svg>
+)
+
+export const BrainIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M9.5 4.5a3 3 0 0 0-5.4 1.8 3 3 0 0 0-1.1 5.3 3 3 0 0 0 1.4 5.4 3 3 0 0 0 5.1 1.5V4.5Z" />
+    <path d="M14.5 4.5a3 3 0 0 1 5.4 1.8 3 3 0 0 1 1.1 5.3 3 3 0 0 1-1.4 5.4 3 3 0 0 1-5.1 1.5V4.5Z" />
+    <path d="M9.5 9h5M9.5 14.5h5" />
+  </Svg>
+)
+
+export const MaximizeIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+  </Svg>
+)
+
+export const MinimizeIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 14h6v6M20 10h-6V4M14 10l6-6M10 14l-6 6" />
+  </Svg>
+)
+
+export const CopyIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5 15H4a1.5 1.5 0 0 1-1.5-1.5V4A1.5 1.5 0 0 1 4 2.5h9.5A1.5 1.5 0 0 1 15 4v1" />
+  </Svg>
+)
+
+export const RefreshIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M20 6v5h-5" />
+    <path d="M4 18v-5h5" />
+    <path d="M5.6 9A7.5 7.5 0 0 1 18.8 7.5L20 11M18.4 15A7.5 7.5 0 0 1 5.2 16.5L4 13" />
+  </Svg>
+)
+
+export const VolumeIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M11 5.5 6.5 9H3.5v6h3L11 18.5Z" />
+    <path d="M15.2 9.2a4.2 4.2 0 0 1 0 5.6" />
+    <path d="M18.2 6.8a7.8 7.8 0 0 1 0 10.4" />
+  </Svg>
+)
+
+export const SmartphoneIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="6.5" y="2.8" width="11" height="18.4" rx="2.4" />
+    <path d="M10.5 18h3" />
+  </Svg>
+)
+
+export const FlashlightIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M18 6c0 2-2 2-2 4v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10c0-2-2-2-2-4V3h12v3Z" />
+    <path d="M6 6h12" />
+    <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" />
+  </Svg>
+)
+
+export const PhoneCallIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M20.5 16.2v2.4a1.8 1.8 0 0 1-2 1.8 17.5 17.5 0 0 1-7.6-2.7 17.2 17.2 0 0 1-5.3-5.3A17.5 17.5 0 0 1 3 4.8a1.8 1.8 0 0 1 1.8-2h2.4a1.8 1.8 0 0 1 1.8 1.5c.1.9.3 1.7.6 2.5a1.8 1.8 0 0 1-.4 1.9l-1 1a14 14 0 0 0 5.3 5.3l1-1a1.8 1.8 0 0 1 1.9-.4c.8.3 1.6.5 2.5.6a1.8 1.8 0 0 1 1.6 2Z" />
+  </Svg>
+)
+
+export const ShareIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="18" cy="5.5" r="2.5" />
+    <circle cx="6" cy="12" r="2.5" />
+    <circle cx="18" cy="18.5" r="2.5" />
+    <path d="m8.2 13.2 7.5 4.2M15.7 6.6l-7.5 4.2" />
+  </Svg>
+)
+
+export const PinIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="m14.5 4.5 5 5-3.2 3.2.8 4.3-4.6-4.6L7 17.8l-1.3-1.3 5.4-5.5L6.5 6.4l4.3.8Z" />
+  </Svg>
+)
+
+export const SidebarPanelIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+    <path d="M9.5 4.5v15" />
+  </Svg>
+)
+
+export const BarChartIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 19.5h16" />
+    <rect x="6" y="11" width="3" height="8.5" rx="1" />
+    <rect x="10.8" y="6" width="3" height="13.5" rx="1" />
+    <rect x="15.6" y="9" width="3" height="10.5" rx="1" />
+  </Svg>
+)
+
+export const ZapBoltIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M13 2.8 4.8 13h6.4L10.5 21.2 19.2 11h-6.4Z" />
+  </Svg>
+)
+
+export const CpuChipIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="7" y="7" width="10" height="10" rx="2" />
+    <path d="M9.5 3.5V7M14.5 3.5V7M9.5 17v3.5M14.5 17v3.5M3.5 9.5H7M3.5 14.5H7M17 9.5h3.5M17 14.5h3.5" />
+  </Svg>
+)
+
+export const TrashCleanIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V7" />
+  </Svg>
+)

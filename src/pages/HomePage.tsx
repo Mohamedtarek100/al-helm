@@ -4,7 +4,7 @@ import { Button } from '../components/Button'
 import { useToast } from '../components/toastContext'
 import { Card, CardHeader } from '../components/Card'
 import { EmptyState, ProgressBar } from '../components/Display'
-import { CheckIcon, CheckSquareIcon, ClockIcon, MonitorIcon, MoonIcon, PaletteIcon, PlusIcon, SparkIcon, SunIcon, TargetIcon, TimerIcon, BookIcon } from '../components/icons'
+import { BotSparkIcon, CheckIcon, CheckSquareIcon, ClockIcon, MonitorIcon, MoonIcon, PaletteIcon, PlusIcon, SparkIcon, SunIcon, TargetIcon, TimerIcon, BookIcon } from '../components/icons'
 import { WEEKDAY_SHORT, SUBJECT_COLOR_HEX, SESSION_TYPE_LABELS } from '../services/domain'
 import { computeProductivityAnalytics } from '../services/analytics'
 import { runAutomationRule } from '../services/automations'
@@ -117,7 +117,7 @@ export function HomePage() {
                 <Link to="/automations"><Button variant="secondary" leadingIcon={<SparkIcon size={17} />}>{t('automationsNav')}</Button></Link>
                 <Button
                   variant="secondary"
-                  leadingIcon={<SparkIcon size={17} />}
+                  leadingIcon={<BotSparkIcon size={17} />}
                   onClick={() => window.dispatchEvent(new CustomEvent('alhelm:open-ai'))}
                 >
                   {language === 'en' ? 'AI Studio' : 'استوديو الـ AI'}
@@ -128,6 +128,13 @@ export function HomePage() {
               <>
                 <Link to="/studio"><Button variant="secondary" leadingIcon={<PaletteIcon size={17} />}>{t('studio')}</Button></Link>
                 <Link to="/schedule"><Button variant="secondary" leadingIcon={<ClockIcon size={17} />}>{t('schedule')}</Button></Link>
+                <Button
+                  variant="secondary"
+                  leadingIcon={<BotSparkIcon size={17} />}
+                  onClick={() => window.dispatchEvent(new CustomEvent('alhelm:open-ai'))}
+                >
+                  {language === 'en' ? 'AI Studio' : 'مساعد الـ AI'}
+                </Button>
               </>
             )}
           </div>

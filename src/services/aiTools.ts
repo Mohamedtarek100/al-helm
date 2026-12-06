@@ -70,19 +70,37 @@ import { addBrainFact, addBrainQa, addBrainSkill, searchAiBrain } from './aiMemo
 import { getAdminOverview, sendAnnouncement } from './edge/admin'
 import { getAdminGateState } from './edge/adminGate'
 import {
+  addDeviceCalendarEvent,
   clearAppCacheStorage,
   composeDeviceEmail,
+  copyDeviceClipboard,
   dialPhoneNumber,
   formatBytesReadable,
   getDeviceStatusSnapshot,
+  launchDeviceApp,
+  listDeviceInstalledApps,
   openDeviceSettingsScreen,
   openEmailInbox,
+  openExternalUrl,
   openMobileApp,
   searchDeviceContacts,
   sendDeviceSms,
   sendWhatsappMessage,
+  setDeviceVolume,
+  setNativeCountdownTimer,
   setNativeSystemAlarm,
+  shareDeviceText,
+  toggleDeviceFlashlight,
+  vibrateDevice,
 } from './deviceBridge'
+import {
+  registerSessionArtifact,
+  runCloudPython,
+  runCloudReadUrl,
+  runCloudWebSearch,
+} from './aiCloudActions'
+import { describeToolCall, emitAgentProgress, getAgentUiContext } from './aiProgress'
+import { computeHabitStreak } from './csTools'
 import type { AmbientKind } from './ambientAudio'
 import type { CsAccentPreset, ReminderTone, SessionType, SubjectColorKey, TaskCategory, TaskPriority, Weekday } from '../types'
 
@@ -112,6 +130,13 @@ export interface AgentToolDef {
   }
 }
 
+export interface ToolSourceItem {
+  title: string
+  url: string
+  source?: string
+  snippet?: string
+}
+
 export interface ToolExecutionRecord {
   tool: string
   summary: string
@@ -119,6 +144,8 @@ export interface ToolExecutionRecord {
   data?: unknown
   artifact?: AiGeneratedArtifact
   sandboxHtml?: string
+  sources?: ToolSourceItem[]
+  codeOutput?: { language: string; stdout: string; ok: boolean }
 }
 
 export interface PendingToolConfirmation {
@@ -971,17 +998,205 @@ export const AI_TOOL_DEFS: AgentToolDef[] = [
   },
   {
     name: 'open_device_settings',
-    description: 'Open a specific Android system settings screen (storage, notifications, app, wifi, battery, general).',
+    description: 'Open a specific Android system settings screen (storage, notifications, app, wifi, bluetooth, display, battery, general).',
     parameters: {
       type: 'object',
       properties: {
         section: {
           type: 'string',
           description: 'Settings section to open',
-          enum: ['storage', 'notifications', 'app', 'wifi', 'battery', 'general'],
+          enum: ['storage', 'notifications', 'app', 'wifi', 'bluetooth', 'display', 'battery', 'general'],
         },
       },
       required: ['section'],
+    },
+  },
+  // ---- v2.2.0 Web Search, URL/YouTube Reader, Cloud Python Runner, Full-App Omniscience & Deep Mobile Hardware Controls (16 Tools -> 88 Total!) ----
+  {
+    name: 'web_search',
+    description: 'Search the live internet (Wikipedia EN/AR, Stack Overflow, GitHub, Hacker News, DuckDuckGo + optional deep reading) for up-to-date answers, docs, news, or libraries. Always cite returned URLs as Markdown links!',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Search query (Arabic or English)' },
+        deep: { type: 'boolean', description: 'Set true to deeply read and synthesize top URLs' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'read_url',
+    description: 'Read and analyze ANY live webpage, documentation page, article, GitHub link, or YouTube video URL.',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'Full http:// or https:// URL' },
+        question: { type: 'string', description: 'Optional specific question or summary instruction' },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'run_code',
+    description: 'Execute real code and return actual output! Supports Python (runs on live cloud Python runtime) AND JavaScript / HTML / CSS / SVG (runs in live interactive sandbox preview).',
+    parameters: {
+      type: 'object',
+      properties: {
+        language: { type: 'string', description: 'Programming language', enum: ['python', 'javascript', 'html', 'svg'] },
+        code: { type: 'string', description: 'Source code to execute' },
+      },
+      required: ['language', 'code'],
+    },
+  },
+  {
+    name: 'get_full_snapshot',
+    description: 'Read complete detailed app data across ALL sections (tasks, subjects, schedule, focus, courses, automations, exams, habits, flashcards, notes, coding, budget, journal, goals, artworks, challenges, letters, alarms, notifications) for comprehensive reports, audits & deep understanding.',
+    parameters: {
+      type: 'object',
+      properties: {
+        section: {
+          type: 'string',
+          description: 'Specific section or "all"',
+          enum: ['all', 'tasks', 'courses', 'focus', 'schedule', 'exams', 'habits', 'notes', 'budget', 'journal', 'goals', 'artworks', 'automations', 'coding', 'flashcards'],
+        },
+      },
+    },
+  },
+  {
+    name: 'search_app',
+    description: 'Full-text search across EVERY section of the user’s 4uLife data (tasks, notes, courses, lessons, journal, goals, exams, subjects, flashcards, expenses, coding problems, automations, alarms, letters).',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Keyword to search across the entire app' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'generate_report',
+    description: 'Build a comprehensive statistics & productivity report (daily, weekly, monthly, or full) covering tasks, focus hours, streaks, habits, courses, budget, subjects & deadlines — optionally also generating a downloadable In-App PDF!',
+    parameters: {
+      type: 'object',
+      properties: {
+        period: { type: 'string', description: 'Report horizon', enum: ['daily', 'weekly', 'monthly', 'full'] },
+        exportPdf: { type: 'boolean', description: 'Set true to also generate a formatted A4 PDF artifact viewable in-app' },
+      },
+    },
+  },
+  {
+    name: 'toggle_flashlight',
+    description: 'Turn the Android phone camera flashlight / torch ON or OFF.',
+    parameters: {
+      type: 'object',
+      properties: {
+        enabled: { type: 'boolean', description: 'true to turn flashlight ON, false for OFF (omit to toggle)' },
+      },
+    },
+  },
+  {
+    name: 'set_volume',
+    description: 'Set Android phone volume level (0..100%) for media, ring, alarm, notification, or call.',
+    parameters: {
+      type: 'object',
+      properties: {
+        stream: { type: 'string', description: 'Audio stream', enum: ['media', 'ring', 'alarm', 'notification', 'call'] },
+        levelPercent: { type: 'number', description: 'Volume percentage from 0 (mute) to 100 (max)' },
+      },
+      required: ['levelPercent'],
+    },
+  },
+  {
+    name: 'vibrate_device',
+    description: 'Vibrate the user’s phone for haptic feedback or attention.',
+    parameters: {
+      type: 'object',
+      properties: {
+        durationMs: { type: 'number', description: 'Duration in milliseconds (50..2000)' },
+      },
+    },
+  },
+  {
+    name: 'set_timer',
+    description: 'Start a real native Android system countdown timer in the Clock app.',
+    parameters: {
+      type: 'object',
+      properties: {
+        seconds: { type: 'number', description: 'Timer duration in seconds' },
+        message: { type: 'string', description: 'Timer label' },
+      },
+      required: ['seconds'],
+    },
+  },
+  {
+    name: 'add_calendar_event',
+    description: 'Add a real event into the user’s phone Calendar app (or Google Calendar on web).',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Event title' },
+        date: { type: 'string', description: 'YYYY-MM-DD date' },
+        startTime: { type: 'string', description: 'HH:mm 24h start time' },
+        durationMinutes: { type: 'number', description: 'Duration in minutes (default 60)' },
+        location: { type: 'string', description: 'Optional location' },
+        description: { type: 'string', description: 'Optional notes' },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'list_installed_apps',
+    description: 'List installed launchable apps on the user’s Android phone (optionally filtered by name).',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional app name filter' },
+      },
+    },
+  },
+  {
+    name: 'launch_app',
+    description: 'Launch ANY installed app on the user’s Android phone by name or package (e.g. Telegram, Instagram, Spotify, Notion, Calculator, Camera, WhatsApp, Gmail).',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'App display name or package name' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'open_url',
+    description: 'Open any https:// link directly in the user’s browser or native Android app.',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'Full http:// or https:// URL' },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'share_text',
+    description: 'Open the native Android / browser Share Sheet with text ready to share to any app.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Share title' },
+        text: { type: 'string', description: 'Text content to share' },
+      },
+      required: ['text'],
+    },
+  },
+  {
+    name: 'copy_to_clipboard',
+    description: 'Copy text, code, or a summary directly to the device clipboard.',
+    parameters: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'Text to copy' },
+      },
+      required: ['text'],
     },
   },
 ]
@@ -1007,9 +1222,15 @@ export function buildCompactContext(): string {
   const focus = getFocusSnapshot()
   const isAdmin = getAdminGateState().state === 'authorized'
   const analytics = computeProductivityAnalytics(s, today)
+  const ui = getAgentUiContext()
+  const courses = (s.settings.courses ?? []).slice(0, 6).map((c) => {
+    const done = c.lessons.filter((l) => l.completed).length
+    return { title: c.title, progress: `${done}/${c.lessons.length}`, status: c.status }
+  })
   return JSON.stringify({
     now: new Date().toISOString(),
     today,
+    currentRoute: ui.route,
     profile: { name: s.profile.displayName, motto: s.profile.motto },
     settings: {
       workspaceTheme: s.settings.workspaceTheme ?? 'dream',
@@ -1020,16 +1241,21 @@ export function buildCompactContext(): string {
     },
     telemetry: {
       executionScore: analytics.executionScore,
+      focusTodayMinutes: analytics.focus.todayMinutes,
       focusLast7Minutes: analytics.focus.last7Minutes,
+      focusTotalMinutes: analytics.focus.totalMinutes,
       streakDays: analytics.focus.streakDays,
       completionRate: analytics.tasks.completionRate,
       overdueTasks: analytics.tasks.overdue,
       peakWindow: analytics.peakWindow,
       dueFlashcards: analytics.flashcards.dueToday,
       budgetUsedPercent: analytics.budget.budgetUsedPercent,
+      monthlyExpense: analytics.budget.totalExpense,
+      monthlyIncome: analytics.budget.totalIncome,
     },
     counts: {
       openTasks: openTasks.length,
+      completedTasks: s.tasks.length - openTasks.length,
       todayTasks: todayTasks.length,
       subjects: s.subjects.length,
       sessions: s.sessions.length,
@@ -1042,9 +1268,15 @@ export function buildCompactContext(): string {
       courses: (s.settings.courses ?? []).length,
       automations: (s.settings.automations ?? []).length,
       codingProblems: (s.settings.codingProblems ?? []).length,
-      customTones: (s.settings.customTones ?? []).length,
+      journal: s.journal.length,
+      goals: s.goals.length,
+      artworks: s.artworks.length,
+      challenges: s.challenges.length,
+      letters: s.letters.length,
       unreadNotifications: s.notifications.filter((n) => !n.read).length,
     },
+    topOpenTasks: openTasks.slice(0, 6).map((t) => ({ title: t.title, due: t.dueDate, priority: t.priority })),
+    activeCourses: courses,
     focusTimer: { running: focus.running, kind: focus.kind, remainingSeconds: focus.remaining },
     isAdmin,
   })
@@ -1069,6 +1301,49 @@ export async function executeAgentTool(
       },
     }
   }
+
+  const ar = getState().settings.language === 'ar'
+  const progressId = `prog_${name}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`
+  emitAgentProgress({
+    id: progressId,
+    kind: 'tool',
+    tool: name,
+    label: describeToolCall(name, args, ar),
+    status: 'running',
+  })
+
+  const finish = (outcome: ToolExecOutcome): ToolExecOutcome => {
+    if (outcome.status === 'done') {
+      if (outcome.record.artifact) registerSessionArtifact(outcome.record.artifact)
+      emitAgentProgress({
+        id: progressId,
+        kind: 'tool',
+        tool: name,
+        label: describeToolCall(name, args, ar),
+        detail: outcome.record.summary,
+        status: outcome.record.ok ? 'done' : 'error',
+      })
+    } else {
+      emitAgentProgress({
+        id: progressId,
+        kind: 'tool',
+        tool: name,
+        label: describeToolCall(name, args, ar),
+        status: 'done',
+      })
+    }
+    return outcome
+  }
+
+  const inner = await executeAgentToolInternal(name, args, options)
+  return finish(inner)
+}
+
+async function executeAgentToolInternal(
+  name: string,
+  args: Record<string, unknown>,
+  options: { navigate?: (path: string) => void; confirmed?: boolean } = {},
+): Promise<ToolExecOutcome> {
 
   try {
     switch (name) {
@@ -2195,9 +2470,9 @@ export async function executeAgentTool(
       }
 
       case 'open_device_settings': {
-        const section = (['storage', 'notifications', 'app', 'wifi', 'battery', 'general'].includes(String(args.section))
-          ? String(args.section)
-          : 'general') as 'storage' | 'notifications' | 'app' | 'wifi' | 'battery' | 'general'
+        const valid = ['storage', 'notifications', 'app', 'wifi', 'bluetooth', 'display', 'battery', 'general']
+        const section = (valid.includes(String(args.section)) ? String(args.section) : 'general') as
+          'storage' | 'notifications' | 'app' | 'wifi' | 'bluetooth' | 'display' | 'battery' | 'general'
         const res = await openDeviceSettingsScreen(section)
         return {
           status: 'done',
@@ -2209,6 +2484,376 @@ export async function executeAgentTool(
               : `Android system settings (${section}) are available on the Android APK app`,
             data: res,
           },
+        }
+      }
+
+      case 'web_search': {
+        const query = String(args.query ?? '').trim()
+        if (!query) throw new Error('Search query is required.')
+        const deep = args.deep !== false
+        const res = await runCloudWebSearch(query, deep)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Searched web for "${query}" (${res.count} sources)`,
+            sources: res.results.slice(0, 8).map((r) => ({
+              title: r.title,
+              url: r.url,
+              source: r.source,
+              snippet: r.snippet,
+            })),
+            data: {
+              query: res.query,
+              engines: res.engines,
+              summary: res.summary,
+              results: res.results.slice(0, 8),
+            },
+          },
+        }
+      }
+
+      case 'read_url': {
+        const url = String(args.url ?? '').trim()
+        const question = typeof args.question === 'string' ? args.question : ''
+        if (!url) throw new Error('URL is required.')
+        const res = await runCloudReadUrl(url, question)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Read ${res.title || url} (${res.method || 'web'})`,
+            sources: res.sources.map((s) => ({ title: s.title, url: s.url, source: 'URL' })),
+            data: { url: res.url, title: res.title, content: res.content.slice(0, 10_000) },
+          },
+        }
+      }
+
+      case 'run_code': {
+        const lang = String(args.language ?? 'python').toLowerCase()
+        const code = String(args.code ?? '').trim()
+        if (!code) throw new Error('Code is required.')
+        if (lang === 'python' || lang === 'py') {
+          const py = await runCloudPython(code)
+          return {
+            status: 'done',
+            record: {
+              tool: name,
+              ok: py.ok,
+              summary: py.ok ? 'Executed Python code on cloud sandbox' : `Python error (${py.outcome || 'failed'})`,
+              codeOutput: { language: 'python', stdout: py.stdout || '(no stdout)', ok: py.ok },
+              data: { language: 'python', stdout: py.stdout, outcome: py.outcome },
+            },
+          }
+        }
+        const sandboxHtml = lang === 'javascript' || lang === 'js'
+          ? `<pre id="out" style="margin:0;white-space:pre-wrap;font:13px ui-monospace,monospace"></pre><script>const out=document.getElementById('out');const log=(...a)=>{out.textContent+=a.map(x=>typeof x==='object'?JSON.stringify(x,null,2):String(x)).join(' ')+'\\n';};console.log=log;console.error=(...a)=>log('ERROR:',...a);try{${code.replace(/<\/script>/gi, '<\\/script>')}}catch(e){log('ERROR:',e.message);}</script>`
+          : code
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Executed ${lang.toUpperCase()} live sandbox preview`,
+            sandboxHtml,
+            data: { language: lang, launched: true },
+          },
+        }
+      }
+
+      case 'get_full_snapshot': {
+        const s = getState()
+        const today = todayKey()
+        const sec = String(args.section ?? 'all')
+        const analytics = computeProductivityAnalytics(s, today)
+        const allData: Record<string, unknown> = {
+          profile: s.profile,
+          route: getAgentUiContext().route,
+          workspaceTheme: s.settings.workspaceTheme ?? 'dream',
+          executionScore: analytics.executionScore,
+          tasks: s.tasks.slice(0, 40).map((t) => ({ id: t.id, title: t.title, dueDate: t.dueDate, dueTime: t.dueTime, priority: t.priority, completed: t.completed, category: t.category })),
+          subjects: s.subjects.map((sub) => ({ id: sub.id, name: sub.name, weeklyTargetMinutes: sub.weeklyTargetMinutes })),
+          schedule: s.sessions.slice(0, 30).map((ss) => ({ title: ss.title, weekday: ss.weekday, date: ss.date, startTime: ss.startTime, endTime: ss.endTime, type: ss.type })),
+          focus: analytics.focus,
+          courses: (s.settings.courses ?? []).map((c) => ({ title: c.title, platform: c.platform, status: c.status, track: c.track, lessonsDone: c.lessons.filter((l) => l.completed).length, lessonsTotal: c.lessons.length, nextLesson: c.lessons.find((l) => !l.completed)?.title ?? null })),
+          automations: (s.settings.automations ?? []).map((a) => ({ name: a.name, enabled: a.enabled, trigger: a.trigger, actionsCount: a.actions.length, runCount: a.runCount })),
+          exams: s.exams.map((ex) => ({ title: ex.title, examAt: ex.examAt, notes: ex.notes })),
+          habits: (s.settings.habits ?? []).map((h) => ({ title: h.title, doneToday: h.completedDates.includes(today), streak: computeHabitStreak(h.completedDates, today), totalDays: h.completedDates.length })),
+          notes: (s.settings.quickNotes ?? []).slice(0, 20).map((n) => ({ title: n.title, language: n.language, pinned: n.pinned, preview: n.body.slice(0, 160) })),
+          coding: (s.settings.codingProblems ?? []).slice(0, 25).map((p) => ({ title: p.title, platform: p.platform, difficulty: p.difficulty, pattern: p.pattern, solved: p.solved })),
+          budget: { ...analytics.budget, recent: (s.settings.expenses ?? []).slice(-10) },
+          flashcards: { ...analytics.flashcards, decks: Array.from(new Set((s.settings.flashcards ?? []).map((f) => f.deck))) },
+          journal: s.journal.slice(0, 15).map((j) => ({ title: j.title, date: j.date, mood: j.mood, preview: j.body.slice(0, 140) })),
+          goals: s.goals.map((g) => ({ title: g.title, targetDate: g.targetDate, completed: g.completed })),
+          artworks: s.artworks.slice(0, 15).map((a) => ({ title: a.title, date: a.date, medium: a.medium, favorite: a.favorite })),
+          challenges: s.challenges.slice(0, 15).map((c) => ({ title: c.title, track: c.track, completed: c.completed })),
+          letters: s.letters.map((l) => ({ title: l.title, openOn: l.openOn })),
+          alarms: s.settings.reminders.map((r) => ({ label: r.label, time: r.time, date: r.date, enabled: r.enabled })),
+        }
+        const selected = sec === 'all' ? allData : { [sec]: allData[sec] ?? null, executionScore: analytics.executionScore }
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Loaded full ${sec === 'all' ? 'app' : sec} snapshot`,
+            data: selected,
+          },
+        }
+      }
+
+      case 'search_app': {
+        const q = String(args.query ?? '').trim().toLowerCase()
+        if (!q) throw new Error('Search query is required.')
+        const s = getState()
+        const hits: Array<{ section: string; title: string; detail?: string }> = []
+        for (const t of s.tasks) if (t.title.toLowerCase().includes(q) || t.description.toLowerCase().includes(q)) hits.push({ section: 'tasks', title: t.title, detail: `${t.completed ? 'Done' : 'Open'} · ${t.dueDate}` })
+        for (const n of s.settings.quickNotes ?? []) if (n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q)) hits.push({ section: 'notes', title: n.title, detail: n.body.slice(0, 100) })
+        for (const c of s.settings.courses ?? []) {
+          if (c.title.toLowerCase().includes(q) || c.notes.toLowerCase().includes(q)) hits.push({ section: 'courses', title: c.title, detail: `${c.platform} · ${c.status}` })
+          for (const l of c.lessons) if (l.title.toLowerCase().includes(q)) hits.push({ section: 'course_lesson', title: `${c.title} → ${l.title}`, detail: l.completed ? 'Done' : 'Pending' })
+        }
+        for (const j of s.journal) if (j.title.toLowerCase().includes(q) || j.body.toLowerCase().includes(q)) hits.push({ section: 'journal', title: j.title, detail: j.date })
+        for (const g of s.goals) if (g.title.toLowerCase().includes(q) || g.description.toLowerCase().includes(q)) hits.push({ section: 'goals', title: g.title, detail: g.completed ? 'Completed' : g.targetDate })
+        for (const ex of s.exams) if (ex.title.toLowerCase().includes(q) || ex.notes.toLowerCase().includes(q)) hits.push({ section: 'exams', title: ex.title, detail: ex.examAt })
+        for (const sub of s.subjects) if (sub.name.toLowerCase().includes(q) || sub.notes.toLowerCase().includes(q)) hits.push({ section: 'subjects', title: sub.name })
+        for (const f of s.settings.flashcards ?? []) if (f.front.toLowerCase().includes(q) || f.back.toLowerCase().includes(q)) hits.push({ section: 'flashcards', title: f.front.slice(0, 80), detail: f.deck })
+        for (const p of s.settings.codingProblems ?? []) if (p.title.toLowerCase().includes(q) || p.pattern.toLowerCase().includes(q)) hits.push({ section: 'coding', title: p.title, detail: `${p.difficulty} · ${p.solved ? 'Solved' : 'Open'}` })
+        for (const e of s.settings.expenses ?? []) if (e.category.toLowerCase().includes(q) || e.note.toLowerCase().includes(q)) hits.push({ section: 'budget', title: `${e.category}: ${e.amount}`, detail: e.date })
+        for (const a of s.settings.automations ?? []) if (a.name.toLowerCase().includes(q)) hits.push({ section: 'automations', title: a.name, detail: a.enabled ? 'Active' : 'Paused' })
+        for (const r of s.settings.reminders) if (r.label.toLowerCase().includes(q)) hits.push({ section: 'alarms', title: r.label, detail: r.time })
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Found ${hits.length} match(es) across app for "${args.query}"`,
+            data: { query: args.query, total: hits.length, hits: hits.slice(0, 25) },
+          },
+        }
+      }
+
+      case 'generate_report': {
+        const s = getState()
+        const today = todayKey()
+        const period = String(args.period ?? 'weekly')
+        const exportPdf = Boolean(args.exportPdf)
+        const analytics = computeProductivityAnalytics(s, today)
+        const ar = s.settings.language === 'ar'
+        const courses = s.settings.courses ?? []
+        const completedLessons = courses.reduce((sum, c) => sum + c.lessons.filter((l) => l.completed).length, 0)
+        const totalLessons = courses.reduce((sum, c) => sum + c.lessons.length, 0)
+        const codingSolved = (s.settings.codingProblems ?? []).filter((p) => p.solved).length
+        const codingTotal = (s.settings.codingProblems ?? []).length
+
+        let artifact: AiGeneratedArtifact | undefined
+        if (exportPdf) {
+          const title = ar ? `تقرير وإحصائيات 4uLife (${period})` : `4uLife ${period.toUpperCase()} Executive Report`
+          const md = [
+            `## ${ar ? 'المؤشرات الرئيسية (KPIs)' : 'Key Performance Metrics'}`,
+            `| ${ar ? 'المؤشر' : 'Metric'} | ${ar ? 'القيمة' : 'Value'} |`,
+            `| --- | --- |`,
+            `| ${ar ? 'مؤشر الإنجاز الكلي' : 'Execution Score'} | ${analytics.executionScore} / 100 |`,
+            `| ${ar ? 'تركيز آخر 7 أيام' : '7-Day Focus'} | ${analytics.focus.last7Minutes} min |`,
+            `| ${ar ? 'نسبة إتمام المهام' : 'Tasks Completed'} | ${analytics.tasks.completionRate}% (${analytics.tasks.completed}/${analytics.tasks.total}) |`,
+            `| ${ar ? 'سلسلة الالتزام' : 'Streak'} | ${analytics.focus.streakDays} ${ar ? 'يوم' : 'days'} |`,
+            `| ${ar ? 'عادات اليوم' : 'Habits Today'} | ${analytics.habits.doneToday}/${analytics.habits.total} (${analytics.habits.consistency7dRate}%) |`,
+            ...(totalLessons > 0 ? [`| ${ar ? 'تقدم الكورسات' : 'Courses Progress'} | ${completedLessons}/${totalLessons} lessons |`] : []),
+            ...(codingTotal > 0 ? [`| ${ar ? 'مسائل البرمجة' : 'Coding Drills'} | ${codingSolved}/${codingTotal} solved |`] : []),
+            ...(analytics.budget.totalExpense > 0 ? [`| ${ar ? 'مصروف الشهر' : 'Monthly Expense'} | ${analytics.budget.totalExpense} |`] : []),
+            '',
+            `## ${ar ? 'أهم الرؤى والتوصيات' : 'Actionable Insights'}`,
+            ...(analytics.insights.length > 0
+              ? analytics.insights.map((ins) => `- ${ar ? ins.ar : ins.en}`)
+              : [`- ${ar ? 'استمر في جلسات التركيز وإنجاز المهام اليومية.' : 'Keep building daily focus consistency.'}`]),
+          ].join('\n')
+          artifact = generatePdfArtifact({ title, content: md, filename: `4ulife-${period}-report.pdf` })
+        }
+
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: exportPdf
+              ? `Generated ${period} analytics report + PDF (${artifact?.filename})`
+              : `Generated ${period} analytics report (Score ${analytics.executionScore}/100)`,
+            artifact,
+            data: {
+              period,
+              executionScore: analytics.executionScore,
+              scoreBreakdown: analytics.scoreBreakdown,
+              focus: analytics.focus,
+              tasks: analytics.tasks,
+              habits: analytics.habits,
+              courses: { total: courses.length, completedLessons, totalLessons },
+              coding: { solved: codingSolved, total: codingTotal },
+              budget: analytics.budget,
+              trend7d: analytics.trend14d.slice(-7),
+              upcomingDeadlines: analytics.upcomingDeadlines.slice(0, 5),
+              insights: analytics.insights,
+            },
+          },
+        }
+      }
+
+      case 'toggle_flashlight': {
+        const enabled = typeof args.enabled === 'boolean' ? args.enabled : undefined
+        const res = await toggleDeviceFlashlight(enabled)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: res.ok,
+            summary: res.native
+              ? `Flashlight turned ${res.enabled ? 'ON 🔦' : 'OFF'}`
+              : 'Flashlight control works on the installed Android APK app',
+            data: res,
+          },
+        }
+      }
+
+      case 'set_volume': {
+        const stream = (['media', 'ring', 'alarm', 'notification', 'call'].includes(String(args.stream))
+          ? String(args.stream) : 'media') as 'media' | 'ring' | 'alarm' | 'notification' | 'call'
+        const pct = Number(args.levelPercent ?? 50)
+        const res = await setDeviceVolume(stream, pct)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: res.ok,
+            summary: res.native
+              ? `Set ${stream} volume to ${res.levelPercent}%`
+              : 'Volume control works on the installed Android APK app',
+            data: res,
+          },
+        }
+      }
+
+      case 'vibrate_device': {
+        const dur = Number(args.durationMs ?? 250)
+        const res = await vibrateDevice(dur)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: res.ok,
+            summary: res.ok ? `Vibrated device (${dur}ms)` : 'Vibration not supported on this device',
+            data: res,
+          },
+        }
+      }
+
+      case 'set_timer': {
+        const sec = Math.max(1, Math.round(Number(args.seconds ?? 60)))
+        const message = String(args.message ?? '4uLife Timer')
+        const res = await setNativeCountdownTimer(sec, message)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: res.native
+              ? `Started Android system timer (${sec}s — "${message}")`
+              : `System timer (${sec}s) opens on Android APK — use Focus Timer on web`,
+            data: res,
+          },
+        }
+      }
+
+      case 'add_calendar_event': {
+        const title = String(args.title ?? '').trim()
+        if (!title) throw new Error('Event title is required.')
+        const dateStr = typeof args.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.date) ? args.date : todayKey()
+        const timeStr = typeof args.startTime === 'string' && /^\d{1,2}:\d{2}$/.test(args.startTime) ? args.startTime : '10:00'
+        const durMin = Math.max(15, Number(args.durationMinutes ?? 60))
+        const startMs = new Date(`${dateStr}T${timeStr.padStart(5, '0')}:00`).getTime()
+        const endMs = Number.isFinite(startMs) ? startMs + durMin * 60_000 : undefined
+        const res = await addDeviceCalendarEvent({
+          title,
+          description: typeof args.description === 'string' ? args.description : '',
+          location: typeof args.location === 'string' ? args.location : '',
+          startTimeMs: Number.isFinite(startMs) ? startMs : undefined,
+          endTimeMs: endMs,
+        })
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: res.ok,
+            summary: `Opened Calendar to add "${title}" (${dateStr} ${timeStr})`,
+            data: res,
+          },
+        }
+      }
+
+      case 'list_installed_apps': {
+        const query = typeof args.query === 'string' ? args.query : ''
+        const res = await listDeviceInstalledApps(query)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: res.ok,
+            summary: res.native
+              ? `Found ${res.apps.length} installed app(s)${query ? ` matching "${query}"` : ''}`
+              : 'Listing installed apps requires the Android APK app',
+            data: res,
+          },
+        }
+      }
+
+      case 'launch_app': {
+        const query = String(args.query ?? '').trim()
+        if (!query) throw new Error('App name is required.')
+        const res = await launchDeviceApp(query)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: res.ok,
+            summary: res.ok
+              ? `Launched ${res.name || query}`
+              : `Could not find installed app "${query}"`,
+            data: res,
+          },
+        }
+      }
+
+      case 'open_url': {
+        const url = String(args.url ?? '').trim()
+        if (!/^https?:\/\//i.test(url)) throw new Error('URL must start with http:// or https://')
+        await openExternalUrl(url)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Opened ${url}`,
+            sources: [{ title: url, url, source: 'Link' }],
+          },
+        }
+      }
+
+      case 'share_text': {
+        const title = typeof args.title === 'string' ? args.title : '4uLife'
+        const text = String(args.text ?? '')
+        await shareDeviceText(title, text)
+        return {
+          status: 'done',
+          record: { tool: name, ok: true, summary: `Opened Share Sheet ("${title}")` },
+        }
+      }
+
+      case 'copy_to_clipboard': {
+        const text = String(args.text ?? '')
+        const res = await copyDeviceClipboard(text)
+        return {
+          status: 'done',
+          record: { tool: name, ok: res.ok, summary: res.ok ? 'Copied text to clipboard' : 'Clipboard access blocked' },
         }
       }
 
