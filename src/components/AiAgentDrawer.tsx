@@ -83,10 +83,13 @@ function getSpeechCtor(): (new () => SpeechRecognitionLike) | null {
 function formatModelBadge(model?: string, provider?: string): string {
   if (!model) return ''
   if (model === 'gemini-4-hydrogen') return '💎 Gemini 4'
-  if (model.startsWith('gemini-')) return `⚡ ${model.replace('gemini-', 'Gemini ')}`
+  if (model === 'gemma-4-31b-it') return '🌟 Gemma 4 31B'
+  if (model === 'gemma-4-26b-a4b-it') return '⚡ Gemma 4 26B'
+  if (model.startsWith('gemini-')) return `⚡ ${model.replace('gemini-', 'Gemini ').replace('-preview', '')}`
   if (model === 'openai/gpt-oss-120b') return '🚀 Groq 120B'
   if (model === 'qwen/qwen3.8-27b') return '🧠 Qwen 3.8 27B'
   if (model === 'openai/gpt-oss-20b') return '⚡ Groq 20B'
+  if (model === 'allam-2-7b') return '🇸🇦 ALLaM 2'
   if (model === 'local-smart') return '⚙️ Instant'
   return provider ? `${provider} · ${model}` : model
 }
@@ -798,7 +801,7 @@ export function AiAgentDrawer({
 
                 {modelMenuOpen && (
                   <div className="ai-model-menu" role="menu" aria-label={en ? 'Select AI model' : 'اختر الموديل'}>
-                    <div className="ai-model-menu__group">{en ? '☁️ Cloud AI (Auto 10-Model Failover)' : '☁️ السحابي (تحويل تلقائي بين 10 موديلات)'}</div>
+                    <div className="ai-model-menu__group">{en ? '☁️ Cloud AI (Auto 14-Model · 33K+/day)' : '☁️ السحابي (تلقائي 14 موديل · 33K+/يوم)'}</div>
                     {CLOUD_MODEL_OPTIONS.map((opt) => {
                       const active = config.provider === 'cloud' && config.model === opt.id
                       return (
@@ -916,11 +919,11 @@ export function AiAgentDrawer({
                 <p className="ai-welcome-hub__sub">
                   {en
                     ? (isCs
-                        ? `Powered by Gemini 4 Hydrogen + Groq 120B (10-Model Auto Failover) · ${AI_TOOL_DEFS.length} Tools · In-App PDF Studio · Mobile Actions`
-                        : `Powered by Gemini 4 & Smart Cloud AI · Instant PDF Reader · Tasks, Study & Notes`)
+                        ? `Powered by Gemini 4 + Gemma 4 31B/26B + Groq 120B (14-Model Auto · 33K+/day) · ${AI_TOOL_DEFS.length} Tools · In-App PDF · Mobile Control`
+                        : `Powered by Gemini 4 & Smart Cloud AI (14 Models) · Instant PDF Reader · Tasks, Study & Notes`)
                     : (isCs
-                        ? `يعمل بـ Gemini 4 Hydrogen + Groq 120B (تحويل تلقائي لـ 10 موديلات) · ${AI_TOOL_DEFS.length} أداة · عارض PDF مدمج · تحكم الموبايل`
-                        : `يعمل بأحدث ذكاء Gemini 4 · عارض PDF داخل التطبيق · تنظيم المذاكرة والمهام واليوم`)}
+                        ? `يعمل بـ Gemini 4 + Gemma 4 (28.8K/يوم) + Groq 120B (14 موديل تلقائي) · ${AI_TOOL_DEFS.length} أداة · عارض PDF مدمج · تحكم الموبايل`
+                        : `يعمل بأحدث ذكاء Gemini 4 و Gemma 4 (14 موديل تلقائي) · عارض PDF داخل التطبيق · تنظيم المذاكرة والمهام`)}
                 </p>
 
                 <div className="ai-welcome-grid">

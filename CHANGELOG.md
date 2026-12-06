@@ -5,6 +5,14 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
+## 2.1.1 — OTA & Cloud AI 14-Model Expansion (33,000+ Free RPD!)
+
+### Added Gemma 4 31B & 26B (28,800 RPD!), Gemini 3 Flash, Gemini 3.1 Flash Lite & Groq ALLaM 2
+- **14-Model Automatic Failover Chain (`supabase/functions/ai-chat`):** Added **Gemma 4 26B (`gemma-4-26b-a4b-it` · 14,400 RPD)**, **Gemma 4 31B (`gemma-4-31b-it` · 14,400 RPD)**, **Gemini 3 Flash (`gemini-3-flash-preview` · 20 RPD)**, **Gemini 3.1 Flash Lite (500 RPD)**, and **Groq ALLaM 2 Arabic (`allam-2-7b`)** with automatic thinking-part filtering (`!p.thought`) and 15K TPM compact retry.
+- **Upgraded AI Studio Model Switcher:** All 12 flagship/high-quota models + `Auto Smart (14 Models · 33K/day)` are now directly selectable in the ChatGPT/Gemini Model Switcher dropdown via instant OTA!
+
+---
+
 ## 2.1.0 — versionCode 24
 
 ### ChatGPT/Gemini Pro AI Studio, In-App PDF Reader, Strict Theme Separation, Connected CS Pro & Native Android Mobile Control (70 Tools)

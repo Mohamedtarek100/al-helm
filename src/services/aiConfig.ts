@@ -86,13 +86,18 @@ export interface CloudModelOption {
 }
 
 export const CLOUD_MODEL_OPTIONS: CloudModelOption[] = [
-  { id: 'auto-cloud', labelEn: 'Auto Smart (10 Models)', labelAr: 'تلقائي ذكي (10 موديلات)', badge: 'AUTO', tier: 'auto', supportsVision: true },
+  { id: 'auto-cloud', labelEn: 'Auto Smart (14 Models · 33K/d)', labelAr: 'تلقائي ذكي (14 موديل · 33K/يوم)', badge: 'AUTO', tier: 'auto', supportsVision: true },
   { id: 'gemini-4-hydrogen', labelEn: 'Gemini 4 Hydrogen', labelAr: 'Gemini 4 Hydrogen (الأقوى)', badge: '1M', tier: 'gemini', supportsVision: true },
   { id: 'gemini-3.8-flash', labelEn: 'Gemini 3.8 Flash', labelAr: 'Gemini 3.8 Flash', badge: 'VISION', tier: 'gemini', supportsVision: true },
+  { id: 'gemini-3-flash-preview', labelEn: 'Gemini 3 Flash', labelAr: 'Gemini 3 Flash', badge: '1M', tier: 'gemini', supportsVision: true },
   { id: 'gemini-3.5-flash-lite', labelEn: 'Gemini 3.5 Flash Lite', labelAr: 'Gemini 3.5 Lite (500/يوم)', badge: '500/d', tier: 'gemini', supportsVision: true },
+  { id: 'gemini-3.1-flash-lite', labelEn: 'Gemini 3.1 Flash Lite', labelAr: 'Gemini 3.1 Lite (500/يوم)', badge: '500/d', tier: 'gemini', supportsVision: true },
+  { id: 'gemma-4-26b-a4b-it', labelEn: 'Gemma 4 26B Fast (14.4K/d)', labelAr: 'Gemma 4 26B السريع (14.4K/يوم)', badge: '14.4K/d', tier: 'gemini', supportsVision: false },
+  { id: 'gemma-4-31b-it', labelEn: 'Gemma 4 31B Pro (14.4K/d)', labelAr: 'Gemma 4 31B القوي (14.4K/يوم)', badge: '14.4K/d', tier: 'gemini', supportsVision: false },
   { id: 'openai/gpt-oss-120b', labelEn: 'Groq GPT-OSS 120B', labelAr: 'Groq GPT-OSS 120B (صاروخي)', badge: '120B', tier: 'groq', supportsVision: false },
   { id: 'qwen/qwen3.8-27b', labelEn: 'Groq Qwen 3.8 27B', labelAr: 'Groq Qwen 3.8 27B (عربي وكود)', badge: '27B', tier: 'groq', supportsVision: false },
   { id: 'openai/gpt-oss-20b', labelEn: 'Groq GPT-OSS 20B', labelAr: 'Groq GPT-OSS 20B (فوري)', badge: '20B', tier: 'groq', supportsVision: false },
+  { id: 'allam-2-7b', labelEn: 'Groq ALLaM 2 Arabic', labelAr: 'Groq ALLaM 2 (عربي متخصص)', badge: 'AR', tier: 'groq', supportsVision: false },
 ]
 
 export const MODEL_PRESETS: Record<Exclude<AiProvider, 'local'>, string[]> = {

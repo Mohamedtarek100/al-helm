@@ -5,8 +5,8 @@
  * multimodal, 58-tool AI — zero API key needed on client devices!
  *
  * Server-side secrets (`supabase secrets set`):
- *   - GEMINI_API_KEY      (Primary: Gemini 4 Hydrogen -> 3.8 Flash -> 3.5 Flash -> 3.5 Flash Lite · Native Tools + Vision!)
- *   - GROQ_API_KEY        (Ultra-Fast Failover: openai/gpt-oss-120b -> qwen/qwen3.8-27b -> openai/gpt-oss-20b · ~450ms!)
+ *   - GEMINI_API_KEY      (Primary: 10 Google Models — Gemini 4 / 3.8 / 3.7 / 3.6 / 3.5 / 3 Flash / 3.5 & 3.1 Lite / Gemma 4 26B & 31B · 29,920+ RPD!)
+ *   - GROQ_API_KEY        (Ultra-Fast Failover: openai/gpt-oss-120b -> qwen/qwen3.8-27b -> openai/gpt-oss-20b -> allam-2-7b · 3,000+ RPD @ ~450ms!)
  *   - CEREBRAS_API_KEY    (Optional failover: Llama 3.3 70B @ 2,000 tok/s)
  *   - GITHUB_MODELS_TOKEN (Optional failover: GPT-4o / GPT-4o-mini)
  *   - OPENROUTER_API_KEY  (Optional failover: Llama 3.3 70B :free)
@@ -61,14 +61,18 @@ const GEMINI_FAILOVER_MODELS = [
   'gemini-3.7-flash',
   'gemini-3.6-flash',
   'gemini-3.5-flash',
+  'gemini-3-flash-preview',
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
+  'gemma-4-26b-a4b-it',
+  'gemma-4-31b-it',
 ]
 
 const GROQ_FAILOVER_MODELS = [
   'openai/gpt-oss-120b',
   'qwen/qwen3.8-27b',
   'openai/gpt-oss-20b',
+  'allam-2-7b',
 ]
 
 function jsonRes(body: unknown, status = 200): Response {
@@ -205,33 +209,46 @@ async function callGeminiWithFailover(
   let lastData: unknown = {}
 
   for (const model of orderedModels) {
+    const isGemma = model.startsWith('gemma-')
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
-    const payload: Record<string, unknown> = {
-      ...(sys ? { system_instruction: { parts: [{ text: sys }] } } : {}),
-      contents,
-      ...(decls.length > 0 ? { tools: [{ function_declarations: decls }] } : {}),
+    const runGeminiFetch = async (useTools: boolean, compact = false) => {
+      const activeContents = compact ? contents.slice(-6) : contents
+      const payload: Record<string, unknown> = {
+        ...(sys ? { system_instruction: { parts: [{ text: compact ? sys.slice(0, 1400) : sys }] } } : {}),
+        contents: activeContents,
+        ...(useTools && decls.length > 0 ? { tools: [{ function_declarations: decls }] } : {}),
+      }
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify(payload),
+      })
+      const raw = await res.json().catch(() => ({})) as {
+        candidates?: Array<{
+          content?: {
+            parts?: Array<{
+              text?: string
+              thought?: boolean
+              thoughtSignature?: string
+              functionCall?: { name: string; args?: Record<string, unknown> }
+            }>
+          }
+        }>
+        error?: { message?: string }
+      }
+      return { res, raw }
     }
 
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify(payload),
-    })
+    let { res, raw } = await runGeminiFetch(true, false)
 
-    const raw = await res.json().catch(() => ({})) as {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{
-            text?: string
-            thoughtSignature?: string
-            functionCall?: { name: string; args?: Record<string, unknown> }
-          }>
-        }
-      }>
-      error?: { message?: string }
+    // Gemma 4 has 15K TPM free limit: if 72-tool schema triggers 400/413/429, retry compactly without tools
+    if (!res.ok && isGemma && decls.length > 0 && [400, 413, 429].includes(res.status)) {
+      const retry = await runGeminiFetch(false, true)
+      res = retry.res
+      raw = retry.raw
     }
 
     if (!res.ok) {
@@ -243,7 +260,12 @@ async function callGeminiWithFailover(
     }
 
     const parts = raw.candidates?.[0]?.content?.parts ?? []
-    const text = parts.map((p) => p.text ?? '').join('\n').trim()
+    // Filter out internal reasoning parts (`thought: true`) emitted by Gemma 4 / Gemini 4 thinking models!
+    const visibleParts = parts.filter((p) => !p.thought)
+    const text = (visibleParts.length > 0 ? visibleParts : parts)
+      .map((p) => (p.thought ? '' : (p.text ?? '')))
+      .join('\n')
+      .trim()
     const toolCalls: OpenAiToolCall[] = parts
       .filter((p): p is { functionCall: { name: string; args?: Record<string, unknown> }; thoughtSignature?: string } => Boolean(p.functionCall?.name))
       .map((p, idx) => ({

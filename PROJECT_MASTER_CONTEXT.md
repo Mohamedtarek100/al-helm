@@ -379,3 +379,8 @@ Baseline established by the previous agent. Known defects: silent alarms, unreli
 - **Native Android Mobile Bridge (`DeviceBridgePlugin.java`, `MainActivity.java`, `AndroidManifest.xml`, `deviceBridge.ts`, 70 AI Tools):** Added native Android Capacitor plugin for Contacts search (`READ_CONTACTS`), Phone dialing/calling (`CALL_PHONE`), SMS, WhatsApp, Email/Gmail launch & compose, native Clock alarms, app launching, real `StatFs`/Battery telemetry, safe own-app cache clearing, system storage settings, and native PDF FileProvider viewer.
 
 - **2026-12-06** — 2.1.0 (versionCode 24). Verified via full Vitest suite, TypeScript (app + edge), i18n parity, oxlint, secret scan, migration check, live Desktop + Mobile browser QA across both Dream & CS Pro themes, and signed Android Release APK compilation.
+
+### 7.10 2.1.1 — OTA & 14-Model Cloud AI Expansion (Gemma 4 31B/26B 28.8K RPD + Gemini 3 Flash + 3.1 Lite + ALLaM 2)
+
+- **14-Model Failover & Thought Filtering (`supabase/functions/ai-chat`):** Added `gemma-4-26b-a4b-it` (14,400 RPD), `gemma-4-31b-it` (14,400 RPD), `gemini-3-flash-preview` (20 RPD), and `allam-2-7b` (Groq Arabic) alongside all 10 existing models (**33,000+ combined free RPD**), filtering `!p.thought` reasoning parts so Gemma 4 outputs clean answers + 15K TPM compact retry.
+- **Model Switcher OTA (`aiConfig.ts`, `AiAgentDrawer.tsx`):** Added direct selection for Gemma 4 26B/31B, Gemini 3.1 Flash Lite, Gemini 3 Flash, and ALLaM 2 via instant Web + Capacitor OTA (`2.1.1`).
