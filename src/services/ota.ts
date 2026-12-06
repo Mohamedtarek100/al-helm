@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core'
+import { App } from '@capacitor/app'
 import { CapacitorUpdater } from '@capgo/capacitor-updater'
 
 /**
@@ -60,26 +61,38 @@ export async function checkAndDownload(): Promise<string | null> {
   if (!manifest?.version || !manifest?.url) return null
 
   const current = await currentBundle()
-  const currentVersion = current?.version ?? 'builtin'
+  let currentVersion = current?.version ?? 'builtin'
+  if (currentVersion === 'builtin') {
+    try {
+      const info = await App.getInfo()
+      if (info?.version) currentVersion = info.version
+    } catch { /* keep builtin */ }
+  }
   if (compareVersions(manifest.version, currentVersion) <= 0) return null
 
   try {
-    await CapacitorUpdater.download({
+    const downloaded = await CapacitorUpdater.download({
       url: manifest.url,
       version: manifest.version,
       checksum: manifest.checksum,
     })
-    return manifest.version
+    return downloaded?.id || manifest.version
   } catch {
     return null // download/checksum failure: keep last known-good bundle
   }
 }
 
-/** Activate a previously downloaded bundle. Call after download succeeds. */
-export async function applyPendingUpdate(version: string): Promise<boolean> {
+/** Activate a previously downloaded bundle (accepts bundle.id OR semver version). */
+export async function applyPendingUpdate(idOrVersion: string): Promise<boolean> {
   if (!Capacitor.isNativePlatform()) return false
   try {
-    await CapacitorUpdater.set({ id: version })
+    let resolvedId = idOrVersion
+    try {
+      const { bundles } = await CapacitorUpdater.list()
+      const match = bundles.find((b) => b.id === idOrVersion || b.version === idOrVersion)
+      if (match?.id) resolvedId = match.id
+    } catch { /* fall back to passed id */ }
+    await CapacitorUpdater.set({ id: resolvedId })
     await CapacitorUpdater.reload()
     return true
   } catch {

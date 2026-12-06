@@ -31,6 +31,7 @@ import {
   type AiGeneratedArtifact,
 } from '../services/pdfGenerator'
 import {
+  checkCloudGatewayStatus,
   confirmPendingAiAction,
   runAiAgentTurn,
   type AiChatMessage,
@@ -307,6 +308,7 @@ export function AiAgentDrawer({
   const [dragActive, setDragActive] = useState(false)
   const [busy, setBusy] = useState(false)
   const [listening, setListening] = useState(false)
+  const [liveCloudModels, setLiveCloudModels] = useState<string[]>([])
 
   const listRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -338,6 +340,15 @@ export function AiAgentDrawer({
   useEffect(() => subscribeWebLlmProgress(() => setWebLlmProg(getWebLlmProgress())), [])
   useEffect(() => subscribeWllamaProgress(() => setWllamaProg(getWllamaProgress())), [])
   useEffect(() => subscribeAiBrain(() => setBrainStats(getBrainStats())), [])
+
+  useEffect(() => {
+    if (!open) return
+    let mounted = true
+    void checkCloudGatewayStatus().then((res) => {
+      if (mounted && res.failoverModels.length > 0) setLiveCloudModels(res.failoverModels)
+    })
+    return () => { mounted = false }
+  }, [open])
 
   useEffect(() => {
     if (!open) {
@@ -495,12 +506,28 @@ export function AiAgentDrawer({
     }
   }
 
+  const mergedCloudOptions = useMemo(() => {
+    const knownIds = new Set(CLOUD_MODEL_OPTIONS.map((m) => m.id))
+    const extras = liveCloudModels
+      .filter((id) => !knownIds.has(id))
+      .map((id) => ({
+        id,
+        labelEn: id,
+        labelAr: id,
+        badge: 'LIVE',
+        tier: id.startsWith('gemini') || id.startsWith('gemma') ? ('gemini' as const) : ('groq' as const),
+        supportsVision: id.startsWith('gemini'),
+      }))
+    return [...CLOUD_MODEL_OPTIONS, ...extras]
+  }, [liveCloudModels])
+
   if (!open) return null
 
-  const activeCloudOption = CLOUD_MODEL_OPTIONS.find((m) => m.id === config.model) ?? CLOUD_MODEL_OPTIONS[0]
+  const totalLiveCloudCount = Math.max(mergedCloudOptions.length - 1, liveCloudModels.length)
+  const activeCloudOption = mergedCloudOptions.find((m) => m.id === config.model) ?? mergedCloudOptions[0]
   const currentModelPill = config.provider === 'cloud'
     ? (config.model === 'auto-cloud'
-        ? (en ? '✨ Auto · Gemini 4' : '✨ تلقائي · Gemini 4')
+        ? (en ? `✨ Auto · ${totalLiveCloudCount} Models` : `✨ تلقائي · ${totalLiveCloudCount} موديل`)
         : (activeCloudOption.tier === 'groq' ? `🚀 ${activeCloudOption.labelEn.replace('Groq ', '')}` : `💎 ${activeCloudOption.labelEn}`))
     : config.provider === 'wllama'
       ? `📱 CPU · ${config.model}`
@@ -801,8 +828,8 @@ export function AiAgentDrawer({
 
                 {modelMenuOpen && (
                   <div className="ai-model-menu" role="menu" aria-label={en ? 'Select AI model' : 'اختر الموديل'}>
-                    <div className="ai-model-menu__group">{en ? '☁️ Cloud AI (Auto 14-Model · 33K+/day)' : '☁️ السحابي (تلقائي 14 موديل · 33K+/يوم)'}</div>
-                    {CLOUD_MODEL_OPTIONS.map((opt) => {
+                    <div className="ai-model-menu__group">{en ? `☁️ Cloud AI (Auto ${totalLiveCloudCount} Models · 33K+/day)` : `☁️ السحابي (تلقائي ${totalLiveCloudCount} موديل · 33K+/يوم)`}</div>
+                    {mergedCloudOptions.map((opt) => {
                       const active = config.provider === 'cloud' && config.model === opt.id
                       return (
                         <button

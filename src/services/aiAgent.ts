@@ -51,17 +51,31 @@ export function resetPollinationsCooldown(): void {
   pollinationsCooldownUntil = 0
 }
 
-export async function checkCloudGatewayStatus(): Promise<{ configured: boolean; providers: string[]; primary: string | null }> {
+export async function checkCloudGatewayStatus(): Promise<{
+  configured: boolean
+  providers: string[]
+  primary: string | null
+  primaryModel: string | null
+  failoverModels: string[]
+}> {
   try {
     const res = await fetch(CLOUD_GATEWAY_URL, { method: 'GET' })
-    const json = await res.json().catch(() => ({})) as { configured?: boolean; providers?: string[]; primary?: string | null }
+    const json = await res.json().catch(() => ({})) as {
+      configured?: boolean
+      providers?: string[]
+      primary?: string | null
+      primaryModel?: string | null
+      failoverModels?: string[]
+    }
     return {
       configured: Boolean(json.configured),
       providers: Array.isArray(json.providers) ? json.providers : [],
       primary: json.primary ?? null,
+      primaryModel: json.primaryModel ?? null,
+      failoverModels: Array.isArray(json.failoverModels) ? json.failoverModels : [],
     }
   } catch {
-    return { configured: false, providers: [], primary: null }
+    return { configured: false, providers: [], primary: null, primaryModel: null, failoverModels: [] }
   }
 }
 
