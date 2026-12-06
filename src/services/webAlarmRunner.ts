@@ -105,11 +105,36 @@ export function checkWebAlarmsTick(
   return count
 }
 
+let audioUnlocked = false
+function unlockAudioOnce(): void {
+  if (audioUnlocked || typeof window === 'undefined') return
+  audioUnlocked = true
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (Ctx) {
+      const ctx = new Ctx()
+      if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined)
+      window.setTimeout(() => { void ctx.close().catch(() => undefined) }, 400)
+    }
+  } catch { /* ignore */ }
+}
+
 export function startWebAlarmRunner(onFire?: (title: string) => void): () => void {
   if (isNative() || typeof window === 'undefined') return () => undefined
+  const onGesture = () => {
+    unlockAudioOnce()
+    window.removeEventListener('pointerdown', onGesture)
+    window.removeEventListener('keydown', onGesture)
+  }
+  window.addEventListener('pointerdown', onGesture, { passive: true })
+  window.addEventListener('keydown', onGesture, { passive: true })
   checkWebAlarmsTick(new Date(), onFire)
   const timer = window.setInterval(() => {
     checkWebAlarmsTick(new Date(), onFire)
   }, 15_000)
-  return () => window.clearInterval(timer)
+  return () => {
+    window.clearInterval(timer)
+    window.removeEventListener('pointerdown', onGesture)
+    window.removeEventListener('keydown', onGesture)
+  }
 }

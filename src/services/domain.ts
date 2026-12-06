@@ -10,6 +10,13 @@ import type {
   AppData,
   AutomationRule,
   CodingProblemItem,
+  CompanyDecision,
+  CompanyHubData,
+  CompanyOkr,
+  CompanyProject,
+  CompanyStage,
+  CompanyTeamMember,
+  CompanyTransaction,
   CourseItem,
   CsAccentPreset,
   CustomAlarmTone,
@@ -135,6 +142,23 @@ export const defaultSettings: Settings = {
   courses: [],
   automations: [],
   codingProblems: [],
+  companyHub: {
+    profile: {
+      name: '',
+      tagline: '',
+      vision: '',
+      industry: 'Technology / Software',
+      stage: 'mvp',
+      currency: 'EGP',
+      monthlyRevenueTarget: 50000,
+      cashReserve: 0,
+    },
+    okrs: [],
+    projects: [],
+    transactions: [],
+    team: [],
+    decisions: [],
+  },
   notificationsOptIn: false,
   storage: 'local',
 }
@@ -502,6 +526,125 @@ export function hasStoredUserContent(data: AppData | null | undefined): boolean 
 }
 
 /** Fills missing slices of a stored snapshot so older local data still loads. */
+function hydrateCompanyHub(stored: unknown): CompanyHubData {
+  const fallback: CompanyHubData = {
+    profile: { ...defaultSettings.companyHub!.profile },
+    okrs: [],
+    projects: [],
+    transactions: [],
+    team: [],
+    decisions: [],
+  }
+  if (!stored || typeof stored !== 'object') return fallback
+  const rec = stored as Partial<CompanyHubData>
+  const p = rec.profile && typeof rec.profile === 'object' ? rec.profile : fallback.profile
+  const validStages = new Set<CompanyStage>(['idea', 'mvp', 'traction', 'growth', 'scale'])
+  const validCurrencies = new Set(['EGP', 'USD', 'SAR', 'EUR'])
+
+  const okrs: CompanyOkr[] = Array.isArray(rec.okrs)
+    ? rec.okrs
+        .filter((o): o is CompanyOkr => Boolean(o && typeof o === 'object' && typeof o.id === 'string' && typeof o.title === 'string' && o.title.trim()))
+        .map((o) => ({
+          id: o.id,
+          title: o.title.trim().slice(0, 140),
+          quarter: typeof o.quarter === 'string' && o.quarter.trim() ? o.quarter.trim().slice(0, 16) : 'Q1',
+          category: ['product', 'growth', 'revenue', 'team', 'ops'].includes(o.category) ? o.category : 'growth',
+          priority: ['urgent', 'high', 'medium', 'low'].includes(o.priority) ? o.priority : 'high',
+          owner: typeof o.owner === 'string' ? o.owner.trim().slice(0, 60) : '',
+          targetDate: typeof o.targetDate === 'string' ? o.targetDate.slice(0, 16) : '',
+          keyResults: Array.isArray(o.keyResults)
+            ? o.keyResults
+                .filter((kr) => kr && typeof kr === 'object' && typeof kr.id === 'string' && typeof kr.title === 'string')
+                .map((kr) => ({
+                  id: kr.id,
+                  title: kr.title.trim().slice(0, 120),
+                  current: Number.isFinite(Number(kr.current)) ? Math.max(0, Number(kr.current)) : 0,
+                  target: Number.isFinite(Number(kr.target)) && Number(kr.target) > 0 ? Number(kr.target) : 100,
+                  unit: typeof kr.unit === 'string' ? kr.unit.slice(0, 20) : '%',
+                }))
+            : [],
+          progress: Number.isFinite(Number(o.progress)) ? Math.max(0, Math.min(100, Math.round(Number(o.progress)))) : 0,
+          status: o.status === 'done' || o.status === 'at_risk' ? o.status : 'on_track',
+          createdAt: typeof o.createdAt === 'string' ? o.createdAt : nowIso(),
+        }))
+    : []
+
+  const projects: CompanyProject[] = Array.isArray(rec.projects)
+    ? rec.projects
+        .filter((pr): pr is CompanyProject => Boolean(pr && typeof pr === 'object' && typeof pr.id === 'string' && typeof pr.name === 'string' && pr.name.trim()))
+        .map((pr) => ({
+          id: pr.id,
+          name: pr.name.trim().slice(0, 120),
+          client: typeof pr.client === 'string' ? pr.client.trim().slice(0, 100) : '',
+          status: ['lead', 'active', 'review', 'delivered'].includes(pr.status) ? pr.status : 'active',
+          value: Number.isFinite(Number(pr.value)) && Number(pr.value) >= 0 ? Math.round(Number(pr.value) * 100) / 100 : 0,
+          progress: Number.isFinite(Number(pr.progress)) ? Math.max(0, Math.min(100, Math.round(Number(pr.progress)))) : 0,
+          deadline: typeof pr.deadline === 'string' ? pr.deadline.slice(0, 16) : '',
+          contactPhone: typeof pr.contactPhone === 'string' ? pr.contactPhone.trim().slice(0, 40) : '',
+          contactEmail: typeof pr.contactEmail === 'string' ? pr.contactEmail.trim().slice(0, 120) : '',
+          notes: typeof pr.notes === 'string' ? pr.notes.slice(0, 500) : '',
+          createdAt: typeof pr.createdAt === 'string' ? pr.createdAt : nowIso(),
+        }))
+    : []
+
+  const transactions: CompanyTransaction[] = Array.isArray(rec.transactions)
+    ? rec.transactions
+        .filter((tx): tx is CompanyTransaction => Boolean(tx && typeof tx === 'object' && typeof tx.id === 'string' && Number(tx.amount) > 0))
+        .map((tx) => ({
+          id: tx.id,
+          kind: tx.kind === 'revenue' ? 'revenue' : 'expense',
+          amount: Math.round(Number(tx.amount) * 100) / 100,
+          category: typeof tx.category === 'string' && tx.category.trim() ? tx.category.trim().slice(0, 48) : 'General',
+          note: typeof tx.note === 'string' ? tx.note.trim().slice(0, 160) : '',
+          date: typeof tx.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(tx.date) ? tx.date : nowIso().slice(0, 10),
+          createdAt: typeof tx.createdAt === 'string' ? tx.createdAt : nowIso(),
+        }))
+    : []
+
+  const team: CompanyTeamMember[] = Array.isArray(rec.team)
+    ? rec.team
+        .filter((m): m is CompanyTeamMember => Boolean(m && typeof m === 'object' && typeof m.id === 'string' && typeof m.name === 'string' && m.name.trim()))
+        .map((m) => ({
+          id: m.id,
+          name: m.name.trim().slice(0, 80),
+          role: typeof m.role === 'string' ? m.role.trim().slice(0, 80) : '',
+          phone: typeof m.phone === 'string' ? m.phone.trim().slice(0, 40) : '',
+          email: typeof m.email === 'string' ? m.email.trim().slice(0, 120) : '',
+          notes: typeof m.notes === 'string' ? m.notes.slice(0, 240) : '',
+        }))
+    : []
+
+  const decisions: CompanyDecision[] = Array.isArray(rec.decisions)
+    ? rec.decisions
+        .filter((d): d is CompanyDecision => Boolean(d && typeof d === 'object' && typeof d.id === 'string' && typeof d.title === 'string' && d.title.trim()))
+        .map((d) => ({
+          id: d.id,
+          title: d.title.trim().slice(0, 140),
+          rationale: typeof d.rationale === 'string' ? d.rationale.slice(0, 500) : '',
+          status: d.status === 'reviewing' || d.status === 'done' ? d.status : 'decided',
+          date: typeof d.date === 'string' ? d.date.slice(0, 16) : nowIso().slice(0, 10),
+        }))
+    : []
+
+  return {
+    profile: {
+      name: typeof p.name === 'string' ? p.name.slice(0, 80) : '',
+      tagline: typeof p.tagline === 'string' ? p.tagline.slice(0, 140) : '',
+      vision: typeof p.vision === 'string' ? p.vision.slice(0, 400) : '',
+      industry: typeof p.industry === 'string' ? p.industry.slice(0, 80) : 'Technology / Software',
+      stage: validStages.has(p.stage as CompanyStage) ? (p.stage as CompanyStage) : 'mvp',
+      currency: validCurrencies.has(p.currency as string) ? (p.currency as 'EGP' | 'USD' | 'SAR' | 'EUR') : 'EGP',
+      monthlyRevenueTarget: Number.isFinite(Number(p.monthlyRevenueTarget)) && Number(p.monthlyRevenueTarget) >= 0 ? Number(p.monthlyRevenueTarget) : 50000,
+      cashReserve: Number.isFinite(Number(p.cashReserve)) && Number(p.cashReserve) >= 0 ? Number(p.cashReserve) : 0,
+    },
+    okrs,
+    projects,
+    transactions,
+    team,
+    decisions,
+  }
+}
+
 export function hydrateData(stored: Partial<AppData> | null): AppData {
   const base = createInitialData()
   if (!stored) return base
@@ -528,6 +671,7 @@ export function hydrateData(stored: Partial<AppData> | null): AppData {
       courses: hydrateCourses(stored.settings?.courses),
       automations: hydrateAutomations(stored.settings?.automations),
       codingProblems: hydrateCodingProblems(stored.settings?.codingProblems),
+      companyHub: hydrateCompanyHub(stored.settings?.companyHub),
     },
     subjects: (stored.subjects ?? base.subjects).map((subject) => {
       // `name_key` is derived and owned by the database. It is stripped here so

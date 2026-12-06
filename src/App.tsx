@@ -15,10 +15,12 @@ import { ReviewPage } from './pages/ReviewPage'
 import { ExamPage } from './pages/ExamPage'
 import { CoursesPage } from './pages/CoursesPage'
 import { AutomationsPage } from './pages/AutomationsPage'
+import { WhiteboardPage } from './pages/WhiteboardPage'
+import { CompanyPage } from './pages/CompanyPage'
 import { ToastProvider } from './components/Toast'
 import { AdminPage } from './pages/AdminPage'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import { AlarmRingingModal } from './components/AlarmRingingModal'
+import { AlarmRingingModal, triggerAlarmRinging } from './components/AlarmRingingModal'
 import { LockGate } from './app/LockGate'
 import { initializeAndroidPush } from './services/androidPush'
 import { initializeLocalAlarms } from './services/reminders'
@@ -47,6 +49,13 @@ function App() {
       .catch((error: unknown) => console.error('Android push initialization failed.', error))
 
     void initializeLocalAlarms(getState().settings.reminders, ({ reminderId, title, dated }) => {
+      const matched = reminderId ? getState().settings.reminders.find((r) => r.id === reminderId) : undefined
+      triggerAlarmRinging({
+        id: reminderId ?? `alm_${Date.now()}`,
+        label: title,
+        time: matched?.time ?? new Date().toTimeString().slice(0, 5),
+        tone: matched?.tone ?? 'alarm',
+      })
       pushNotification({ kind: 'alarm', title, body: title })
       if (dated && reminderId) {
         void updateAlarm(reminderId, { enabled: false }).catch(() => undefined)
@@ -103,6 +112,8 @@ function App() {
           <Route path="focus" element={<FocusPage />} />
           <Route path="courses" element={<CoursesPage />} />
           <Route path="automations" element={<AutomationsPage />} />
+          <Route path="company" element={<CompanyPage />} />
+          <Route path="whiteboard" element={<WhiteboardPage />} />
           <Route path="studio" element={<StudioPage />} />
           <Route path="tools" element={<ToolsPage />} />
           <Route path="progress" element={<ProgressPage />} />

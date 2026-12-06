@@ -5,6 +5,7 @@ import { useI18n } from '../i18n/useI18n'
 import { useToast } from './toastContext'
 import type { ReminderTone } from '../types'
 import { playAlarmAudio, stopActiveAlarmAudio } from '../services/customTones'
+import { stopNativeRealAlarm } from '../services/alarmBridge'
 import { createAlarm, getState } from '../services/store'
 import { syncReminders } from '../services/reminders'
 
@@ -59,11 +60,13 @@ export function AlarmRingingModal() {
 
   const dismiss = () => {
     stopActiveAlarmAudio()
+    void stopNativeRealAlarm()
     setActive(null)
   }
 
   const snooze = async (mins: number) => {
     stopActiveAlarmAudio()
+    void stopNativeRealAlarm()
     const current = active
     setActive(null)
     try {

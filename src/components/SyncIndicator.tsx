@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useSyncStatus, probeCloudReachable, type SyncStatus } from '../services/syncStatus'
-import { getPendingCloudError, retryPersistence, useAppData } from '../services/store'
+import { flushPendingCloudSync, getPendingCloudError, getPendingQueueCount, retryPersistence, useAppData } from '../services/store'
 import { isGuestSession } from '../services/guestMode'
 import { Button } from './Button'
 import { useI18n } from '../i18n/useI18n'
@@ -20,6 +20,7 @@ export function SyncIndicator() {
   // cloud write failed.
   useAppData()
   const pending = getPendingCloudError()
+  const pendingCount = getPendingQueueCount()
   const effective: SyncStatus = pending ? { ...status, sync: 'failed', error: pending, localOnly: false } : status
   const { t, language } = useI18n()
   const guestSession = isGuestSession()
@@ -30,7 +31,7 @@ export function SyncIndicator() {
 
   const view = guestSession
     ? { tone: 'warning', label: t('guestSessionStatus'), detail: t('guestSessionStatusDetail') }
-    : describe(effective, en)
+    : describe(effective, en, pendingCount)
 
   return (
     <div className="sync-indicator">
@@ -67,9 +68,10 @@ export function SyncIndicator() {
                   setRetryError(null)
                   try {
                     await probeCloudReachable(true)
-                    // Reports success only when the cloud write is confirmed;
-                    // a failed retry surfaces its reason instead of vanishing.
-                    await retryPersistence()
+                    const flushed = await flushPendingCloudSync()
+                    if (!flushed.synced) {
+                      await retryPersistence()
+                    }
                   } catch (error) {
                     setRetryError(error instanceof Error ? error.message : (en ? 'Retry failed.' : 'تعذرت إعادة المحاولة.'))
                   } finally {
@@ -88,8 +90,8 @@ export function SyncIndicator() {
   )
 }
 
-function describe(status: SyncStatus, en: boolean): { label: string; detail: string; tone: string } {
-  if (status.localOnly) {
+function describe(status: SyncStatus, en: boolean, pendingCount = 0): { label: string; detail: string; tone: string } {
+  if (status.localOnly && pendingCount === 0) {
     return {
       tone: 'local',
       label: en ? 'Saved on this device' : 'محفوظ على الجهاز',
@@ -101,10 +103,16 @@ function describe(status: SyncStatus, en: boolean): { label: string; detail: str
   if (status.connection === 'offline') {
     return {
       tone: 'offline',
-      label: en ? 'Offline — saved locally' : 'بدون إنترنت — محفوظ محليًا',
-      detail: en
-        ? 'Your changes are saved on this device. They will sync when the connection returns.'
-        : 'تغييراتك محفوظة على الجهاز، وهتزامن أول ما الإنترنت يرجع.',
+      label: pendingCount > 0
+        ? (en ? `Offline · ${pendingCount} queued` : `أوفلاين · ${pendingCount} بانتظار المزامنة`)
+        : (en ? 'Offline — saved locally' : 'بدون إنترنت — محفوظ محليًا'),
+      detail: pendingCount > 0
+        ? (en
+            ? `${pendingCount} change(s) saved safely on this device. They will automatically upload to your cloud account the moment internet returns.`
+            : `تم حفظ ${pendingCount} تعديل/مهمة على الجهاز بأمان، وهتترفع تلقائيًا لحسابك أول ما الإنترنت يرجع.`)
+        : (en
+            ? 'Your changes are saved on this device. They will sync automatically when the connection returns.'
+            : 'تغييراتك محفوظة على الجهاز، وهتتزامن تلقائيًا أول ما الإنترنت يرجع.'),
     }
   }
   if (status.connection === 'unreachable') {

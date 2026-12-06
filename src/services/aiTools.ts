@@ -42,6 +42,8 @@ import {
   updateTask,
 } from './store'
 import { computeProductivityAnalytics } from './analytics'
+import { computeCompanyAnalytics, computeOkrProgress } from './companyAnalytics'
+import { createId, nowIso } from './persistence/repository'
 import { lookupCsKnowledge } from './aiKnowledge'
 import { runAutomationRule } from './automations'
 import { getPermissionsSnapshot, requestAllCorePermissions } from './permissions'
@@ -102,7 +104,7 @@ import {
 import { describeToolCall, emitAgentProgress, getAgentUiContext } from './aiProgress'
 import { computeHabitStreak } from './csTools'
 import type { AmbientKind } from './ambientAudio'
-import type { CsAccentPreset, ReminderTone, SessionType, SubjectColorKey, TaskCategory, TaskPriority, Weekday } from '../types'
+import type { CompanyHubData, CompanyOkr, CompanyProject, CompanyProjectStatus, CompanyStage, CompanyTransaction, CsAccentPreset, ReminderTone, SessionType, SubjectColorKey, TaskCategory, TaskPriority, Weekday } from '../types'
 
 /**
  * Full-access AI Agent Tool Registry.
@@ -1199,6 +1201,90 @@ export const AI_TOOL_DEFS: AgentToolDef[] = [
       required: ['text'],
     },
   },
+  {
+    name: 'get_company_overview',
+    description: 'Read full My Company Hub data & executive analytics (company profile, revenue, expenses, net profit, margin, runway, OKRs, projects/clients pipeline, team, decisions).',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'update_company_profile',
+    description: 'Update My Company name, tagline, vision, industry, stage, currency, monthlyRevenueTarget, or cashReserve.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Company name' },
+        tagline: { type: 'string', description: 'Short tagline' },
+        vision: { type: 'string', description: 'Vision or mission statement' },
+        industry: { type: 'string', description: 'Industry/domain' },
+        stage: { type: 'string', description: 'Stage', enum: ['idea', 'mvp', 'traction', 'growth', 'scale'] },
+        currency: { type: 'string', description: 'Currency', enum: ['EGP', 'USD', 'SAR', 'EUR'] },
+        monthlyRevenueTarget: { type: 'number', description: 'Monthly revenue goal' },
+        cashReserve: { type: 'number', description: 'Current cash reserve' },
+      },
+    },
+  },
+  {
+    name: 'add_company_okr',
+    description: 'Add a strategic Objective & Key Result (OKR) to My Company Hub.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Objective title' },
+        quarter: { type: 'string', description: 'Quarter e.g. Q1, Q2, Q3, Q4' },
+        category: { type: 'string', description: 'Category', enum: ['product', 'growth', 'revenue', 'team', 'ops'] },
+        owner: { type: 'string', description: 'Responsible owner' },
+        keyResultTitle: { type: 'string', description: 'Optional measurable key result title' },
+        target: { type: 'number', description: 'Numeric target (default 100)' },
+        unit: { type: 'string', description: 'Unit e.g. %, clients, EGP' },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'update_company_okr_progress',
+    description: 'Update progress percentage (0-100) or status of a Company OKR matched by id or title.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'OKR id or title substring' },
+        progress: { type: 'number', description: 'Progress percentage 0..100' },
+        status: { type: 'string', description: 'Status', enum: ['on_track', 'at_risk', 'done'] },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'add_company_project',
+    description: 'Add a client deal or internal project to My Company pipeline.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Project or product name' },
+        client: { type: 'string', description: 'Client name' },
+        status: { type: 'string', description: 'Pipeline status', enum: ['lead', 'active', 'review', 'delivered'] },
+        value: { type: 'number', description: 'Contract / deal value' },
+        deadline: { type: 'string', description: 'YYYY-MM-DD deadline' },
+        contactPhone: { type: 'string', description: 'Optional phone' },
+        contactEmail: { type: 'string', description: 'Optional email' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'add_company_transaction',
+    description: 'Record a company revenue income or business expense in My Company financial ledger.',
+    parameters: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', description: 'revenue or expense', enum: ['revenue', 'expense'] },
+        amount: { type: 'number', description: 'Positive amount' },
+        category: { type: 'string', description: 'Category e.g. Client Deal, SaaS, Marketing, Infra' },
+        note: { type: 'string', description: 'Optional description' },
+        date: { type: 'string', description: 'YYYY-MM-DD (defaults to today)' },
+      },
+      required: ['kind', 'amount'],
+    },
+  },
 ]
 
 function findTaskByQuery(query: string) {
@@ -1277,6 +1363,15 @@ export function buildCompactContext(): string {
     },
     topOpenTasks: openTasks.slice(0, 6).map((t) => ({ title: t.title, due: t.dueDate, priority: t.priority })),
     activeCourses: courses,
+    company: s.settings.companyHub && (s.settings.workspaceTheme === 'cs' || s.settings.companyHub.profile.name || s.settings.companyHub.okrs.length > 0)
+      ? {
+          name: s.settings.companyHub.profile.name || 'My Company',
+          stage: s.settings.companyHub.profile.stage,
+          okrs: s.settings.companyHub.okrs.length,
+          projects: s.settings.companyHub.projects.length,
+          transactions: s.settings.companyHub.transactions.length,
+        }
+      : undefined,
     focusTimer: { running: focus.running, kind: focus.kind, remainingSeconds: focus.remaining },
     isAdmin,
   })
@@ -2591,6 +2686,14 @@ async function executeAgentToolInternal(
           challenges: s.challenges.slice(0, 15).map((c) => ({ title: c.title, track: c.track, completed: c.completed })),
           letters: s.letters.map((l) => ({ title: l.title, openOn: l.openOn })),
           alarms: s.settings.reminders.map((r) => ({ label: r.label, time: r.time, date: r.date, enabled: r.enabled })),
+          company: s.settings.companyHub
+            ? {
+                profile: s.settings.companyHub.profile,
+                analytics: computeCompanyAnalytics(s.settings.companyHub, today),
+                okrs: s.settings.companyHub.okrs.slice(0, 15),
+                projects: s.settings.companyHub.projects.slice(0, 15),
+              }
+            : null,
         }
         const selected = sec === 'all' ? allData : { [sec]: allData[sec] ?? null, executionScore: analytics.executionScore }
         return {
@@ -2854,6 +2957,156 @@ async function executeAgentToolInternal(
         return {
           status: 'done',
           record: { tool: name, ok: res.ok, summary: res.ok ? 'Copied text to clipboard' : 'Clipboard access blocked' },
+        }
+      }
+
+      case 'get_company_overview': {
+        const s = getState()
+        const hub: CompanyHubData = s.settings.companyHub ?? {
+          profile: { name: '', tagline: '', vision: '', industry: 'Technology / Software', stage: 'mvp', currency: 'EGP', monthlyRevenueTarget: 50000, cashReserve: 0 },
+          okrs: [],
+          projects: [],
+          transactions: [],
+          team: [],
+          decisions: [],
+        }
+        const analytics = computeCompanyAnalytics(hub, todayKey())
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Loaded ${hub.profile.name || 'My Company'} overview (Health ${analytics.healthScore}/100 · OKRs ${analytics.okrAvgProgress}% · Net ${analytics.netProfit} ${hub.profile.currency})`,
+            data: { profile: hub.profile, analytics, okrs: hub.okrs, projects: hub.projects, transactions: hub.transactions.slice(0, 20), team: hub.team, decisions: hub.decisions.slice(0, 15) },
+          },
+        }
+      }
+
+      case 'update_company_profile': {
+        const s = getState()
+        const curHub: CompanyHubData = s.settings.companyHub ?? {
+          profile: { name: '', tagline: '', vision: '', industry: 'Technology / Software', stage: 'mvp', currency: 'EGP', monthlyRevenueTarget: 50000, cashReserve: 0 },
+          okrs: [], projects: [], transactions: [], team: [], decisions: [],
+        }
+        const nextProfile = {
+          ...curHub.profile,
+          ...(typeof args.name === 'string' ? { name: args.name.trim().slice(0, 80) } : {}),
+          ...(typeof args.tagline === 'string' ? { tagline: args.tagline.trim().slice(0, 140) } : {}),
+          ...(typeof args.vision === 'string' ? { vision: args.vision.trim().slice(0, 400) } : {}),
+          ...(typeof args.industry === 'string' ? { industry: args.industry.trim().slice(0, 80) } : {}),
+          ...(typeof args.stage === 'string' ? { stage: args.stage as CompanyStage } : {}),
+          ...(typeof args.currency === 'string' ? { currency: args.currency as 'EGP' | 'USD' | 'SAR' | 'EUR' } : {}),
+          ...(args.monthlyRevenueTarget !== undefined ? { monthlyRevenueTarget: Math.max(0, Number(args.monthlyRevenueTarget) || 0) } : {}),
+          ...(args.cashReserve !== undefined ? { cashReserve: Math.max(0, Number(args.cashReserve) || 0) } : {}),
+        }
+        await updateSettings({ companyHub: { ...curHub, profile: nextProfile } })
+        return {
+          status: 'done',
+          record: { tool: name, ok: true, summary: `Updated company profile (${nextProfile.name || 'My Company'})`, data: nextProfile },
+        }
+      }
+
+      case 'add_company_okr': {
+        const title = String(args.title ?? '').trim()
+        if (!title) throw new Error('OKR title is required.')
+        const s = getState()
+        const curHub: CompanyHubData = s.settings.companyHub ?? {
+          profile: { name: '', tagline: '', vision: '', industry: 'Technology / Software', stage: 'mvp', currency: 'EGP', monthlyRevenueTarget: 50000, cashReserve: 0 },
+          okrs: [], projects: [], transactions: [], team: [], decisions: [],
+        }
+        const krTitle = typeof args.keyResultTitle === 'string' ? args.keyResultTitle.trim() : ''
+        const nextOkr: CompanyOkr = {
+          id: createId('okr'),
+          title,
+          quarter: typeof args.quarter === 'string' && args.quarter.trim() ? args.quarter.trim() : 'Q1',
+          category: (['product', 'growth', 'revenue', 'team', 'ops'].includes(String(args.category)) ? String(args.category) : 'growth') as CompanyOkr['category'],
+          priority: 'high',
+          owner: typeof args.owner === 'string' ? args.owner.trim() : '',
+          targetDate: '',
+          keyResults: krTitle
+            ? [{ id: createId('kr'), title: krTitle, current: 0, target: Math.max(1, Number(args.target) || 100), unit: typeof args.unit === 'string' ? args.unit : '%' }]
+            : [],
+          progress: 0,
+          status: 'on_track',
+          createdAt: nowIso(),
+        }
+        await updateSettings({ companyHub: { ...curHub, okrs: [nextOkr, ...curHub.okrs] } })
+        return {
+          status: 'done',
+          record: { tool: name, ok: true, summary: `Added Company OKR "${nextOkr.title}" (${nextOkr.quarter})`, data: nextOkr },
+        }
+      }
+
+      case 'update_company_okr_progress': {
+        const q = String(args.query ?? '').trim().toLowerCase()
+        const s = getState()
+        const curHub = s.settings.companyHub
+        if (!curHub) throw new Error('Company Hub is empty.')
+        const target = curHub.okrs.find((o) => o.id === args.query || o.title.toLowerCase().includes(q))
+        if (!target) throw new Error(`No Company OKR found matching "${args.query}"`)
+        const pct = args.progress !== undefined ? Math.max(0, Math.min(100, Math.round(Number(args.progress) || 0))) : computeOkrProgress(target)
+        const nextStatus = (['on_track', 'at_risk', 'done'].includes(String(args.status)) ? String(args.status) : (pct >= 100 ? 'done' : target.status)) as CompanyOkr['status']
+        const nextOkrs = curHub.okrs.map((o) => (o.id === target.id
+          ? { ...o, progress: pct, status: nextStatus, keyResults: o.keyResults.map((kr) => ({ ...kr, current: Math.round((pct / 100) * kr.target) })) }
+          : o))
+        await updateSettings({ companyHub: { ...curHub, okrs: nextOkrs } })
+        return {
+          status: 'done',
+          record: { tool: name, ok: true, summary: `Updated OKR "${target.title}" → ${pct}% (${nextStatus})` },
+        }
+      }
+
+      case 'add_company_project': {
+        const pName = String(args.name ?? '').trim()
+        if (!pName) throw new Error('Project name is required.')
+        const s = getState()
+        const curHub: CompanyHubData = s.settings.companyHub ?? {
+          profile: { name: '', tagline: '', vision: '', industry: 'Technology / Software', stage: 'mvp', currency: 'EGP', monthlyRevenueTarget: 50000, cashReserve: 0 },
+          okrs: [], projects: [], transactions: [], team: [], decisions: [],
+        }
+        const status = (['lead', 'active', 'review', 'delivered'].includes(String(args.status)) ? String(args.status) : 'active') as CompanyProjectStatus
+        const proj: CompanyProject = {
+          id: createId('proj'),
+          name: pName,
+          client: typeof args.client === 'string' ? args.client.trim() : '',
+          status,
+          value: Math.max(0, Number(args.value) || 0),
+          progress: status === 'delivered' ? 100 : 15,
+          deadline: typeof args.deadline === 'string' ? args.deadline : '',
+          contactPhone: typeof args.contactPhone === 'string' ? args.contactPhone.trim() : '',
+          contactEmail: typeof args.contactEmail === 'string' ? args.contactEmail.trim() : '',
+          notes: '',
+          createdAt: nowIso(),
+        }
+        await updateSettings({ companyHub: { ...curHub, projects: [proj, ...curHub.projects] } })
+        return {
+          status: 'done',
+          record: { tool: name, ok: true, summary: `Added project "${proj.name}" (${proj.status} · ${proj.value} ${curHub.profile.currency})`, data: proj },
+        }
+      }
+
+      case 'add_company_transaction': {
+        const amount = Number(args.amount)
+        if (!Number.isFinite(amount) || amount <= 0) throw new Error('Positive amount is required.')
+        const kind = args.kind === 'revenue' ? 'revenue' : 'expense'
+        const s = getState()
+        const curHub: CompanyHubData = s.settings.companyHub ?? {
+          profile: { name: '', tagline: '', vision: '', industry: 'Technology / Software', stage: 'mvp', currency: 'EGP', monthlyRevenueTarget: 50000, cashReserve: 0 },
+          okrs: [], projects: [], transactions: [], team: [], decisions: [],
+        }
+        const tx: CompanyTransaction = {
+          id: createId('ctx'),
+          kind,
+          amount: Math.round(amount * 100) / 100,
+          category: typeof args.category === 'string' && args.category.trim() ? args.category.trim() : (kind === 'revenue' ? 'Revenue' : 'Operations'),
+          note: typeof args.note === 'string' ? args.note.trim() : '',
+          date: typeof args.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.date) ? args.date : todayKey(),
+          createdAt: nowIso(),
+        }
+        await updateSettings({ companyHub: { ...curHub, transactions: [tx, ...curHub.transactions] } })
+        return {
+          status: 'done',
+          record: { tool: name, ok: true, summary: `Logged company ${kind}: ${tx.amount} ${curHub.profile.currency} (${tx.category})`, data: tx },
         }
       }
 

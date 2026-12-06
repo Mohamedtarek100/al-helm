@@ -93,6 +93,12 @@ export function describeToolCall(tool: string, args: Record<string, unknown>, ar
     github_list_files: ['Listing GitHub files', 'بيعرض ملفات GitHub'],
     train_ai_memory: ['Saving to memory', 'بيحفظ في الذاكرة'],
     search_ai_memory: ['Searching memory', 'بيدوّر في الذاكرة'],
+    get_company_overview: ['Analyzing your company KPIs & OKRs', 'بيحلل بيانات وأهداف شركتك'],
+    update_company_profile: ['Updating company profile', 'بيحدّث بيانات شركتك'],
+    add_company_okr: [`Adding company OKR “${q}”`, `بيضيف هدف استراتيجي «${q}»`],
+    update_company_okr_progress: ['Updating OKR progress', 'بيحدّث تقدم هدف الشركة'],
+    add_company_project: [`Adding project “${q}”`, `بيضيف مشروع «${q}» للشركة`],
+    add_company_transaction: ['Recording company transaction', 'بيسجّل معاملة مالية للشركة'],
   }
   const entry = map[tool]
   if (entry) return ar ? entry[1] : entry[0]

@@ -1,7 +1,8 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
-import { BellIcon, BookIcon, BotSparkIcon, CogIcon, HomeIcon, CalendarIcon, CheckSquareIcon, MenuIcon, CloseIcon, PaletteIcon, SparkIcon, TimerIcon, TrendIcon, SunIcon, MoonIcon, MonitorIcon } from '../components/icons'
+import { BellIcon, BoardIcon, BookIcon, BotSparkIcon, BuildingIcon, CogIcon, HomeIcon, CalendarIcon, CheckSquareIcon, MenuIcon, CloseIcon, PaletteIcon, SparkIcon, TimerIcon, TrendIcon, SunIcon, MoonIcon, MonitorIcon } from '../components/icons'
 import { useCollection, updateSettings, useSettings, syncServerAnnouncements } from '../services/store'
+import { useToast } from '../components/toastContext'
 import { setAgentUiContext } from '../services/aiProgress'
 import { useAdminGate } from '../services/edge/adminGate'
 import { UpdateBanner } from '../components/UpdateBanner'
@@ -21,6 +22,8 @@ const nav: { to: string; key: TranslationKey; icon: typeof HomeIcon; end?: boole
   { to: '/calendar', key: 'calendarPage', icon: CalendarIcon },
   { to: '/tasks', key: 'tasks', icon: CheckSquareIcon },
   { to: '/focus', key: 'focus', icon: TimerIcon },
+  { to: '/company', key: 'companyNav', icon: BuildingIcon, csOnly: true },
+  { to: '/whiteboard', key: 'whiteboardNav', icon: BoardIcon },
   { to: '/courses', key: 'coursesNav', icon: BookIcon, csOnly: true },
   { to: '/automations', key: 'automationsNav', icon: SparkIcon, csOnly: true },
   { to: '/studio', key: 'studio', icon: PaletteIcon, dreamOnly: true },
@@ -75,6 +78,7 @@ function ThemeToggle() {
 
 export function AppShell() {
   const { t, language, setLanguage } = useI18n()
+  const { notify } = useToast()
   const location = useLocation()
   const settings = useSettings()
   const isCs = settings.workspaceTheme === 'cs'
@@ -82,6 +86,20 @@ export function AppShell() {
   useEffect(() => {
     setAgentUiContext({ route: location.pathname })
   }, [location.pathname])
+
+  useEffect(() => {
+    const onOfflineSynced = (event: Event) => {
+      const count = (event as CustomEvent<{ count?: number }>).detail?.count ?? 1
+      notify(
+        language === 'en'
+          ? `Back online — synced ${count} offline change(s) to your account!`
+          : `رجع الإنترنت — تمت مزامنة ${count} تغييرات أوفلاين مع حسابك بنجاح!`,
+        'success',
+      )
+    }
+    window.addEventListener('alhelm:offline-synced', onOfflineSynced)
+    return () => window.removeEventListener('alhelm:offline-synced', onOfflineSynced)
+  }, [language, notify])
   const notifications = useCollection('notifications')
   const tasks = useCollection('tasks')
   const unread = notifications.filter((item) => !item.read).length
@@ -142,8 +160,8 @@ export function AppShell() {
   const themedNav = nav.filter((item) => (isCs ? !item.dreamOnly : !item.csOnly))
   const items = adminGate.state === 'authorized' ? [...themedNav, adminNavItem] : themedNav
   const mobileBottomTargets = isCs
-    ? ['/', '/tasks', '/focus', '/courses', '/tools']
-    : ['/', '/tasks', '/focus', '/studio', '/schedule']
+    ? ['/', '/tasks', '/company', '/whiteboard', '/tools']
+    : ['/', '/tasks', '/whiteboard', '/studio', '/schedule']
   // The drawer is closed by the user (backdrop, close button, link tap) rather
   // than by an effect watching the route. Closing on tap is what actually
   // happens, it leaves no half-closed drawer if a navigation is cancelled, and

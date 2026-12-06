@@ -4,7 +4,7 @@ import { Button } from '../components/Button'
 import { useToast } from '../components/toastContext'
 import { Card, CardHeader } from '../components/Card'
 import { EmptyState, ProgressBar } from '../components/Display'
-import { BotSparkIcon, CheckIcon, CheckSquareIcon, ClockIcon, MonitorIcon, MoonIcon, PaletteIcon, PlusIcon, SparkIcon, SunIcon, TargetIcon, TimerIcon, BookIcon } from '../components/icons'
+import { BoardIcon, BotSparkIcon, BuildingIcon, CheckIcon, CheckSquareIcon, ClockIcon, FileDocIcon, MonitorIcon, MoonIcon, PaletteIcon, PlusIcon, SmartphoneIcon, SparkIcon, SunIcon, TargetIcon, TimerIcon, BookIcon } from '../components/icons'
 import { WEEKDAY_SHORT, SUBJECT_COLOR_HEX, SESSION_TYPE_LABELS } from '../services/domain'
 import { computeProductivityAnalytics } from '../services/analytics'
 import { runAutomationRule } from '../services/automations'
@@ -113,8 +113,9 @@ export function HomePage() {
             <Link to="/focus"><Button variant="secondary" leadingIcon={<TimerIcon size={17} />}>{t('focusTitle')}</Button></Link>
             {isCs ? (
               <>
+                <Link to="/company"><Button variant="secondary" leadingIcon={<BuildingIcon size={17} />}>{t('companyNav')}</Button></Link>
+                <Link to="/whiteboard"><Button variant="secondary" leadingIcon={<BoardIcon size={17} />}>{t('whiteboardNav')}</Button></Link>
                 <Link to="/courses"><Button variant="secondary" leadingIcon={<BookIcon size={17} />}>{t('coursesNav')}</Button></Link>
-                <Link to="/automations"><Button variant="secondary" leadingIcon={<SparkIcon size={17} />}>{t('automationsNav')}</Button></Link>
                 <Button
                   variant="secondary"
                   leadingIcon={<BotSparkIcon size={17} />}
@@ -126,6 +127,7 @@ export function HomePage() {
               </>
             ) : (
               <>
+                <Link to="/whiteboard"><Button variant="secondary" leadingIcon={<BoardIcon size={17} />}>{t('whiteboardNav')}</Button></Link>
                 <Link to="/studio"><Button variant="secondary" leadingIcon={<PaletteIcon size={17} />}>{t('studio')}</Button></Link>
                 <Link to="/schedule"><Button variant="secondary" leadingIcon={<ClockIcon size={17} />}>{t('schedule')}</Button></Link>
                 <Button
@@ -391,28 +393,36 @@ export function HomePage() {
                 </div>
               )}
               <div className="cs-dock-actions">
-                <button
-                  type="button"
-                  className="cs-dock-btn"
-                  onClick={() => window.dispatchEvent(new CustomEvent('alhelm:open-ai', {
-                    detail: { prompt: language === 'en' ? 'Generate a PDF executive plan for my tasks, courses, and focus targets today' : 'اعملي ملف PDF تنفيذي بخطة مهامي وكورساتي وأهداف التركيز النهارده' },
-                  }))}
-                >
-                  <span>📄</span>
-                  <span>{language === 'en' ? 'Daily Plan PDF' : 'خطة اليوم PDF'}</span>
-                </button>
+                <Link to="/company" className="cs-dock-btn">
+                  <BuildingIcon size={15} />
+                  <span>{t('companyNav')}</span>
+                </Link>
+                <Link to="/whiteboard" className="cs-dock-btn">
+                  <BoardIcon size={15} />
+                  <span>{t('whiteboardNav')}</span>
+                </Link>
                 <Link to="/tools" className="cs-dock-btn">
-                  <span>📱</span>
+                  <SmartphoneIcon size={15} />
                   <span>{language === 'en' ? 'Tools & Mobile' : 'الأدوات والموبايل'}</span>
                 </Link>
                 <button
                   type="button"
                   className="cs-dock-btn"
                   onClick={() => window.dispatchEvent(new CustomEvent('alhelm:open-ai', {
-                    detail: { prompt: language === 'en' ? 'Analyze my productivity score and build my action sprint for today' : 'حلل مؤشر إنجازي واعملي خطة سبرنت تنفيذية لليوم' },
+                    detail: { prompt: language === 'en' ? 'Generate a PDF executive plan for my company, tasks, courses, and focus targets today' : 'اعملي ملف PDF تنفيذي بخطة شركتي ومهامي وكورساتي وأهداف التركيز النهارده' },
                   }))}
                 >
-                  <span>🤖</span>
+                  <FileDocIcon size={15} />
+                  <span>{language === 'en' ? 'Daily Plan PDF' : 'خطة اليوم PDF'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="cs-dock-btn"
+                  onClick={() => window.dispatchEvent(new CustomEvent('alhelm:open-ai', {
+                    detail: { prompt: language === 'en' ? 'Analyze my productivity & company score and build my action sprint for today' : 'حلل مؤشر إنجازي وبيانات شركتي واعملي خطة سبرنت تنفيذية لليوم' },
+                  }))}
+                >
+                  <BotSparkIcon size={15} />
                   <span>{language === 'en' ? 'AI Sprint Coach' : 'كوتش الـ AI'}</span>
                 </button>
               </div>
