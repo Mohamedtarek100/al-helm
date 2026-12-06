@@ -1,16 +1,15 @@
 /**
  * 4uLife Cloud AI Edge Gateway (`supabase/functions/ai-chat`).
  *
- * Gives ALL 4uLife mobile (Android APK) and desktop users instant, zero-cooldown,
- * zero-popup, multimodal AI when the app owner configures ONE free-tier secret
- * (zero credit card needed!) via `supabase secrets set`:
- *   - GROQ_API_KEY        (Groq Free: 14,400 req/day, Llama 3.3 70B & Llama 4 Vision)
- *   - CEREBRAS_API_KEY    (Cerebras Free: 14,400 req/day, Llama 3.3 70B @ 2,000 tok/s)
- *   - GEMINI_API_KEY      (Google AI Studio Free: 1,500 req/day, Gemini 2.5 Flash + Vision)
- *   - GITHUB_MODELS_TOKEN (GitHub Models Free: GPT-4o / GPT-4o-mini)
- *   - OPENROUTER_API_KEY  (OpenRouter Free `:free` models)
+ * Powers ALL 4uLife Mobile (Android APK) & Web users with instant, zero-cooldown,
+ * multimodal, 58-tool AI — zero API key needed on client devices!
  *
- * Automatically fails over across every configured provider if one hits a rate limit.
+ * Server-side secrets (`supabase secrets set`):
+ *   - GEMINI_API_KEY      (Primary: Gemini 3.8 Flash -> 3.5 Flash -> 3.5 Flash Lite · Native Tools + Vision!)
+ *   - GROQ_API_KEY        (Optional failover: Llama 3.3 70B & Llama 4 Vision)
+ *   - CEREBRAS_API_KEY    (Optional failover: Llama 3.3 70B @ 2,000 tok/s)
+ *   - GITHUB_MODELS_TOKEN (Optional failover: GPT-4o / GPT-4o-mini)
+ *   - OPENROUTER_API_KEY  (Optional failover: Llama 3.3 70B :free)
  */
 
 const CORS_HEADERS: Record<string, string> = {
@@ -20,18 +19,45 @@ const CORS_HEADERS: Record<string, string> = {
   'Content-Type': 'application/json; charset=utf-8',
 }
 
+interface OpenAiToolCall {
+  id: string
+  type?: string
+  thoughtSignature?: string
+  function: { name: string; arguments: string }
+}
+
 interface IncomingMessage {
   role: 'system' | 'user' | 'assistant' | 'tool'
   content: unknown
   tool_call_id?: string
-  tool_calls?: unknown[]
+  tool_calls?: OpenAiToolCall[]
+  name?: string
+}
+
+interface OpenAiToolDef {
+  type?: string
+  function?: {
+    name: string
+    description?: string
+    parameters?: {
+      type?: string
+      properties?: Record<string, { type?: string; description?: string; enum?: string[] }>
+      required?: string[]
+    }
+  }
 }
 
 interface GatewayBody {
   messages?: IncomingMessage[]
-  tools?: unknown[]
+  tools?: OpenAiToolDef[]
   hasImages?: boolean
 }
+
+const GEMINI_FAILOVER_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+]
 
 function jsonRes(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: CORS_HEADERS })
@@ -39,12 +65,200 @@ function jsonRes(body: unknown, status = 200): Response {
 
 function configuredProviders(): string[] {
   const list: string[] = []
+  if (Deno.env.get('GEMINI_API_KEY')?.trim()) list.push('gemini')
   if (Deno.env.get('GROQ_API_KEY')?.trim()) list.push('groq')
   if (Deno.env.get('CEREBRAS_API_KEY')?.trim()) list.push('cerebras')
-  if (Deno.env.get('GEMINI_API_KEY')?.trim()) list.push('gemini')
   if (Deno.env.get('GITHUB_MODELS_TOKEN')?.trim()) list.push('github')
   if (Deno.env.get('OPENROUTER_API_KEY')?.trim()) list.push('openrouter')
   return list
+}
+
+function convertToolsToGeminiDeclarations(tools?: OpenAiToolDef[]): Array<Record<string, unknown>> {
+  if (!Array.isArray(tools) || tools.length === 0) return []
+  const decls: Array<Record<string, unknown>> = []
+  for (const t of tools) {
+    const fn = t?.function
+    if (!fn?.name) continue
+    const props = fn.parameters?.properties ?? {}
+    const geminiProps: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(props)) {
+      geminiProps[k] = {
+        type: String(v?.type ?? 'string').toUpperCase(),
+        description: String(v?.description ?? ''),
+        ...(Array.isArray(v?.enum) && v.enum.length > 0 ? { enum: v.enum } : {}),
+      }
+    }
+    decls.push({
+      name: fn.name,
+      description: String(fn.description ?? ''),
+      parameters: {
+        type: 'OBJECT',
+        properties: geminiProps,
+        ...(Array.isArray(fn.parameters?.required) && fn.parameters!.required!.length > 0
+          ? { required: fn.parameters!.required }
+          : {}),
+      },
+    })
+  }
+  return decls
+}
+
+function convertMessagesToGeminiContents(messages: IncomingMessage[]): Array<{ role: 'user' | 'model'; parts: Array<Record<string, unknown>> }> {
+  const toolIdToName = new Map<string, string>()
+  const contents: Array<{ role: 'user' | 'model'; parts: Array<Record<string, unknown>> }> = []
+
+  for (const m of messages) {
+    if (m.role === 'system') continue
+
+    if (m.role === 'assistant') {
+      const parts: Array<Record<string, unknown>> = []
+      if (typeof m.content === 'string' && m.content.trim()) {
+        parts.push({ text: m.content })
+      }
+      if (Array.isArray(m.tool_calls)) {
+        for (const tc of m.tool_calls) {
+          if (!tc?.function?.name) continue
+          if (tc.id) toolIdToName.set(tc.id, tc.function.name)
+          let args: Record<string, unknown> = {}
+          try {
+            args = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>
+          } catch {
+            args = {}
+          }
+          parts.push({
+            functionCall: { name: tc.function.name, args },
+            ...(tc.thoughtSignature ? { thoughtSignature: tc.thoughtSignature } : {}),
+          })
+        }
+      }
+      if (parts.length > 0) contents.push({ role: 'model', parts })
+      continue
+    }
+
+    if (m.role === 'tool') {
+      const fnName = (m.tool_call_id && toolIdToName.get(m.tool_call_id)) || m.name || 'tool_result'
+      let responseObj: Record<string, unknown> = {}
+      try {
+        const parsed = typeof m.content === 'string' ? JSON.parse(m.content) : m.content
+        responseObj = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? (parsed as Record<string, unknown>)
+          : { result: parsed }
+      } catch {
+        responseObj = { result: String(m.content ?? '') }
+      }
+      const part = { functionResponse: { name: fnName, response: responseObj } }
+      const last = contents[contents.length - 1]
+      if (last && last.role === 'user' && last.parts.every((p) => 'functionResponse' in p)) {
+        last.parts.push(part)
+      } else {
+        contents.push({ role: 'user', parts: [part] })
+      }
+      continue
+    }
+
+    // User turn (supports multimodal text + base64 image_url!)
+    const parts: Array<Record<string, unknown>> = []
+    if (Array.isArray(m.content)) {
+      for (const item of m.content as Array<{ type?: string; text?: string; image_url?: { url?: string } }>) {
+        if (item.type === 'text' && item.text) parts.push({ text: item.text })
+        else if (item.type === 'image_url' && item.image_url?.url) {
+          const match = /^data:([^;]+);base64,(.+)$/.exec(item.image_url.url)
+          if (match) parts.push({ inline_data: { mime_type: match[1], data: match[2] } })
+        }
+      }
+    } else if (typeof m.content === 'string' && m.content.trim()) {
+      parts.push({ text: m.content })
+    }
+    if (parts.length > 0) contents.push({ role: 'user', parts })
+  }
+
+  return contents
+}
+
+async function callGeminiWithFailover(
+  apiKey: string,
+  messages: IncomingMessage[],
+  tools?: OpenAiToolDef[],
+): Promise<{ ok: boolean; status: number; data: unknown }> {
+  const sys = messages.filter((m) => m.role === 'system').map((m) => String(m.content ?? '')).join('\n')
+  const contents = convertMessagesToGeminiContents(messages)
+  const decls = convertToolsToGeminiDeclarations(tools)
+
+  let lastStatus = 500
+  let lastData: unknown = {}
+
+  for (const model of GEMINI_FAILOVER_MODELS) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+    const payload: Record<string, unknown> = {
+      ...(sys ? { system_instruction: { parts: [{ text: sys }] } } : {}),
+      contents,
+      ...(decls.length > 0 ? { tools: [{ function_declarations: decls }] } : {}),
+    }
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify(payload),
+    })
+
+    const raw = await res.json().catch(() => ({})) as {
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{
+            text?: string
+            thoughtSignature?: string
+            functionCall?: { name: string; args?: Record<string, unknown> }
+          }>
+        }
+      }>
+      error?: { message?: string }
+    }
+
+    if (!res.ok) {
+      lastStatus = res.status
+      lastData = raw
+      // Retry next model in failover chain on 429, 503, 500, or 404
+      if ([404, 429, 500, 502, 503, 504].includes(res.status)) continue
+      return { ok: false, status: res.status, data: raw }
+    }
+
+    const parts = raw.candidates?.[0]?.content?.parts ?? []
+    const text = parts.map((p) => p.text ?? '').join('\n').trim()
+    const toolCalls: OpenAiToolCall[] = parts
+      .filter((p): p is { functionCall: { name: string; args?: Record<string, unknown> }; thoughtSignature?: string } => Boolean(p.functionCall?.name))
+      .map((p, idx) => ({
+        id: `gcall_${Date.now()}_${idx}`,
+        type: 'function',
+        ...(p.thoughtSignature ? { thoughtSignature: p.thoughtSignature } : {}),
+        function: {
+          name: p.functionCall.name,
+          arguments: JSON.stringify(p.functionCall.args ?? {}),
+        },
+      }))
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        provider: 'gemini',
+        model,
+        choices: [
+          {
+            message: {
+              role: 'assistant',
+              content: text || null,
+              ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+            },
+          },
+        ],
+      },
+    }
+  }
+
+  return { ok: false, status: lastStatus, data: lastData }
 }
 
 async function callOpenAiCompat(
@@ -52,7 +266,7 @@ async function callOpenAiCompat(
   apiKey: string,
   model: string,
   messages: IncomingMessage[],
-  tools?: unknown[],
+  tools?: OpenAiToolDef[],
   extraHeaders: Record<string, string> = {},
 ): Promise<{ ok: boolean; status: number; data: unknown }> {
   const payload: Record<string, unknown> = { model, messages }
@@ -73,58 +287,6 @@ async function callOpenAiCompat(
   return { ok: res.ok, status: res.status, data }
 }
 
-async function callGeminiCompat(
-  apiKey: string,
-  messages: IncomingMessage[],
-): Promise<{ ok: boolean; status: number; data: unknown }> {
-  const sys = messages.filter((m) => m.role === 'system').map((m) => String(m.content ?? '')).join('\n')
-  const contents = messages
-    .filter((m) => m.role === 'user' || m.role === 'assistant')
-    .map((m) => {
-      const role = m.role === 'assistant' ? 'model' : 'user'
-      if (Array.isArray(m.content)) {
-        const parts: Array<Record<string, unknown>> = []
-        for (const item of m.content as Array<{ type?: string; text?: string; image_url?: { url?: string } }>) {
-          if (item.type === 'text' && item.text) parts.push({ text: item.text })
-          else if (item.type === 'image_url' && item.image_url?.url) {
-            const match = /^data:([^;]+);base64,(.+)$/.exec(item.image_url.url)
-            if (match) parts.push({ inline_data: { mime_type: match[1], data: match[2] } })
-          }
-        }
-        return { role, parts: parts.length ? parts : [{ text: '' }] }
-      }
-      return { role, parts: [{ text: String(m.content ?? '') }] }
-    })
-
-  const url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent'
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: JSON.stringify({
-      ...(sys ? { system_instruction: { parts: [{ text: sys }] } } : {}),
-      contents,
-    }),
-  })
-  const raw = await res.json().catch(() => ({})) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
-    error?: { message?: string }
-  }
-  if (!res.ok) return { ok: false, status: res.status, data: raw }
-  const text = (raw.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('\n').trim()
-  return {
-    ok: true,
-    status: 200,
-    data: {
-      provider: 'gemini',
-      model: 'gemini-2.5-flash',
-      choices: [{ message: { role: 'assistant', content: text } }],
-    },
-  }
-}
-
 Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS })
@@ -137,6 +299,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       configured: providers.length > 0,
       providers,
       primary: providers[0] ?? null,
+      primaryModel: providers[0] === 'gemini' ? GEMINI_FAILOVER_MODELS[0] : null,
     })
   }
 
@@ -156,20 +319,22 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   const body = await req.json().catch(() => ({})) as GatewayBody
-  const messages = Array.isArray(body.messages) ? body.messages.slice(-20) : []
+  const messages = Array.isArray(body.messages) ? body.messages.slice(-24) : []
   if (messages.length === 0) {
     return jsonRes({ ok: false, error: 'messages array is required' }, 400)
   }
 
   const hasImages = Boolean(body.hasImages)
-  const ordered = hasImages
-    ? [...providers.filter((p) => p === 'gemini' || p === 'groq' || p === 'github' || p === 'openrouter'), ...providers.filter((p) => p === 'cerebras')]
-    : providers
-
   let lastError = 'All configured cloud AI providers failed.'
-  for (const prov of ordered) {
+
+  for (const prov of providers) {
     try {
-      if (prov === 'groq') {
+      if (prov === 'gemini') {
+        const key = Deno.env.get('GEMINI_API_KEY')!.trim()
+        const out = await callGeminiWithFailover(key, messages, body.tools)
+        if (out.ok) return jsonRes(out.data)
+        lastError = `gemini (${out.status})`
+      } else if (prov === 'groq') {
         const key = Deno.env.get('GROQ_API_KEY')!.trim()
         const model = hasImages ? 'meta-llama/llama-4-scout-17b-16e-instruct' : 'llama-3.3-70b-versatile'
         const out = await callOpenAiCompat('https://api.groq.com/openai/v1/chat/completions', key, model, messages, hasImages ? undefined : body.tools)
@@ -180,11 +345,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
         const out = await callOpenAiCompat('https://api.cerebras.ai/v1/chat/completions', key, 'llama-3.3-70b', messages, body.tools)
         if (out.ok) return jsonRes({ ...(out.data as Record<string, unknown>), provider: 'cerebras', model: 'llama-3.3-70b' })
         lastError = `cerebras (${out.status})`
-      } else if (prov === 'gemini') {
-        const key = Deno.env.get('GEMINI_API_KEY')!.trim()
-        const out = await callGeminiCompat(key, messages)
-        if (out.ok) return jsonRes(out.data)
-        lastError = `gemini (${out.status})`
       } else if (prov === 'github') {
         const key = Deno.env.get('GITHUB_MODELS_TOKEN')!.trim()
         const out = await callOpenAiCompat('https://models.github.ai/inference/chat/completions', key, 'openai/gpt-4o-mini', messages, body.tools)

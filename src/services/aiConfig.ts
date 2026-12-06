@@ -68,7 +68,7 @@ export const DEFAULT_MODELS: Record<AiProvider, string> = {
   local: 'local-smart-v3',
   groq: 'llama-3.3-70b-versatile',
   cerebras: 'llama-3.3-70b',
-  gemini: 'gemini-2.5-flash',
+  gemini: 'gemini-3.8-flash',
   github: 'openai/gpt-4o-mini',
   openrouter: 'meta-llama/llama-3.3-70b-instruct:free',
   openai: 'gpt-4o-mini',
@@ -89,7 +89,7 @@ export const MODEL_PRESETS: Record<Exclude<AiProvider, 'local'>, string[]> = {
   ],
   groq: ['llama-3.3-70b-versatile', 'meta-llama/llama-4-scout-17b-16e-instruct', 'qwen-qwq-32b', 'llama-3.1-8b-instant'],
   cerebras: ['llama-3.3-70b', 'qwen-3-32b', 'llama3.1-8b'],
-  gemini: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+  gemini: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
   github: ['openai/gpt-4o-mini', 'openai/gpt-4o', 'deepseek/DeepSeek-R1', 'meta/Llama-3.3-70B-Instruct'],
   openrouter: [
     'meta-llama/llama-3.3-70b-instruct:free',
@@ -127,8 +127,10 @@ function isTestEnv(): boolean {
   )
 }
 
+const CLOUD_MIGRATION_KEY = 'alhelm.device.aiCloudDefault.v201'
+
 function defaultProviderForEnv(): AiProvider {
-  return isTestEnv() ? 'local' : 'pollinations'
+  return isTestEnv() ? 'local' : 'cloud'
 }
 
 const listeners = new Set<() => void>()
@@ -147,15 +149,24 @@ export function loadAiConfig(): AiConfig {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return fallback
     const parsed = JSON.parse(raw) as Partial<AiConfig>
-    const provider: AiProvider = parsed.provider && VALID_PROVIDERS.has(parsed.provider)
+    let provider: AiProvider = parsed.provider && VALID_PROVIDERS.has(parsed.provider)
       ? parsed.provider
       : fallbackProvider
+    const apiKey = typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : ''
+
+    // One-time upgrade for existing browsers that defaulted to flaky keyless Pollinations/Puter
+    if (!isTestEnv() && !apiKey && (provider === 'pollinations' || provider === 'puter') && !localStorage.getItem(CLOUD_MIGRATION_KEY)) {
+      provider = 'cloud'
+      localStorage.setItem(CLOUD_MIGRATION_KEY, '1')
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...parsed, provider: 'cloud', model: DEFAULT_MODELS.cloud }))
+    }
+
     const persona: AiPersona = parsed.persona && VALID_PERSONAS.has(parsed.persona)
       ? parsed.persona
       : 'copilot'
     return {
       provider,
-      apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '',
+      apiKey,
       model: typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : DEFAULT_MODELS[provider],
       customBaseUrl: typeof parsed.customBaseUrl === 'string' && parsed.customBaseUrl.trim()
         ? parsed.customBaseUrl.trim()

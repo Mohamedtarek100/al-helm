@@ -8,7 +8,7 @@
 > the whole document.** This is the single source of truth for every future
 > developer and coding agent.
 
-**Last updated:** 2026-12-06 (2.0.0 Trainable Personal AI Brain RAG, Wllama CPU/WASM Neural LLM, Supabase Cloud AI Edge Gateway & Hardened Multi-Engine AI)
+**Last updated:** 2026-12-06 (2.0.1 Live 4uLife Cloud AI Default — Google Gemini 3.8 Flash Native 58-Tool Calling + Vision + Auto-Failover)
 
 ---
 
@@ -21,7 +21,7 @@
 | Distribution repository | `Mohamedtarek100/al-helm-app` (public artifacts only — never source) |
 | Main development branch | `master` |
 | Android application ID | `com.alhelm.studyplanner` |
-| Current version | **2.0.0** (versionCode **22**) — see §7 for the release state |
+| Current version | **2.0.1** (versionCode **23**) — see §7 for the release state |
 | Production Supabase project ref | `warepmhybetvjzgvpuqf` |
 | Production Supabase URL | `https://warepmhybetvjzgvpuqf.supabase.co` |
 | Firebase project | `ulife-e4b04` — **Android FCM only** (see §3.8) |
@@ -362,3 +362,10 @@ Baseline established by the previous agent. Known defects: silent alarms, unreli
 - **Production Cloud AI Edge Gateway (`supabase/functions/ai-chat/index.ts`) + Free No-Card Providers (`cerebras`, `github`, `groq`, `gemini`):** Multi-provider failover Edge Function deployed to production `warepmhybetvjzgvpuqf`, plus hardened `puterEngine.ts` (explicit auth check + 18s timeout — zero silent hangs) and Pollinations cooldown guard.
 
 - **2026-12-06** — 2.0.0 (versionCode 22). Verified via full Vitest suite, TypeScript (app + edge), i18n parity, oxlint, secret scan, migration check, live Edge Function check, production build, and live Desktop + Mobile browser E2E verification.
+
+### 7.8 2.0.1 — versionCode 23 (Live Gemini 3.8 Flash Cloud AI Default)
+
+- **Server-side Gemini 3.8 Flash Gateway (`supabase/functions/ai-chat`):** Configured production `GEMINI_API_KEY` secret on Supabase (`warepmhybetvjzgvpuqf`), upgraded `ai-chat` to full native Gemini function calling (`function_declarations` + `functionCall` / `functionResponse`), multimodal image `inline_data`, and automatic failover (`gemini-3.8-flash` → `gemini-3.5-flash` → `gemini-3.5-flash-lite`).
+- **Default Cloud AI (`aiConfig.ts`, `AiAgentDrawer.tsx`):** Switched default browser/APK provider to `cloud` (`⚡ Gemini Cloud`) with one-time auto-upgrade for existing keyless Pollinations/Puter users and updated Gemini presets to `gemini-3.8-flash`.
+
+- **2026-12-06** — 2.0.1 (versionCode 23). Verified via full Vitest suite, TypeScript (app + edge), i18n parity, oxlint, secret scan, migration check, live Gemini 3.8 back-to-back browser E2E verification (native tool calling, coding, PDF generation).

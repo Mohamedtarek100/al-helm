@@ -512,7 +512,7 @@ async function runPollinationsTurn(
         choices?: Array<{
           message?: {
             content?: string | null
-            tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>
+            tool_calls?: Array<{ id: string; thoughtSignature?: string; function: { name: string; arguments: string } }>
           }
         }>
       }
@@ -775,7 +775,7 @@ async function runCloudGatewayTurn(
         choices?: Array<{
           message?: {
             content?: string | null
-            tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>
+            tool_calls?: Array<{ id: string; thoughtSignature?: string; function: { name: string; arguments: string } }>
           }
         }>
       }
@@ -807,10 +807,16 @@ async function runCloudGatewayTurn(
           const outcome = await executeAgentTool(call.function.name, parsedArgs, { navigate })
           if (outcome.status === 'needs_confirmation') {
             pending = outcome.pending
-            messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ status: 'awaiting_user_confirmation' }) })
+            messages.push({ role: 'tool', tool_call_id: call.id, name: call.function.name, content: JSON.stringify({ status: 'awaiting_user_confirmation' }) })
           } else {
             actions.push(outcome.record)
-            messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(outcome.record) })
+            const compactToolResult = {
+              ok: outcome.record.ok,
+              summary: outcome.record.summary,
+              ...(outcome.record.artifact ? { filename: outcome.record.artifact.filename, sizeBytes: outcome.record.artifact.sizeBytes } : {}),
+              ...(outcome.record.data && !outcome.record.artifact ? { data: outcome.record.data } : {}),
+            }
+            messages.push({ role: 'tool', tool_call_id: call.id, name: call.function.name, content: JSON.stringify(compactToolResult).slice(0, 6000) })
           }
         }
         if (pending) {
@@ -828,6 +834,13 @@ async function runCloudGatewayTurn(
     }
     return { reply: actions.map((a) => `✓ ${a.summary}`).join('\n') || 'Done.', actions, pending }
   } catch {
+    if (actions.length > 0) {
+      return {
+        reply: (ar ? 'تم تنفيذ طلبك بنجاح ⚡:\n' : 'Executed your request ⚡:\n') + actions.map((a) => `${a.ok ? '✅' : '⚠️'} ${a.summary}`).join('\n'),
+        actions,
+        pending,
+      }
+    }
     return runLocalCommandTurn(userText, navigate, attachments)
   }
 }
@@ -1232,7 +1245,7 @@ async function runSingleLocalCommand(
     const dueDate = parseNaturalDate(text, today) ?? today
     const priority = /(عاجل|عاجله|مستعجل|مستعجله|ضروري|urgent)/.test(norm) ? 'urgent' : /(مهم|عالي|عاليه|high)/.test(norm) ? 'high' : 'medium'
     const title = text
-      .replace(/(ازيك|يا صاحبي|عايزك|ضيف|اضف|أضف|اعمل|تعمل|تعملي|اعملي|سجل|حط|لي|مهمة|مهمه|تاسك|جديدة|جديده|جديد|عاجلة|عاجله|عاجل|مستعجلة|مستعجله|مستعجل|بكرة|بكره|غدا|غداً|بعد بكرة|بعد بكره|النهاردة|النهارده|اليوم|ونص|ونصف|وربع|بالليل|بليل|الصبح|صباحا|مساء|الفجر|الضهر|الظهر|العصر|المغرب|العشاء|add|create|new|task|todo|urgent|high|tomorrow|today|at\s+\d{1,2}(:\d{2})?\s*(am|pm)?|الساعة\s+\d{1,2}(:\d{2})?|الساعه\s+\d{1,2}(:\d{2})?)/gi, ' ')
+      .replace(/(ازيك|يا صاحبي|عايزك|ضيف|اضف|أضف|اعملي|تعملي|اعمل|تعمل|سجل|حط|لي|مهمة|مهمه|تاسك|جديدة|جديده|جديد|عاجلة|عاجله|عاجل|مستعجلة|مستعجله|مستعجل|بكرة|بكره|غدا|غداً|بعد بكرة|بعد بكره|النهاردة|النهارده|اليوم|ونص|ونصف|وربع|بالليل|بليل|الصبح|صباحا|مساء|الفجر|الضهر|الظهر|العصر|المغرب|العشاء|add|create|new|task|todo|urgent|high|tomorrow|today|at\s+\d{1,2}(:\d{2})?\s*(am|pm)?|الساعة\s+\d{1,2}(:\d{2})?|الساعه\s+\d{1,2}(:\d{2})?)/gi, ' ')
       .replace(/\s+/g, ' ')
       .trim() || (ar ? 'مهمة جديدة' : 'New task')
     await run('create_task', { title, dueDate, dueTime, priority })
@@ -1322,7 +1335,7 @@ async function runSingleLocalCommand(
   if (/(pdf|بي دي اف|بى دى اف|ملف pdf)/.test(norm) && /(اعمل|اعملي|انشئ|ولّد|ولد|حول|حوّل|صدر|صدّر|جهز|create|make|generate|export|build|convert)/.test(norm)) {
     const s = getState()
     const cleanTitle = text
-      .replace(/(اعمل|اعملي|لي|انشئ|ولّد|ولد|حول|حوّل|صدر|صدّر|جهز|ملف|تقرير|بي دي اف|بى دى اف|pdf|create|make|generate|export|build|convert|a|to|about|عن|بخصوص|لـ)/gi, ' ')
+      .replace(/(اعملي|اعمل|لي|انشئ|ولّد|ولد|حوّل|حول|صدّر|صدر|جهز|ملف|تقرير|بي دي اف|بى دى اف|pdf|create|make|generate|export|build|convert|a|to|about|عن|بخصوص|لـ)/gi, ' ')
       .replace(/\s+/g, ' ')
       .trim() || (ar ? 'تقرير 4uLife الذكي' : '4uLife Smart Report')
     const openTasks = s.tasks.filter((t) => !t.completed).slice(0, 12)

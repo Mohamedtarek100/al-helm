@@ -5,6 +5,14 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
+## 2.0.1 — versionCode 23
+
+### Live 4uLife Cloud AI Powered by Google Gemini 3.8 Flash (Default Out of the Box!)
+- **Instant Gemini 3.8 Flash Cloud AI Default:** Activated the production 4uLife Cloud AI Edge Gateway (`supabase/functions/ai-chat`) with server-side `GEMINI_API_KEY`, full native **58-tool function calling**, **multimodal Vision** (images/screenshots/photos), and automatic **`gemini-3.8-flash` → `gemini-3.5-flash` → `gemini-3.5-flash-lite`** failover — zero API key required on any mobile phone or laptop, zero 45-second cooldown!
+- **Automatic Seamless Upgrade:** Existing users previously on anonymous Pollinations/Puter automatically upgrade to **⚡ Gemini Cloud** on launch while preserving local CPU offline (`Wllama`), GPU (`WebLLM`), and personal trained AI Brain (`🧠 Train`).
+
+---
+
 ## 2.0.0 — versionCode 22
 
 ### Trainable Personal AI Brain (RAG), Universal CPU/WASM Neural LLM (Wllama), 4uLife Cloud AI Edge Gateway & Puter/Pollinations Reliability Fix
