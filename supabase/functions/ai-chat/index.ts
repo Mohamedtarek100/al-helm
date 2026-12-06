@@ -6,7 +6,7 @@
  *
  * Server-side secrets (`supabase secrets set`):
  *   - GEMINI_API_KEY      (Primary: Gemini 3.8 Flash -> 3.5 Flash -> 3.5 Flash Lite · Native Tools + Vision!)
- *   - GROQ_API_KEY        (Optional failover: Llama 3.3 70B & Llama 4 Vision)
+ *   - GROQ_API_KEY        (Ultra-Fast Failover: openai/gpt-oss-120b -> qwen/qwen3.8-27b -> openai/gpt-oss-20b · ~450ms!)
  *   - CEREBRAS_API_KEY    (Optional failover: Llama 3.3 70B @ 2,000 tok/s)
  *   - GITHUB_MODELS_TOKEN (Optional failover: GPT-4o / GPT-4o-mini)
  *   - OPENROUTER_API_KEY  (Optional failover: Llama 3.3 70B :free)
@@ -51,12 +51,19 @@ interface GatewayBody {
   messages?: IncomingMessage[]
   tools?: OpenAiToolDef[]
   hasImages?: boolean
+  preferredProvider?: 'gemini' | 'groq'
 }
 
 const GEMINI_FAILOVER_MODELS = [
   'gemini-3.8-flash',
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
+]
+
+const GROQ_FAILOVER_MODELS = [
+  'openai/gpt-oss-120b',
+  'qwen/qwen3.8-27b',
+  'openai/gpt-oss-20b',
 ]
 
 function jsonRes(body: unknown, status = 200): Response {
@@ -261,6 +268,45 @@ async function callGeminiWithFailover(
   return { ok: false, status: lastStatus, data: lastData }
 }
 
+function sanitizeMessagesForOpenAiCompat(
+  messages: IncomingMessage[],
+  allowImages: boolean,
+): IncomingMessage[] {
+  return messages.map((m) => {
+    const clean: IncomingMessage = { role: m.role, content: m.content }
+    if (m.tool_call_id) clean.tool_call_id = m.tool_call_id
+    if (m.name) clean.name = m.name
+    if (Array.isArray(m.tool_calls) && m.tool_calls.length > 0) {
+      clean.tool_calls = m.tool_calls.map((tc) => ({
+        id: tc.id,
+        type: tc.type ?? 'function',
+        function: {
+          name: tc.function.name,
+          arguments: tc.function.arguments,
+        },
+      }))
+    }
+    if (!allowImages && Array.isArray(m.content)) {
+      const parts = (m.content as Array<{ type?: string; text?: string }>)
+        .map((item) => (item.type === 'text' && item.text ? item.text : item.type === 'image_url' ? '[Image attached]' : ''))
+        .filter(Boolean)
+      clean.content = parts.join('\n') || '[Image attached]'
+    }
+    return clean
+  })
+}
+
+function stripReasoningTags(data: unknown): unknown {
+  if (!data || typeof data !== 'object') return data
+  const rec = data as { choices?: Array<{ message?: { content?: unknown } }> }
+  const first = rec.choices?.[0]?.message
+  if (first && typeof first.content === 'string') {
+    const cleaned = first.content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
+    first.content = cleaned || first.content
+  }
+  return data
+}
+
 async function callOpenAiCompat(
   url: string,
   apiKey: string,
@@ -268,8 +314,10 @@ async function callOpenAiCompat(
   messages: IncomingMessage[],
   tools?: OpenAiToolDef[],
   extraHeaders: Record<string, string> = {},
+  allowImages = false,
 ): Promise<{ ok: boolean; status: number; data: unknown }> {
-  const payload: Record<string, unknown> = { model, messages }
+  const cleanMessages = sanitizeMessagesForOpenAiCompat(messages, allowImages)
+  const payload: Record<string, unknown> = { model, messages: cleanMessages }
   if (Array.isArray(tools) && tools.length > 0) {
     payload.tools = tools
     payload.tool_choice = 'auto'
@@ -283,8 +331,53 @@ async function callOpenAiCompat(
     },
     body: JSON.stringify(payload),
   })
-  const data = await res.json().catch(() => ({}))
+  const data = stripReasoningTags(await res.json().catch(() => ({})))
   return { ok: res.ok, status: res.status, data }
+}
+
+async function callGroqWithFailover(
+  apiKey: string,
+  messages: IncomingMessage[],
+  tools?: OpenAiToolDef[],
+): Promise<{ ok: boolean; status: number; model: string; data: unknown }> {
+  let lastStatus = 500
+  let lastModel = GROQ_FAILOVER_MODELS[0]
+  let lastData: unknown = {}
+
+  for (const model of GROQ_FAILOVER_MODELS) {
+    lastModel = model
+    let out = await callOpenAiCompat(
+      'https://api.groq.com/openai/v1/chat/completions',
+      apiKey,
+      model,
+      messages,
+      tools,
+      {},
+      false,
+    )
+    if (out.ok) return { ok: true, status: 200, model, data: out.data }
+
+    // If Groq rejected the large 58-tool schema or hit tool_use_failed (400/413), retry cleanly without tools
+    if (tools && tools.length > 0 && (out.status === 400 || out.status === 413)) {
+      out = await callOpenAiCompat(
+        'https://api.groq.com/openai/v1/chat/completions',
+        apiKey,
+        model,
+        messages,
+        undefined,
+        {},
+        false,
+      )
+      if (out.ok) return { ok: true, status: 200, model, data: out.data }
+    }
+
+    lastStatus = out.status
+    lastData = out.data
+    if ([400, 404, 413, 429, 500, 502, 503, 504].includes(out.status)) continue
+    return { ok: false, status: out.status, model, data: out.data }
+  }
+
+  return { ok: false, status: lastStatus, model: lastModel, data: lastData }
 }
 
 Deno.serve(async (req: Request): Promise<Response> => {
@@ -299,7 +392,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
       configured: providers.length > 0,
       providers,
       primary: providers[0] ?? null,
-      primaryModel: providers[0] === 'gemini' ? GEMINI_FAILOVER_MODELS[0] : null,
+      primaryModel: providers[0] === 'gemini'
+        ? GEMINI_FAILOVER_MODELS[0]
+        : providers[0] === 'groq'
+          ? GROQ_FAILOVER_MODELS[0]
+          : null,
+      failoverModels: [
+        ...(providers.includes('gemini') ? GEMINI_FAILOVER_MODELS : []),
+        ...(providers.includes('groq') ? GROQ_FAILOVER_MODELS : []),
+      ],
     })
   }
 
@@ -324,10 +425,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonRes({ ok: false, error: 'messages array is required' }, 400)
   }
 
-  const hasImages = Boolean(body.hasImages)
+  const orderedProviders = body.preferredProvider && providers.includes(body.preferredProvider)
+    ? [body.preferredProvider, ...providers.filter((p) => p !== body.preferredProvider)]
+    : providers
+
   let lastError = 'All configured cloud AI providers failed.'
 
-  for (const prov of providers) {
+  for (const prov of orderedProviders) {
     try {
       if (prov === 'gemini') {
         const key = Deno.env.get('GEMINI_API_KEY')!.trim()
@@ -336,9 +440,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
         lastError = `gemini (${out.status})`
       } else if (prov === 'groq') {
         const key = Deno.env.get('GROQ_API_KEY')!.trim()
-        const model = hasImages ? 'meta-llama/llama-4-scout-17b-16e-instruct' : 'llama-3.3-70b-versatile'
-        const out = await callOpenAiCompat('https://api.groq.com/openai/v1/chat/completions', key, model, messages, hasImages ? undefined : body.tools)
-        if (out.ok) return jsonRes({ ...(out.data as Record<string, unknown>), provider: 'groq', model })
+        const out = await callGroqWithFailover(key, messages, body.tools)
+        if (out.ok) return jsonRes({ ...(out.data as Record<string, unknown>), provider: 'groq', model: out.model })
         lastError = `groq (${out.status})`
       } else if (prov === 'cerebras') {
         const key = Deno.env.get('CEREBRAS_API_KEY')!.trim()
