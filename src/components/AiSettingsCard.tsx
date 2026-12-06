@@ -140,10 +140,10 @@ export function AiSettingsCard({ compact = false, onSaved }: { compact?: boolean
       <div className="form-grid">
         <Field label={t('aiProvider')} className="form-grid__full">
           <Select value={provider} onChange={(e) => changeProvider(e.target.value as AiProvider)}>
-            <optgroup label={en ? 'Unlimited / Zero-Key Engines' : 'محركات بدون API Key وبلا حدود'}>
+            <optgroup label={en ? 'Built-in Instant Cloud & Offline Engines (No Key Needed!)' : 'المحركات الجاهزة فوراً (بدون API Key!)'}>
+              <option value="cloud">⚡ 4uLife Cloud AI — Gemini 3.8 Flash ({en ? 'Default · Instant · Vision · 58 Tools' : 'الافتراضي · سريع · عربي + صور + 58 أداة'})</option>
               <option value="wllama">📱 Local CPU LLM — Wllama Qwen2.5 ({en ? '100% Unlimited Offline · Mobile & PC' : 'أوفلاين بلا حدود على كل الموبايلات واللاب'})</option>
               <option value="webllm">🧠 Local GPU LLM — WebLLM ({en ? 'WebGPU Qwen2.5 / Llama 3.2' : 'كارت الشاشة WebGPU أوفلاين'})</option>
-              <option value="cloud">☁️ 4uLife Cloud AI Gateway ({en ? 'Shared App Backend' : 'سيرفر التطبيق السحابي'})</option>
               <option value="puter">☁️ Puter AI ({en ? 'GPT-4o / Claude · 1-Click Free Account' : 'GPT-4o / Claude · بحساب Puter مجاني'})</option>
               <option value="pollinations">⚡ Pollinations Free GPT ({en ? 'No Key · 1 msg / 45s' : 'بدون مفتاح · رسالة كل 45 ثانية'})</option>
               <option value="local">⚙️ {t('aiModeLocal')} + 🧠 Trained Brain</option>

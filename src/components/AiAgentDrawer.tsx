@@ -343,10 +343,10 @@ export function AiAgentDrawer({
 
   if (!open) return null
 
-  const modeLabel = config.provider === 'wllama'
-    ? `UNLIMITED CPU LLM · ${config.model} · 58 Tools`
-    : config.provider === 'cloud'
-      ? `4uLife CLOUD AI · 58 Tools`
+  const modeLabel = config.provider === 'cloud'
+    ? `Cloud · Gemini 3.8 · 58 Tools`
+    : config.provider === 'wllama'
+      ? `UNLIMITED CPU LLM · ${config.model} · 58 Tools`
       : config.provider === 'pollinations'
         ? `FREE GPT · Pollinations · 58 Tools`
         : config.provider === 'puter'
@@ -512,9 +512,8 @@ export function AiAgentDrawer({
             🧠 {en ? `Train (${brainStats.total})` : `درّب (${brainStats.total})`}
           </button>
           {([
-            { id: 'wllama', label: en ? '📱 CPU Unlimited' : '📱 CPU بلا حدود' },
-            { id: 'pollinations', label: en ? '⚡ Free GPT' : '⚡ GPT مجاني' },
-            { id: 'puter', label: en ? '☁️ Puter' : '☁️ Puter' },
+            { id: 'cloud', label: en ? '⚡ Gemini Cloud' : '⚡ Gemini سحابي' },
+            { id: 'wllama', label: en ? '📱 CPU Offline' : '📱 CPU أوفلاين' },
             { id: 'webllm', label: en ? '🧠 GPU' : '🧠 GPU' },
             { id: 'local', label: en ? '⚙️ Instant' : '⚙️ فوري' },
           ] as Array<{ id: AiProvider; label: string }>).map((eng) => (
