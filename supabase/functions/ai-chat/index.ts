@@ -57,8 +57,11 @@ interface GatewayBody {
 const GEMINI_FAILOVER_MODELS = [
   'gemini-4-hydrogen',
   'gemini-3.8-flash',
+  'gemini-3.7-flash',
+  'gemini-3.6-flash',
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
 ]
 
 const GROQ_FAILOVER_MODELS = [
@@ -358,13 +361,17 @@ async function callGroqWithFailover(
     )
     if (out.ok) return { ok: true, status: 200, model, data: out.data }
 
-    // If Groq rejected the large 58-tool schema or hit tool_use_failed (400/413), retry cleanly without tools
-    if (tools && tools.length > 0 && (out.status === 400 || out.status === 413)) {
+    // If Groq rejected the large 58-tool schema or hit 8K TPM budget (400/413/429), retry compactly without tools
+    if (tools && tools.length > 0 && (out.status === 400 || out.status === 413 || out.status === 429)) {
+      const compactMsgs = [
+        ...messages.filter((m) => m.role === 'system').slice(0, 1),
+        ...messages.filter((m) => m.role !== 'system').slice(-8),
+      ]
       out = await callOpenAiCompat(
         'https://api.groq.com/openai/v1/chat/completions',
         apiKey,
         model,
-        messages,
+        compactMsgs,
         undefined,
         {},
         false,
