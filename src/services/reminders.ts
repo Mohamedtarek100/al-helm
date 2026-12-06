@@ -27,6 +27,13 @@ import {
 } from '@capacitor/local-notifications'
 import type { ReminderPreference, ReminderTone } from '../types'
 import { LEGACY_CHANNEL_IDS, REMINDER_TONES, toneById } from './alarmTones'
+import {
+  cancelAllNativeRealAlarms,
+  cancelNativeRealAlarm,
+  hasNativeAlarmBridge,
+  scheduleNativeRealAlarm,
+  stopNativeRealAlarm,
+} from './alarmBridge'
 
 const REMINDER_CHANNEL_NAME = 'Study reminders'
 const TEST_NOTIFICATION_ID = 1_999_999_999
@@ -195,6 +202,7 @@ export async function syncReminders(
   const storedBefore = readStored()
   // A user who disabled every reminder should not even be prompted.
   if (enabled.length === 0) {
+    await cancelAllNativeRealAlarms()
     const error = await cancelNativeIds(Object.keys(storedBefore).map(hashId))
     if (error) return { scheduled: 0, permissionGranted: false, webUnsupported: false, error }
     writeStored({})
@@ -247,6 +255,24 @@ export async function syncReminders(
     }
 
     try {
+      const useRealBridge = hasNativeAlarmBridge()
+      if (useRealBridge) {
+        const res = await scheduleNativeRealAlarm({
+          id: reminder.id,
+          label: reminder.label,
+          time: reminder.time,
+          tone: reminder.tone ?? 'alarm',
+          triggerAtMillis: when.getTime(),
+          repeatDaily: isDaily,
+        })
+        if (res.ok) {
+          // Ensure no duplicate passive LocalNotification fires at the same time
+          await cancelNativeIds([hashId(reminder.id)])
+          next[reminder.id] = signature
+          scheduled += 1
+          continue
+        }
+      }
       await ensureChannel(reminder.tone)
       await LocalNotifications.schedule({
         notifications: [
@@ -276,6 +302,9 @@ export async function syncReminders(
   // Cancel schedules for reminders that were removed entirely.
   const enabledIds = new Set(enabled.map((r) => r.id))
   const removedIds = Object.keys(stored).filter((id) => !enabledIds.has(id))
+  for (const rid of removedIds) {
+    await cancelNativeRealAlarm(rid)
+  }
   const cancelError = await cancelNativeIds(removedIds.map(hashId))
   if (cancelError) {
     failure = failure ?? cancelError
@@ -325,6 +354,7 @@ export async function sendTestNotification(tone?: ReminderTone | null): Promise<
  * channel; dismissing it clears it from the shade and stops the tone.
  */
 export async function stopRinging(): Promise<void> {
+  await stopNativeRealAlarm()
   await cancelNativeIds([TEST_NOTIFICATION_ID])
 }
 
@@ -388,6 +418,7 @@ async function cancelNativeIds(ids: number[]): Promise<string | null> {
 /** Cancel every native reminder (used on clear/reset). */
 export async function cancelAllReminders(): Promise<void> {
   if (!isNative()) return
+  await cancelAllNativeRealAlarms()
   const stored = readStored()
   const error = await cancelNativeIds(Object.keys(stored).map(hashId))
   if (error) throw new Error(error)

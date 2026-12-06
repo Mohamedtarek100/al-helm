@@ -5,6 +5,16 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
+## 2.3.0 — versionCode 27
+
+### Native Ringing Android Alarm Engine, True Offline-First Auto-Sync, Dual-Theme Smart AI Whiteboard & CS Pro My Company Hub (94 AI Tools)
+- **Real Ringing Android Alarm Engine + Modern Alarm Clock UI (`AlarmBridgePlugin.java`, `AlarmRingService.java`, `AlarmRingActivity.java`, `AlarmRingReceiver.java`, `AlarmBootReceiver.java`, `AlarmStorage.java`, `ReminderSettings.tsx`):** Replaced silent notification-only reminders with real **`AlarmManager.setAlarmClock`** scheduling, a foreground **`USAGE_ALARM` looping `MediaPlayer` + Vibrator** service that rings loudly even when notification volume is muted or the app is closed, a lockscreen-waking full-screen **Stop / Snooze 5m** activity, reboot recovery, and a completely redesigned Alarm Clock UI with live countdowns and 1-tap **Test Ring Now / Ring in 5s**.
+- **True Offline-First Storage & Automatic Cloud Sync (`store.ts`, `syncStatus.ts`, `SyncIndicator.tsx`, `public/sw.js`):** App now boots instantaneously offline using local session + cached hashed Vite assets (`sw.js` 3.5s bounded fetch + immutable asset cache), saves tasks/edits/deletes/company changes offline in `1ms` into the durable per-account queue (`pendingQueue`), shows exact queued counts in `SyncIndicator`, and **automatically uploads every offline change to Supabase the instant internet returns**!
+- **Flagship Dual-Theme Smart Whiteboard (`/whiteboard` — `SmartWhiteboard.tsx` + `whiteboardAi.ts`):** Huge full-bleed + Fullscreen canvas available in **BOTH Dream & CS Pro themes** with Pen, Marker, Highlighter, Eraser, Arrows, Shapes (Rect, Circle, Diamond, Line), Text Boxes, Draggable Sticky Notes, 6 Paper Styles (Dots, Grid, Lined, White, Cream, Dark), Multi-Board storage, PNG/PDF export, AND **Smart AI Writing Mode (`الكتابة الذكية ✨`)** that reads Arabic/English handwriting via Gemini Vision, cleans & organizes text into neat board cards, and extracts checkboxes straight into **My Tasks** & **Quick Notes**!
+- **Dedicated CS Pro "My Company" Hub (`/company` — `CompanyPage.tsx` + `companyAnalytics.ts` + 6 New AI Tools = 94 Total Tools):** Strictly in the **CS Pro** theme — manage Company Profile & Vision, Executive KPIs & 6-Month Revenue vs Expenses SVG Chart, Strategic Goals & OKRs (with 1-click Push to Tasks), Projects & Clients Pipeline (with 1-click Call/WhatsApp/Email), Financial Ledger & Runway, Team & Decisions Log, Executive PDF Report, and **6 new Company AI tools** (`get_company_overview`, `update_company_profile`, `add_company_okr`, `update_company_okr_progress`, `add_company_project`, `add_company_transaction`).
+
+---
+
 ## 2.2.0 — versionCode 26
 
 ### Omniscient AI Studio Across Both Themes (88 Tools), Live Web Search + Sources, Real Python Cloud Execution, Interactive Charts, Libraries Vault & Real Android Hardware Controls

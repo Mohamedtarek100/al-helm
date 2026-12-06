@@ -101,6 +101,47 @@ let pendingAnnouncementDismissalError: string | null = null
 let accountGeneration = 0
 const persistence = new PersistenceCoordinator(dataAdapter, cloudAdapter())
 
+const LAST_CLOUD_USER_KEY = 'alhelm.v1.lastCloudUserId'
+const OFFLINE_SETTINGS_DIRTY_PREFIX = 'alhelm.v1.offlineSettingsDirty.'
+/**
+ * Remembers the signed-in cloud account even when the app boots completely
+ * offline (when Supabase cannot be contacted yet), so every task/edit/delete
+ * created offline is durably queued and auto-synced as soon as internet returns.
+ */
+let offlineOwnerUserId: string | null = null
+let flushSyncInFlight: Promise<{ synced: boolean; count: number; error?: string }> | null = null
+
+function readSavedCloudUserId(): string | null {
+  try {
+    const val = localStorage.getItem(LAST_CLOUD_USER_KEY)
+    return val && val.trim() ? val.trim() : null
+  } catch {
+    return null
+  }
+}
+
+function writeSavedCloudUserId(userId: string | null): void {
+  offlineOwnerUserId = userId
+  try {
+    if (userId) localStorage.setItem(LAST_CLOUD_USER_KEY, userId)
+    else localStorage.removeItem(LAST_CLOUD_USER_KEY)
+  } catch { /* storage unavailable */ }
+}
+
+function isOfflineSettingsDirty(userId: string | null): boolean {
+  if (!userId) return false
+  try { return localStorage.getItem(`${OFFLINE_SETTINGS_DIRTY_PREFIX}${userId}`) === '1' } catch { return false }
+}
+
+function setOfflineSettingsDirty(userId: string | null, dirty: boolean): void {
+  if (!userId) return
+  try {
+    const k = `${OFFLINE_SETTINGS_DIRTY_PREFIX}${userId}`
+    if (dirty) localStorage.setItem(k, '1')
+    else localStorage.removeItem(k)
+  } catch { /* storage unavailable */ }
+}
+
 /**
  * What a write operation reports to its caller.
  *
@@ -141,22 +182,13 @@ const PENDING_COLLECTIONS = ['tasks', 'subjects', 'sessions', 'focusSessions', '
  * deletion can never be resurrected by an older device snapshot.
  */
 function recordPendingIntent(next: AppData): void {
-  const userId = persistence.snapshot().userId
+  const userId = persistence.snapshot().userId ?? (!isGuestSession() ? offlineOwnerUserId : null)
   if (!userId) return
   const queue = pendingQueue(userId)
-  // THE BASELINE IS THE SERVER COPY, NOT "WHATEVER WAS LAST LOADED".
-  //
-  // With a null baseline every record looked new, so the first save queued the
-  // entire dataset — and the next successful save then cleared it all again.
-  // When there is no known server snapshot yet, fall back to the coordinator's
-  // last confirmed copy, and failing that to an empty baseline (everything is
-  // treated as pending, which is correct: nothing is known to be uploaded).
-  // The baseline must be what was last WRITTEN TO THIS DEVICE, not only what the
-  // server confirmed. Diffing against the server copy alone misses records added
-  // earlier in the same session (they were local-only), so a later delete or edit
-  // recorded no intent at all. `lastWrittenSnapshot` advances on every write;
-  // `lastServerConfirmedSnapshot` still governs when the queue can be CLEARED.
   const previous = lastWrittenSnapshot ?? lastServerConfirmedSnapshot ?? emptyServerBaseline
+  if (previous && JSON.stringify(previous.settings) !== JSON.stringify(next.settings)) {
+    setOfflineSettingsDirty(userId, true)
+  }
   for (const collection of PENDING_COLLECTIONS) {
     const before = previous ? (previous[collection] as unknown as { id: string; updatedAt?: string }[]) : []
     const after = (next[collection] as unknown as { id: string; updatedAt?: string }[]) ?? []
@@ -208,8 +240,9 @@ const emptyServerBaseline: AppData = { ...createInitialData(), tasks: [], subjec
  * tombstone is cleared when the record is absent from it.
  */
 function clearConfirmedPending(confirmed: AppData): void {
-  const userId = persistence.snapshot().userId
+  const userId = persistence.snapshot().userId ?? offlineOwnerUserId
   if (!userId) return
+  setOfflineSettingsDirty(userId, false)
   const queue = pendingQueue(userId)
   const done: { collection: string; id: string; kind: 'upsert' | 'delete' }[] = []
   for (const op of queue.all()) {
@@ -266,6 +299,19 @@ async function persistCloudSnapshot(snapshot: AppData): Promise<SaveOutcome> {
         await dataAdapter.save(localCopyOf(snapshot))
         localSaved = true
         await persistence.refreshCloudSnapshot(snapshot)
+        // Instant 0ms offline fast-path: do not hang waiting for a dead network request.
+        // Record pending intent immediately so `flushPendingCloudSync()` uploads the
+        // exact moment internet returns!
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          const offlineMsg = 'Offline — saved on this device and queued to sync automatically.'
+          cloudSaveError = offlineMsg
+          pendingCloudError = offlineMsg
+          markSyncFailed(offlineMsg)
+          recordPendingIntent(snapshot)
+          lastWrittenSnapshot = structuredClone(snapshot)
+          emit()
+          return 'local'
+        }
       }
       await persistence.persist(snapshot)
       // The write completed, but if the account changed while it was in flight
@@ -291,15 +337,16 @@ async function persistCloudSnapshot(snapshot: AppData): Promise<SaveOutcome> {
         // ever a record of what the server has NOT confirmed.
         lastServerConfirmedSnapshot = structuredClone(snapshot)
         clearConfirmedPending(snapshot)
-      } else if (persistence.snapshot().userId) {
-        // A SIGNED-IN VIRTUAL-LOCAL MODE WRITE.
+      } else if (persistence.snapshot().userId || (!isGuestSession() && offlineOwnerUserId)) {
+        // A SIGNED-IN VIRTUAL-LOCAL OR OFFLINE MODE WRITE.
         //
-        // The coordinator stays in local mode for an account whose server copy
-        // is empty (that is what enables the explicit migration path), and it
-        // also downgrades to local when a session expires. In both cases the
-        // device now holds work the ACCOUNT does not have, so it must be queued
-        // — otherwise it would be lost the moment the account syncs.
+        // Record intent in the durable per-account pending queue so offline tasks,
+        // edits, deletions, alarms, and company updates automatically sync the
+        // moment internet connectivity returns.
         recordPendingIntent(snapshot)
+        if (offlineOwnerUserId && !persistence.snapshot().userId) {
+          pendingCloudError = 'Offline — saved on this device and queued to sync automatically.'
+        }
       }
       return cloudActive ? 'cloud' : 'local'
     } catch (error) {
@@ -360,6 +407,89 @@ export function getPersistenceError(): string | null { return cloudSaveError ?? 
  */
 export function getPendingCloudError(): string | null { return pendingCloudError }
 export function getPendingAnnouncementDismissalError(): string | null { return pendingAnnouncementDismissalError }
+
+/**
+ * Total count of local changes queued for cloud upload for the active/offline
+ * signed-in user (tasks, sessions, notes, alarms, company hub, etc.).
+ */
+export function getPendingQueueCount(): number {
+  if (isGuestSession()) return 0
+  const userId = persistence.snapshot().userId ?? offlineOwnerUserId
+  if (!userId) return 0
+  const ops = pendingQueue(userId).size()
+  const settingsExtra = isOfflineSettingsDirty(userId) ? 1 : 0
+  return ops + settingsExtra
+}
+
+/**
+ * Automatically flushes any offline-queued tasks/edits/deletions/settings to
+ * Supabase as soon as internet returns. Safe to call repeatedly (deduped).
+ */
+export async function flushPendingCloudSync(): Promise<{ synced: boolean; count: number; error?: string }> {
+  if (isGuestSession() || !supabase) return { synced: false, count: 0 }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return { synced: false, count: getPendingQueueCount() }
+  if (flushSyncInFlight) return flushSyncInFlight
+
+  const countBefore = getPendingQueueCount()
+  const needsReconnect = persistence.snapshot().mode !== 'cloud' && Boolean(offlineOwnerUserId)
+  if (countBefore === 0 && !pendingCloudError && !needsReconnect) {
+    return { synced: false, count: 0 }
+  }
+
+  flushSyncInFlight = (async () => {
+    try {
+      const userId = await currentSessionUserId()
+      if (!userId) return { synced: false, count: countBefore, error: 'no_session' }
+      const expectedOwner = persistence.snapshot().userId ?? offlineOwnerUserId
+      if (expectedOwner && expectedOwner !== userId) {
+        return { synced: false, count: countBefore, error: 'account_mismatch' }
+      }
+
+      // Preserve any offline settings changes (e.g. Company Hub, Alarms, Quick Notes)
+      // before authenticateCloudUser loads the older remote snapshot.
+      const hadDirtySettings = isOfflineSettingsDirty(userId)
+      const offlineSettingsCopy = hadDirtySettings ? structuredClone(state.settings) : null
+
+      if (persistence.snapshot().mode !== 'cloud') {
+        await authenticateCloudUser(userId)
+      }
+      if (persistence.snapshot().mode !== 'cloud') {
+        return { synced: false, count: getPendingQueueCount(), error: 'cloud_inactive' }
+      }
+
+      if (offlineSettingsCopy) {
+        state = {
+          ...state,
+          settings: {
+            ...state.settings,
+            ...offlineSettingsCopy,
+            storage: 'cloud',
+          },
+        }
+        emit()
+      }
+
+      const pendingNow = getPendingQueueCount()
+      if (pendingNow > 0 || pendingCloudError || hadDirtySettings) {
+        const outcome = await persistCloudSnapshot(state)
+        if (outcome === 'cloud') {
+          const uploaded = Math.max(countBefore, pendingNow, 1)
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('alhelm:offline-synced', { detail: { count: uploaded } }))
+          }
+          return { synced: true, count: uploaded }
+        }
+      }
+      return { synced: false, count: getPendingQueueCount() }
+    } catch (error) {
+      return { synced: false, count: getPendingQueueCount(), error: error instanceof Error ? error.message : 'sync_failed' }
+    } finally {
+      flushSyncInFlight = null
+    }
+  })()
+
+  return flushSyncInFlight
+}
 
 /**
  * Retries the failed cloud write, and reports success only once it is stored.
@@ -472,9 +602,29 @@ export async function initStore(force = false): Promise<void> {
       }
     } catch { /* storage unavailable: keep the hydrated in-memory state */ }
     const cloud = cloudAdapter()
-    if (cloud && await cloud.hasSession().catch(() => false)) {
-      const { data: { user }, error } = await supabase!.auth.getUser()
-      if (!error && user) await authenticateCloudUser(user.id)
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false
+    if (cloud && supabase && !isGuestSession() && await cloud.hasSession().catch(() => false)) {
+      // Read the cached session LOCALLY (0ms, works 100% offline — never blocks startup on network!).
+      const localSession = await supabase.auth.getSession().catch(() => ({ data: { session: null } }))
+      const sessionUserId = localSession.data.session?.user?.id ?? readSavedCloudUserId()
+      if (sessionUserId) {
+        writeSavedCloudUserId(sessionUserId)
+        lastWrittenSnapshot = structuredClone(state)
+        if (isOffline) {
+          // Offline-first startup: render the app IMMEDIATELY with local data and keep
+          // every offline change queued under `sessionUserId` for auto-sync on reconnect!
+          if (getPendingQueueCount() > 0) {
+            pendingCloudError = 'Offline — saved on this device and queued to sync automatically.'
+          }
+        } else {
+          // Bound cloud restore so flaky Wi-Fi never traps the user on a blank splash screen.
+          const authPromise = authenticateCloudUser(sessionUserId).catch(() => undefined)
+          await Promise.race([
+            authPromise,
+            new Promise<void>((resolve) => setTimeout(resolve, 4000)),
+          ])
+        }
+      }
     }
   } catch (error) {
     persistenceError=error instanceof Error?error.message:'Unable to initialize local storage.'
@@ -501,25 +651,36 @@ export async function authenticateCloudUser(userId: string): Promise<void> {
   const next = await persistence.authenticate(userId)
   if(next.error) cloudSaveError=next.error
   else if (next.mode === 'cloud') cloudSaveError = null
+  const hadOfflineSettings = isOfflineSettingsDirty(userId)
+  const localSettingsBeforeMerge = hadOfflineSettings ? structuredClone(state.settings) : null
   if (next.mode === 'cloud') {
+    writeSavedCloudUserId(userId)
     state = hydrateData(next.data)
-    state.settings.storage = 'cloud'
+    if (localSettingsBeforeMerge) {
+      state.settings = { ...state.settings, ...localSettingsBeforeMerge, storage: 'cloud' }
+    } else {
+      state.settings.storage = 'cloud'
+    }
+    lastWrittenSnapshot = structuredClone(state)
   } else {
     state = hydrateData(next.data)
     state.settings.storage = 'local'
     if (next.migrationRequired) persistenceError = 'Local data is still only on this device. Review and explicitly migrate it before syncing.'
   }
-  // CLEAR STALE SERVER ANNOUNCEMENTS FROM THE PREVIOUS ACCOUNT.
-  //
-  // The local recovery snapshot carries every announcement the signed-out (or
-  // previous) account received. Restoring it would show this user another
-  // account's inbox and count it in the header badge. Server announcements are
-  // re-fetched for this account by syncServerAnnouncements(), so they are
-  // dropped here on every authentication.
   state.notifications = state.notifications.filter((item) => item.kind !== 'announcement')
-  // Entering or switching to a cloud account starts from a clean cloud state:
-  // a pending error from a *different* account must never be shown here.
-  if (next.mode === 'cloud') pendingCloudError = null
+  const queuedAfterMerge = pendingQueue(userId).size() + (hadOfflineSettings ? 1 : 0)
+  if (next.mode === 'cloud') {
+    pendingCloudError = null
+    // If offline tasks/deletions/settings were merged into the server snapshot,
+    // immediately push them to Supabase in the background so the backend catches up!
+    if (queuedAfterMerge > 0) {
+      void persistCloudSnapshot(structuredClone(state)).then((outcome) => {
+        if (outcome === 'cloud' && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('alhelm:offline-synced', { detail: { count: queuedAfterMerge } }))
+        }
+      }).catch(() => undefined)
+    }
+  }
   applyTheme(state.settings.theme, state.settings.workspaceTheme, state.settings.csAccent)
   emit()
 }
@@ -532,6 +693,8 @@ export async function logoutCloudUser(): Promise<void> {
     catch(error) { persistenceError=error instanceof Error?error.message:'Cloud save failed before logout.' }
   }
   accountGeneration += 1
+  if (activeUser) setOfflineSettingsDirty(activeUser, false)
+  writeSavedCloudUserId(null)
   const next = persistence.logout()
   state = hydrateData(next.data)
   // SERVER ANNOUNCEMENTS BELONG TO THE ACCOUNT, NOT TO THE DEVICE.

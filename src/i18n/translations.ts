@@ -478,6 +478,8 @@ export const messages = {
     toolsCodingDrills: 'Coding Drills',
     toolsMarkdown: 'Markdown Editor',
     toolsCronUnits: 'Cron, Color & Units',
+    whiteboardNav: 'Smart Whiteboard',
+    companyNav: 'My Company',
   },
   ar: {
     brand: '4uLife',
@@ -955,6 +957,8 @@ export const messages = {
     toolsCodingDrills: 'مسائل البرمجة',
     toolsMarkdown: 'محرر Markdown',
     toolsCronUnits: 'Cron والألوان والوحدات',
+    whiteboardNav: 'السبورة الذكية',
+    companyNav: 'شركتي',
   },
 } as const
 export type TranslationKey = keyof typeof messages.en

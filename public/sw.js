@@ -5,7 +5,7 @@
  * cache-versioning strategy. No UI feature depends on this worker.
  */
 
-const CACHE = 'alhelm-shell-v16'
+const CACHE = 'alhelm-shell-v17'
 const SHELL = [
   './',
   './index.html',
@@ -15,6 +15,10 @@ const SHELL = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
+  './tones/ulife_alarm.wav',
+  './tones/ulife_bell.wav',
+  './tones/ulife_chime.wav',
+  './tones/ulife_notification.wav',
 ]
 const shellUrl = (path) => new URL(path, self.registration.scope).href
 const shellRequest = (path) => new Request(shellUrl(path))
@@ -37,13 +41,44 @@ self.addEventListener('activate', (event) => {
   )
 })
 
-// Network-first for all same-origin GETs so deployed HTML/CSS/JS changes are
-// checked on each request. Cached assets remain an offline fallback.
+// Network-first with bounded 3.5s timeout for same-origin GETs so fresh deploys
+// load quickly online while offline / flaky networks immediately serve cached
+// app shell, JS/CSS chunks, icons, and alarm tones without hanging.
+async function fetchWithTimeout(request, ms) {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null
+  const timer = controller ? setTimeout(() => controller.abort(), ms) : null
+  try {
+    return await fetch(new Request(request, { cache: 'no-store' }), controller ? { signal: controller.signal } : undefined)
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const request = event.request
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return
+  const isImmutableAsset = /\/assets\/[^/]+-[a-zA-Z0-9_-]{6,}\.(js|css|woff2?|png|svg)$/.test(new URL(request.url).pathname)
+
+  if (isImmutableAsset) {
+    // Hashed Vite assets never change for a given filename: serve instantaneously
+    // from cache (100% offline-instant!) and populate cache on first visit.
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached
+        return fetchWithTimeout(request, 6000).then((response) => {
+          if (response.ok) {
+            const copy = response.clone()
+            event.waitUntil(caches.open(CACHE).then((cache) => cache.put(request, copy)))
+          }
+          return response
+        })
+      }),
+    )
+    return
+  }
+
   event.respondWith(
-    fetch(new Request(request, { cache: 'no-store' }))
+    fetchWithTimeout(request, 3500)
       .then((response) => {
         if (response.ok) {
           const cacheKey = request.mode === 'navigate' ? shellUrl('./index.html') : request
@@ -55,7 +90,7 @@ self.addEventListener('fetch', (event) => {
       .catch(async () => {
         const cacheKey = request.mode === 'navigate' ? shellUrl('./index.html') : request
         const cached = await caches.match(cacheKey)
-        return cached ?? Response.error()
+        return cached ?? (request.mode === 'navigate' ? caches.match(shellUrl('./index.html')) : undefined) ?? Response.error()
       }),
   )
 })

@@ -15,7 +15,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { supabase } from './persistence/supabase'
-import { activePersistenceMode, getPendingCloudError, getPersistenceError } from './store'
+import { activePersistenceMode, flushPendingCloudSync, getPendingCloudError, getPendingQueueCount, getPersistenceError } from './store'
 
 export type ConnectionState = 'online' | 'offline' | 'unreachable'
 export type SyncState = 'local-only' | 'idle' | 'syncing' | 'synced' | 'failed' | 'sign-in-required'
@@ -169,18 +169,39 @@ export function cancelRetry(): void {
 /** Installs browser listeners once; returns a teardown for tests/HMR. */
 export function initConnectivity(): () => void {
   if (typeof window === 'undefined') return () => undefined
+  const triggerAutoFlush = () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+    if (getPendingQueueCount() > 0 || getPendingCloudError()) {
+      void flushPendingCloudSync().then(() => reconcileWithStore()).catch(() => undefined)
+    }
+  }
   const onOnline = () => {
     setStatus({ connection: 'online' })
-    void probeCloudReachable(true)
+    void probeCloudReachable(true).then((conn) => {
+      if (conn === 'online') {
+        void flushPendingCloudSync().then(() => reconcileWithStore()).catch(() => undefined)
+      }
+    })
   }
   const onOffline = () => setStatus({ connection: 'offline', sync: supabase ? status.sync : 'local-only' })
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') triggerAutoFlush()
+  }
   window.addEventListener('online', onOnline)
   window.addEventListener('offline', onOffline)
+  window.addEventListener('focus', triggerAutoFlush)
+  document.addEventListener('visibilitychange', onVisible)
+  const pollTimer = window.setInterval(triggerAutoFlush, 25_000)
   reconcileWithStore()
-  void probeCloudReachable()
+  void probeCloudReachable().then((conn) => {
+    if (conn === 'online') triggerAutoFlush()
+  })
   return () => {
     window.removeEventListener('online', onOnline)
     window.removeEventListener('offline', onOffline)
+    window.removeEventListener('focus', triggerAutoFlush)
+    document.removeEventListener('visibilitychange', onVisible)
+    window.clearInterval(pollTimer)
     cancelRetry()
   }
 }

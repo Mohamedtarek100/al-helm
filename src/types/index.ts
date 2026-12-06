@@ -219,8 +219,97 @@ export interface Settings {
   automations?: AutomationRule[]
   /** Optional Coding Drills / LeetCode tracker records. */
   codingProblems?: CodingProblemItem[]
+  /** Optional Founder / Company Hub workspace (CS Pro theme). */
+  companyHub?: CompanyHubData
   /** Whether these preferences currently live locally or in the cloud. */
   storage: 'local' | 'cloud'
+}
+
+export type CompanyStage = 'idea' | 'mvp' | 'traction' | 'growth' | 'scale'
+
+export interface CompanyProfile {
+  name: string
+  tagline: string
+  vision: string
+  industry: string
+  stage: CompanyStage
+  currency: 'EGP' | 'USD' | 'SAR' | 'EUR'
+  monthlyRevenueTarget: number
+  cashReserve: number
+}
+
+export interface CompanyKeyResult {
+  id: Id
+  title: string
+  current: number
+  target: number
+  unit: string
+}
+
+export interface CompanyOkr {
+  id: Id
+  title: string
+  quarter: string
+  category: 'product' | 'growth' | 'revenue' | 'team' | 'ops'
+  priority: 'urgent' | 'high' | 'medium' | 'low'
+  owner: string
+  targetDate: string
+  keyResults: CompanyKeyResult[]
+  progress: number
+  status: 'on_track' | 'at_risk' | 'done'
+  createdAt: string
+}
+
+export type CompanyProjectStatus = 'lead' | 'active' | 'review' | 'delivered'
+
+export interface CompanyProject {
+  id: Id
+  name: string
+  client: string
+  status: CompanyProjectStatus
+  value: number
+  progress: number
+  deadline: string
+  contactPhone?: string
+  contactEmail?: string
+  notes: string
+  createdAt: string
+}
+
+export interface CompanyTransaction {
+  id: Id
+  kind: 'revenue' | 'expense'
+  amount: number
+  category: string
+  note: string
+  date: string
+  createdAt: string
+}
+
+export interface CompanyTeamMember {
+  id: Id
+  name: string
+  role: string
+  phone?: string
+  email?: string
+  notes?: string
+}
+
+export interface CompanyDecision {
+  id: Id
+  title: string
+  rationale: string
+  status: 'decided' | 'reviewing' | 'done'
+  date: string
+}
+
+export interface CompanyHubData {
+  profile: CompanyProfile
+  okrs: CompanyOkr[]
+  projects: CompanyProject[]
+  transactions: CompanyTransaction[]
+  team: CompanyTeamMember[]
+  decisions: CompanyDecision[]
 }
 
 /* ------------------------------------------------------------------ */
