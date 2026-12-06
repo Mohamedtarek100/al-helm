@@ -5,6 +5,17 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
+## 2.0.0 — versionCode 22
+
+### Trainable Personal AI Brain (RAG), Universal CPU/WASM Neural LLM (Wllama), 4uLife Cloud AI Edge Gateway & Puter/Pollinations Reliability Fix
+- **Personal Trainable AI Brain & RAG Studio (`aiMemory.ts` + `AiTrainingPanel.tsx`):** Teach your AI permanent personal facts (`اتعلم إن ...`), ideal Q&A answers (including 1-click **`✏️ علّمني الرد الصح / Teach better answer`** right under any AI reply!), custom shortcut commands/skills (`لما أقولك X اعمل Y`), and upload PDFs/lectures/codebases chunked into an Arabic+English BM25 semantic RAG index — injected automatically into EVERY AI engine and exportable/importable as `.json`.
+- **Universal Local CPU Neural LLM (`wllamaEngine.ts` — `llama.cpp` in WebAssembly):** Runs real quantized open-source models (`Qwen2.5-0.5B-Instruct`, `Qwen2.5-1.5B-Instruct`, `SmolLM2-360M`) on CPU across **100% of mobile phones and laptops** with NO WebGPU requirement, NO API key, and ZERO rate limits/cooldowns forever once cached!
+- **4uLife Production Cloud AI Edge Gateway (`supabase/functions/ai-chat`) + Free Zero-Card Providers:** Deployed a dedicated Supabase Edge AI router supporting instant free no-credit-card providers (`Groq` 14,400/day, `Cerebras` 14,400/day, `Google Gemini 2.5` 1,500/day, `GitHub Models` GPT-4o/DeepSeek R1, `OpenRouter`) + added a 30-second Free Key Setup Guide in AI Settings.
+- **Puter.js & Pollinations Reliability Fixes:** Eliminated Puter silent hangs via explicit sign-in verification, compact inline tool prompts, 18-second hard timeout, and an inline 1-click **Connect Free Puter Account** button; eliminated Pollinations' blind 402 retry spam via client-side cooldown tracking + instant trained-Brain responses.
+- **58 Full-App Tools:** Added `train_ai_memory`, `train_ai_qa`, `train_ai_skill`, and `search_ai_memory`.
+
+---
+
 ## 1.9.0 — versionCode 21
 
 ### Multimodal Super-Agent, Real Arabic/English PDF Generator, High-Capability Coding & Live App/GitHub Code Editor

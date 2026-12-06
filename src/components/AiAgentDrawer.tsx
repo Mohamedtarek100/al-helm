@@ -4,10 +4,14 @@ import { Button } from './Button'
 import { CloseIcon, CogIcon, SparkIcon } from './icons'
 import { AiSettingsCard } from './AiSettingsCard'
 import { AiChatMarkdown } from './AiChatMarkdown'
+import { AiTrainingPanel } from './AiTrainingPanel'
 import { useI18n } from '../i18n/useI18n'
 import { useSettings } from '../services/store'
 import { hasRemoteAiKey, loadAiConfig, saveAiConfig, subscribeAiConfig, type AiProvider } from '../services/aiConfig'
 import { getWebLlmProgress, subscribeWebLlmProgress } from '../services/webLlmEngine'
+import { getWllamaProgress, subscribeWllamaProgress } from '../services/wllamaEngine'
+import { signInPuterInteractive } from '../services/puterEngine'
+import { addBrainQa, getBrainStats, subscribeAiBrain } from '../services/aiMemory'
 import { ProgressBar } from './Display'
 import { confirmPendingAiAction, runAiAgentTurn, type AiChatMessage } from '../services/aiAgent'
 import type { PendingToolConfirmation } from '../services/aiTools'
@@ -44,7 +48,6 @@ function loadPersistedHistory(): AiChatMessage[] {
 function savePersistedHistory(messages: AiChatMessage[]): void {
   if (typeof window === 'undefined') return
   try {
-    // Strip heavy base64 image blobs & in-memory blob URLs so localStorage never overflows
     const compact = messages.slice(-60).map((m) => ({
       ...m,
       pending: null,
@@ -168,7 +171,13 @@ export function AiAgentDrawer({
 
   const [config, setConfig] = useState(loadAiConfig)
   const [webLlmProg, setWebLlmProg] = useState(getWebLlmProgress)
+  const [wllamaProg, setWllamaProg] = useState(getWllamaProgress)
+  const [brainStats, setBrainStats] = useState(getBrainStats)
   const [showConfig, setShowConfig] = useState(false)
+  const [showTrain, setShowTrain] = useState(false)
+  const [teachingMsgId, setTeachingMsgId] = useState<string | null>(null)
+  const [teachAnswer, setTeachAnswer] = useState('')
+  const [taughtIds, setTaughtIds] = useState<Record<string, boolean>>({})
   const [input, setInput] = useState('')
   const [pendingAttachments, setPendingAttachments] = useState<AiAttachment[]>([])
   const [attaching, setAttaching] = useState(false)
@@ -184,6 +193,8 @@ export function AiAgentDrawer({
 
   useEffect(() => subscribeAiConfig(() => setConfig(loadAiConfig())), [])
   useEffect(() => subscribeWebLlmProgress(() => setWebLlmProg(getWebLlmProgress())), [])
+  useEffect(() => subscribeWllamaProgress(() => setWllamaProg(getWllamaProgress())), [])
+  useEffect(() => subscribeAiBrain(() => setBrainStats(getBrainStats())), [])
   useEffect(() => { savePersistedHistory(messages) }, [messages])
 
   useEffect(() => {
@@ -271,6 +282,7 @@ export function AiAgentDrawer({
           content: result.reply,
           actions: result.actions,
           pending: result.pending,
+          puterAuthNeeded: result.puterAuthNeeded,
           at: new Date().toISOString(),
         },
       ])
@@ -331,45 +343,49 @@ export function AiAgentDrawer({
 
   if (!open) return null
 
-  const modeLabel = config.provider === 'pollinations'
-    ? `FREE REAL GPT · Pollinations · 54 Tools`
-    : config.provider === 'puter'
-      ? `FREE CLOUD AI · Puter (${config.model})`
-      : config.provider === 'webllm'
-        ? `OFFLINE GPU · WebLLM (${config.model.split('-')[0]})`
-        : hasRemoteAiKey(config)
-          ? `${config.provider.toUpperCase()} · ${config.model}`
-          : `${t('aiModeLocal')} · 54 Tools`
+  const modeLabel = config.provider === 'wllama'
+    ? `UNLIMITED CPU LLM · ${config.model} · 58 Tools`
+    : config.provider === 'cloud'
+      ? `4uLife CLOUD AI · 58 Tools`
+      : config.provider === 'pollinations'
+        ? `FREE GPT · Pollinations · 58 Tools`
+        : config.provider === 'puter'
+          ? `PUTER CLOUD AI · ${config.model}`
+          : config.provider === 'webllm'
+            ? `OFFLINE GPU · WebLLM (${config.model.split('-')[0]})`
+            : hasRemoteAiKey(config)
+              ? `${config.provider.toUpperCase()} · ${config.model}`
+              : `${t('aiModeLocal')} · 58 Tools · 🧠 ${brainStats.total}`
 
   const suggestions = en
     ? (isCs
       ? [
+          'Remember that I am building 4uLife in React + TypeScript',
+          'When I say work sprint do start focus 45 min gamma & analyze my productivity',
           'Generate a PDF study plan for Algorithms & Data Structures',
           'Apply a Neon Cyber Glow live CSS style to the app',
-          'Build an interactive GPA & Grade Calculator widget on my dashboard',
           'Read package.json from GitHub and explain the tech stack',
-          'Analyze my productivity & execution score',
         ]
       : [
+          'Remember that I prefer concise Egyptian Arabic replies',
           'Generate a PDF summary of my tasks and study plan',
           'Apply a Modern Glass Cards live style to the app',
           'Analyze my productivity & execution score',
-          'Add course UI Design on Coursera lessons: Intro, Color, Layout',
           'Switch to CS & Tech dark theme',
         ])
     : (isCs
       ? [
+          'اتعلم إن اسم مشروعي 4uLife وبطوّره بـ React و TypeScript',
+          'لما أقولك روتين الشغل اعمل مهمة مراجعة الكود و ابدأ تركيز 45 دقيقة جاما',
           'اعملي ملف PDF بخطة مذاكرة الخوارزميات وهياكل البيانات',
           'طبّق ستايل نيون سايبر حي على التطبيق',
-          'اقرا ملف package.json من جيت هاب واشرحلي تقنيات التطبيق',
-          'حلل أدائي وإنتاجيتي الآن',
-          'اعمل أتمتة يومية الساعة 9 مهمة حل مسألتين خوارزميات',
+          'اقرا ملف package.json من جيت هاب',
         ]
       : [
+          'اتعلم إني بحب الردود السريعة والمنظمة بالعامية المصرية',
           'اعملي ملف PDF بملخص مهامي وخطة المذاكرة',
           'طبّق ستايل زجاجي حديث حي على التطبيق',
           'حلل أدائي وإنتاجيتي الآن',
-          'ضيف كورس رسم رقمي على YouTube دروس: الأساسيات, الظل والنور',
           'حول لثيم حاسبات والوضع الليلي',
         ])
 
@@ -402,6 +418,36 @@ export function AiAgentDrawer({
     )))
   }
 
+  const handleConnectPuterInline = async (msgId: string) => {
+    try {
+      const ok = await signInPuterInteractive()
+      if (ok) {
+        setMessages((prev) => prev.map((m) => (
+          m.id === msgId
+            ? {
+                ...m,
+                puterAuthNeeded: false,
+                content: en ? 'Connected to Puter AI ✓ Send your message again now!' : 'تم ربط حساب Puter بنجاح ✓ ابعت رسالتك تاني دلوقتي!',
+              }
+            : m
+        )))
+      }
+    } catch { /* user cancelled popup */ }
+  }
+
+  const findPrecedingUserPrompt = (assistantIndex: number): string => {
+    for (let i = assistantIndex - 1; i >= 0; i -= 1) {
+      if (messages[i]?.role === 'user') return messages[i].content
+    }
+    return ''
+  }
+
+  const activeDownload = config.provider === 'wllama' && wllamaProg.status === 'loading'
+    ? wllamaProg
+    : config.provider === 'webllm' && webLlmProg.status === 'loading'
+      ? webLlmProg
+      : null
+
   return (
     <div className="ai-drawer-backdrop" role="dialog" aria-modal="true" aria-label={t('aiTitle')} onClick={onClose}>
       <aside
@@ -422,7 +468,7 @@ export function AiAgentDrawer({
               </p>
             </div>
           </div>
-          <div className="row" style={{ gap: 4 }}>
+          <div className="row" style={{ gap: 4, flexShrink: 0 }}>
             <button
               type="button"
               className="icon-btn icon-btn--ghost"
@@ -442,7 +488,7 @@ export function AiAgentDrawer({
               className="icon-btn icon-btn--ghost"
               aria-label={t('aiSettingsTitle')}
               title={t('aiSettingsTitle')}
-              onClick={() => setShowConfig((v) => !v)}
+              onClick={() => { setShowConfig((v) => !v); setShowTrain(false) }}
             >
               <CogIcon size={18} />
             </button>
@@ -453,13 +499,23 @@ export function AiAgentDrawer({
         </header>
 
         {showConfig && <AiSettingsCard compact onSaved={() => setShowConfig(false)} />}
+        {showTrain && <AiTrainingPanel onClose={() => setShowTrain(false)} />}
 
-        {/* 1-Click Zero-Key Real AI Engine Switcher */}
+        {/* 1-Click Engine Switcher + Personal AI Brain Training Bar */}
         <div className="ai-engine-bar" role="group" aria-label={en ? 'Quick AI engine switcher' : 'اختيار محرك الذكاء الاصطناعي'}>
+          <button
+            type="button"
+            className={`ai-engine-pill ${showTrain ? 'ai-engine-pill--active' : ''}`}
+            title={en ? 'Train your personal AI Brain' : 'درّب ذاكرة الـ AI الشخصية'}
+            onClick={() => { setShowTrain((v) => !v); setShowConfig(false) }}
+          >
+            🧠 {en ? `Train (${brainStats.total})` : `درّب (${brainStats.total})`}
+          </button>
           {([
+            { id: 'wllama', label: en ? '📱 CPU Unlimited' : '📱 CPU بلا حدود' },
             { id: 'pollinations', label: en ? '⚡ Free GPT' : '⚡ GPT مجاني' },
-            { id: 'puter', label: en ? '☁️ Puter AI' : '☁️ Puter مجاني' },
-            { id: 'webllm', label: en ? '🧠 GPU Offline' : '🧠 أوفلاين GPU' },
+            { id: 'puter', label: en ? '☁️ Puter' : '☁️ Puter' },
+            { id: 'webllm', label: en ? '🧠 GPU' : '🧠 GPU' },
             { id: 'local', label: en ? '⚙️ Instant' : '⚙️ فوري' },
           ] as Array<{ id: AiProvider; label: string }>).map((eng) => (
             <button
@@ -473,10 +529,10 @@ export function AiAgentDrawer({
           ))}
         </div>
 
-        {config.provider === 'webllm' && webLlmProg.status === 'loading' && (
+        {activeDownload && (
           <div style={{ padding: '8px 14px', borderBottom: '1px solid var(--line)', background: 'var(--paper-sunk)' }}>
-            <ProgressBar value={webLlmProg.progress} height={6} />
-            <p className="t-xs t-muted" style={{ marginTop: 4 }}>{webLlmProg.text}</p>
+            <ProgressBar value={activeDownload.progress} height={6} />
+            <p className="t-xs t-muted" style={{ marginTop: 4 }}>{activeDownload.text}</p>
           </div>
         )}
 
@@ -486,8 +542,8 @@ export function AiAgentDrawer({
               <p style={{ fontWeight: 700, marginBottom: 4 }}>{t('aiSubtitle')}</p>
               <p className="t-xs t-muted" style={{ marginBottom: 8 }}>
                 {en
-                  ? 'Upload images 🖼️ or PDF/code files 📎, generate Arabic/English PDFs 📄, code live widgets 💻, or inspect & patch the app live.'
-                  : 'ارفع صور 🖼️ أو ملفات PDF وأكواد 📎، اطلب إنشاء PDF 📄، برمج أدوات تفاعلية 💻، أو عدّل شكل وأكواد التطبيق مباشرة!'}
+                  ? 'Train me in 🧠 Train above or chat directly! Upload images 🖼️ or files 📎, generate PDFs 📄, code live widgets 💻, or connect free 14,400/day Groq/Gemini (no card) in ⚙️.'
+                  : 'درّبني من زر 🧠 درّب فوق أو مباشرة في الشات! ارفع صور 🖼️ أو ملفات 📎، اعمل PDF 📄، برمج أدوات حية 💻، أو شغّل CPU بلا حدود / Groq مجاني بدون فيزا من ⚙️!'}
               </p>
               <div className="ai-suggestions">
                 {suggestions.map((item) => (
@@ -499,7 +555,7 @@ export function AiAgentDrawer({
             </div>
           )}
 
-          {messages.map((msg) => (
+          {messages.map((msg, msgIdx) => (
             <div key={msg.id} className={`ai-msg ai-msg--${msg.role}`}>
               {msg.attachments && msg.attachments.length > 0 && (
                 <div className="ai-msg-attachments">
@@ -519,6 +575,17 @@ export function AiAgentDrawer({
                 <AiChatMarkdown text={msg.content} en={en} />
               ) : (
                 <div>{msg.content}</div>
+              )}
+
+              {msg.puterAuthNeeded && (
+                <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <Button size="sm" variant="primary" onClick={() => { void handleConnectPuterInline(msg.id) }}>
+                    🔐 {en ? 'Connect Free Puter Account' : 'ربط حساب Puter المجاني'}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setShowConfig(true)}>
+                    ⚡ {en ? 'Free Groq / Gemini Key (30s)' : 'مفتاح Groq / Gemini مجاني (30 ثانية)'}
+                  </Button>
+                </div>
               )}
 
               {msg.actions && msg.actions.length > 0 && (
@@ -562,6 +629,53 @@ export function AiAgentDrawer({
                   </div>
                 </div>
               )}
+
+              {/* Inline Self-Training Feedback: Teach a better answer on ANY assistant reply! */}
+              {msg.role === 'assistant' && findPrecedingUserPrompt(msgIdx) && (
+                <div className="ai-teach-row">
+                  {taughtIds[msg.id] ? (
+                    <span className="t-xs" style={{ color: 'var(--clay)', fontWeight: 700 }}>
+                      🧠 {en ? 'Trained & remembered ✓' : 'تم التعلم والحفظ في ذاكرتك ✓'}
+                    </span>
+                  ) : teachingMsgId === msg.id ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+                      <textarea
+                        className="input"
+                        rows={2}
+                        value={teachAnswer}
+                        onChange={(e) => setTeachAnswer(e.target.value)}
+                        placeholder={en ? 'Write the ideal answer you want me to learn…' : 'اكتب الإجابة الصح اللي عايزني أتعلمها وأفتكرها دايماً…'}
+                      />
+                      <div className="row" style={{ gap: 6 }}>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={!teachAnswer.trim()}
+                          onClick={() => {
+                            addBrainQa(findPrecedingUserPrompt(msgIdx), teachAnswer)
+                            setTaughtIds((prev) => ({ ...prev, [msg.id]: true }))
+                            setTeachingMsgId(null)
+                            setTeachAnswer('')
+                          }}
+                        >
+                          {en ? 'Save Training' : 'حفظ التدريب'}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => { setTeachingMsgId(null); setTeachAnswer('') }}>
+                          {en ? 'Cancel' : 'إلغاء'}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ai-teach-btn"
+                      onClick={() => { setTeachingMsgId(msg.id); setTeachAnswer('') }}
+                    >
+                      ✏️ {en ? 'Teach better answer' : 'علّمني الرد الصح'}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           ))}
 
@@ -570,7 +684,6 @@ export function AiAgentDrawer({
           )}
         </div>
 
-        {/* Pending Uploaded Files / Images Preview Bar */}
         {(pendingAttachments.length > 0 || attaching) && (
           <div className="ai-attach-bar">
             {attaching && <span className="t-xs t-muted">{en ? 'Reading file…' : 'جاري قراءة الملف…'}</span>}

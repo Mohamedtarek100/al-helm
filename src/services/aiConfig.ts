@@ -2,23 +2,35 @@
  * Device-local AI Agent provider configuration.
  *
  * ZERO-API-KEY REAL LLMs (open-source GitHub projects):
- *  - `pollinations` (DEFAULT in browser): Pollinations.ai (`pollinations/pollinations`)
- *    real GPT model with CORS & native tool calling out of the box (no key needed).
- *  - `puter`: Puter.js (`HeyPuter/puter`) free browser AI SDK (GPT-4o, Claude, Gemini, DeepSeek).
- *  - `webllm`: MLC WebLLM (`mlc-ai/web-llm`) real neural LLM running 100% offline via WebGPU.
+ *  - `wllama`: llama.cpp in WebAssembly (`ngxson/wllama`) — runs real Qwen2.5 / SmolLM2
+ *    on CPU across 100% of Android phones & laptops (NO WebGPU, NO rate limits, 100% offline!).
+ *  - `webllm`: MLC WebLLM (`mlc-ai/web-llm`) — WebGPU GPU-accelerated Qwen2.5 / Llama 3.2.
+ *  - `cloud`: 4uLife Production Cloud AI Edge Gateway (Groq / Cerebras / Gemini / GitHub Models).
+ *  - `pollinations`: Pollinations.ai (`pollinations/pollinations`) anonymous GPT (1 msg / 45s).
+ *  - `puter`: Puter.js (`HeyPuter/puter`) user-pays browser AI (requires 1-click Puter sign-in).
  *
- * SECURITY: Personal API keys (when provided for Gemini/Groq/OpenRouter/OpenAI/Custom)
- * live ONLY in this device's localStorage under a dedicated key outside `alhelm.v1.*`.
+ * FREE NO-CREDIT-CARD CLOUD APIs (Instant, 1,500–14,400 req/day):
+ *  - `groq`: Groq Free Tier (14,400 req/day, Llama 3.3 70B & Llama 4 Vision @ 300 tok/s).
+ *  - `cerebras`: Cerebras Free Tier (14,400 req/day, Llama 3.3 70B @ 2,000 tok/s).
+ *  - `gemini`: Google AI Studio Free Tier (1,500 req/day, Gemini 2.5 Flash + Vision).
+ *  - `github`: GitHub Models Free Tier (GPT-4o / GPT-4o-mini / DeepSeek R1 via your GitHub account).
+ *  - `openrouter`: OpenRouter `:free` models (Llama 3.3 70B, DeepSeek R1).
+ *
+ * SECURITY: Personal API keys live ONLY in this device's localStorage under `alhelm.device.aiConfig.v1`.
  * They are NEVER included in `AppData`, NEVER synced to Supabase, and NEVER exported.
  */
 
 export type AiProvider =
+  | 'cloud'
+  | 'wllama'
   | 'pollinations'
   | 'puter'
   | 'webllm'
   | 'local'
-  | 'gemini'
   | 'groq'
+  | 'cerebras'
+  | 'gemini'
+  | 'github'
   | 'openrouter'
   | 'openai'
   | 'ollama'
@@ -40,18 +52,24 @@ const STORAGE_KEY = 'alhelm.device.aiConfig.v1'
 export const PROVIDER_BASE_URLS: Partial<Record<AiProvider, string>> = {
   pollinations: 'https://text.pollinations.ai/openai',
   groq: 'https://api.groq.com/openai/v1',
+  cerebras: 'https://api.cerebras.ai/v1',
+  github: 'https://models.github.ai/inference',
   openrouter: 'https://openrouter.ai/api/v1',
   openai: 'https://api.openai.com/v1',
   ollama: 'http://localhost:11434/v1',
 }
 
 export const DEFAULT_MODELS: Record<AiProvider, string> = {
+  cloud: 'auto-cloud',
+  wllama: 'qwen2.5-0.5b',
   pollinations: 'openai-fast',
   puter: 'gpt-4o-mini',
   webllm: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
-  local: 'local-smart-v2',
-  gemini: 'gemini-2.5-flash',
+  local: 'local-smart-v3',
   groq: 'llama-3.3-70b-versatile',
+  cerebras: 'llama-3.3-70b',
+  gemini: 'gemini-2.5-flash',
+  github: 'openai/gpt-4o-mini',
   openrouter: 'meta-llama/llama-3.3-70b-instruct:free',
   openai: 'gpt-4o-mini',
   ollama: 'qwen2.5:7b',
@@ -59,16 +77,20 @@ export const DEFAULT_MODELS: Record<AiProvider, string> = {
 }
 
 export const MODEL_PRESETS: Record<Exclude<AiProvider, 'local'>, string[]> = {
+  cloud: ['auto-cloud'],
+  wllama: ['qwen2.5-0.5b', 'qwen2.5-1.5b', 'smollm2-360m'],
   pollinations: ['openai-fast', 'openai'],
-  puter: ['gpt-4o-mini', 'gpt-4o', 'claude-3-5-sonnet', 'claude-3-7-sonnet', 'google/gemini-2.5-flash', 'deepseek-chat', 'deepseek-reasoner'],
+  puter: ['gpt-4o-mini', 'gpt-4o', 'claude-3-5-sonnet', 'claude-3-7-sonnet', 'google/gemini-2.5-flash', 'deepseek-chat'],
   webllm: [
     'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
     'Qwen2.5-3B-Instruct-q4f16_1-MLC',
     'Llama-3.2-1B-Instruct-q4f16_1-MLC',
     'SmolLM2-1.7B-Instruct-q4f16_1-MLC',
   ],
+  groq: ['llama-3.3-70b-versatile', 'meta-llama/llama-4-scout-17b-16e-instruct', 'qwen-qwq-32b', 'llama-3.1-8b-instant'],
+  cerebras: ['llama-3.3-70b', 'qwen-3-32b', 'llama3.1-8b'],
   gemini: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
-  groq: ['llama-3.3-70b-versatile', 'qwen-qwq-32b', 'llama-3.1-8b-instant'],
+  github: ['openai/gpt-4o-mini', 'openai/gpt-4o', 'deepseek/DeepSeek-R1', 'meta/Llama-3.3-70B-Instruct'],
   openrouter: [
     'meta-llama/llama-3.3-70b-instruct:free',
     'deepseek/deepseek-r1:free',
@@ -81,12 +103,16 @@ export const MODEL_PRESETS: Record<Exclude<AiProvider, 'local'>, string[]> = {
 }
 
 const VALID_PROVIDERS = new Set<AiProvider>([
+  'cloud',
+  'wllama',
   'pollinations',
   'puter',
   'webllm',
   'local',
-  'gemini',
   'groq',
+  'cerebras',
+  'gemini',
+  'github',
   'openrouter',
   'openai',
   'ollama',
@@ -102,8 +128,6 @@ function isTestEnv(): boolean {
 }
 
 function defaultProviderForEnv(): AiProvider {
-  // Real browsers get a REAL zero-key GPT model immediately out of the box;
-  // unit tests stay 100% offline & deterministic unless a test selects a remote provider.
   return isTestEnv() ? 'local' : 'pollinations'
 }
 
@@ -188,7 +212,9 @@ export function subscribeAiConfig(listener: () => void): () => void {
 export function hasRemoteAiKey(config: AiConfig): boolean {
   if (config.provider === 'local') return false
   if (
-    config.provider === 'pollinations'
+    config.provider === 'cloud'
+    || config.provider === 'wllama'
+    || config.provider === 'pollinations'
     || config.provider === 'puter'
     || config.provider === 'webllm'
     || config.provider === 'ollama'
