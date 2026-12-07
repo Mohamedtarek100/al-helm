@@ -1094,6 +1094,7 @@ export function SmartWhiteboard() {
           height: 135,
           bg: '#BBF7D0',
           text: `✅ ${cleanTitle}\n📅 ${dueDate}`,
+          taskAdded: true,
         }
         commitDoc((prev) => ({ ...prev, stickies: [...prev.stickies, taskSticky] }))
         setAddedNodeTaskIds((prev) => ({ ...prev, [cardId]: true }))
@@ -1221,6 +1222,11 @@ export function SmartWhiteboard() {
         estimatedMinutes: 30,
       })
       setAddedNodeTaskIds((prev) => ({ ...prev, [nodeId]: true }))
+      commitDoc((prev) => ({
+        ...prev,
+        stickies: prev.stickies.map((s) => (s.id === nodeId ? { ...s, taskAdded: true } : s)),
+        texts: prev.texts.map((t) => (t.id === nodeId ? { ...t, taskAdded: true } : t)),
+      }), false)
       notify(en ? `Added "${clean}" to My Tasks!` : `تمت إضافة «${clean}» إلى المهام بنجاح ✅`, 'success')
     } catch (err) {
       notify(err instanceof Error ? err.message : (en ? 'Failed to add task' : 'تعذر إضافة المهمة'), 'warning')
@@ -1388,7 +1394,7 @@ export function SmartWhiteboard() {
             {doc.stickies.map((st) => {
               const isSelected = selectedNode?.kind === 'sticky' && selectedNode.id === st.id
               const isEditing = editingStickyId === st.id
-              const isAdded = Boolean(addedNodeTaskIds[st.id])
+              const isAdded = Boolean(st.taskAdded || addedNodeTaskIds[st.id])
               return (
                 <div
                   key={st.id}
@@ -1460,7 +1466,7 @@ export function SmartWhiteboard() {
             {doc.texts.map((tx) => {
               const isSelected = selectedNode?.kind === 'text' && selectedNode.id === tx.id
               const isEditing = editingTextId === tx.id
-              const isAdded = Boolean(addedNodeTaskIds[tx.id])
+              const isAdded = Boolean(tx.taskAdded || addedNodeTaskIds[tx.id])
               return (
                 <div
                   key={tx.id}

@@ -61,6 +61,7 @@ export interface BoardTextNode {
   color: string
   fontSize: number
   bold?: boolean
+  taskAdded?: boolean
 }
 
 export interface BoardStickyNode {
@@ -71,6 +72,7 @@ export interface BoardStickyNode {
   height: number
   text: string
   bg: string
+  taskAdded?: boolean
 }
 
 export interface BoardImageNode {
