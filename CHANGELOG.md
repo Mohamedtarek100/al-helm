@@ -5,6 +5,13 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
+## 2.3.1 — versionCode 28
+
+### Biometric App Lock Exit & Re-Prompt Fix
+- **Fixed Biometric Prompt Popping Up While Exiting the App (`biometric.ts`, `AppLockScreen.tsx`, `LockGate.tsx`):** Prevented Android's fingerprint/biometric sheet from firing while the app transitions to `hidden`/background on exit, added a biometric prompt mutex + settle grace window so closing the OS fingerprint sheet never re-locks in a loop, and made `LockGate` properly respect the user's `idleMinutes` setting (`1m / 5m / 15m` vs immediate on exit).
+
+---
+
 ## 2.3.0 — versionCode 27
 
 ### Native Ringing Android Alarm Engine, True Offline-First Auto-Sync, Dual-Theme Smart AI Whiteboard & CS Pro My Company Hub (94 AI Tools)

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n/useI18n'
 import { Button } from '../components/Button'
 import {
@@ -15,7 +15,7 @@ import {
   type RecoveryToken,
 } from '../services/appLock'
 import { verifyAccountOwnershipForRecovery } from '../services/lockRecovery'
-import { authenticateWithBiometrics, checkBiometricSupport } from '../services/biometric'
+import { authenticateWithBiometrics, checkBiometricSupport, isBiometricPromptActive } from '../services/biometric'
 
 /**
  * Full-screen lock. Rendered OVER the app (never instead of it), so unlocking
@@ -65,8 +65,22 @@ export function AppLockScreen({ onUnlocked, onRecovered, accountEmail = null }: 
   const [newPinConfirm, setNewPinConfirm] = useState('')
   const token = useRef<RecoveryToken | null>(null)
   const attempts = useRef(0)
+  /** Ensures auto-biometric fires at most ONCE per visible resume (never while exiting or in a loop). */
+  const autoPromptedThisResumeRef = useRef(false)
+  const promptTimerRef = useRef<number | null>(null)
 
   const record = readLockRecord()
+  const biometricEnabled = Boolean(record?.biometricEnabled)
+
+  const tryBiometric = useCallback(async () => {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+    if (isBiometricPromptActive()) return
+    const ok = await authenticateWithBiometrics(
+      en ? 'Unlock 4uLife' : 'فتح 4uLife',
+      en ? 'Use PIN' : 'استخدم الرمز',
+    )
+    if (ok) onUnlocked()
+  }, [en, onUnlocked])
 
   useEffect(() => {
     let active = true
@@ -75,14 +89,50 @@ export function AppLockScreen({ onUnlocked, onRecovered, accountEmail = null }: 
   }, [])
 
   useEffect(() => {
-    if (!record?.biometricEnabled || !biometricAvailable) return
-    void tryBiometric()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [biometricAvailable])
+    const clearScheduled = () => {
+      if (promptTimerRef.current !== null) {
+        window.clearTimeout(promptTimerRef.current)
+        promptTimerRef.current = null
+      }
+    }
 
-  async function tryBiometric() {
-    if (await authenticateWithBiometrics(en ? 'Unlock 4uLife' : 'فتح 4uLife', en ? 'Use PIN' : 'استخدم الرمز')) onUnlocked()
-  }
+    const scheduleAutoPrompt = () => {
+      clearScheduled()
+      if (!biometricEnabled || !biometricAvailable || step !== 'pin') return
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+      if (autoPromptedThisResumeRef.current) return
+      // Short settle delay guarantees the Activity is genuinely foregrounded and
+      // cancels cleanly if the user is in the middle of exiting the app.
+      promptTimerRef.current = window.setTimeout(() => {
+        promptTimerRef.current = null
+        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+        if (autoPromptedThisResumeRef.current) return
+        autoPromptedThisResumeRef.current = true
+        void tryBiometric()
+      }, 220)
+    }
+
+    scheduleAutoPrompt()
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        clearScheduled()
+        // Reset only after the app genuinely went hidden (ignoring native biometric
+        // dialog focus flickers), so the NEXT time the user returns it prompts once.
+        if (!isBiometricPromptActive()) {
+          autoPromptedThisResumeRef.current = false
+        }
+        return
+      }
+      scheduleAutoPrompt()
+    }
+
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearScheduled()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [biometricEnabled, biometricAvailable, step, tryBiometric])
 
   async function submit(candidate: string) {
     const current = readLockRecord()

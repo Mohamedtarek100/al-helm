@@ -1,12 +1,15 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLockRecord, getLockSettings, saveLockRecord, clearLockRecord, shouldRelock } from './appLock'
+import { __biometricInternals, authenticateWithBiometrics, isBiometricPromptActive } from './biometric'
 
 /**
- * Lock lifecycle: the guarantees that prevent both lockout and accidental bypass.
+ * Lock lifecycle: the guarantees that prevent lockout, accidental bypass,
+ * and Android exit biometric re-prompt loops (v2.3.1).
  */
 
 beforeEach(() => {
   localStorage.clear()
+  __biometricInternals.reset()
 })
 
 describe('lifecycle policy', () => {
@@ -23,8 +26,6 @@ describe('lifecycle policy', () => {
     saveLockRecord(await createLockRecord('1234'))
     expect(getLockSettings().enabled).toBe(true)
     clearLockRecord()
-    // LockGate re-reads getLockSettings() on every render, so removal takes
-    // effect immediately rather than at the next launch.
     expect(getLockSettings().enabled).toBe(false)
   })
 
@@ -40,5 +41,16 @@ describe('lifecycle policy', () => {
     expect(shouldRelock(now - 1, 0, now)).toBe(false)
     expect(shouldRelock(now - 6 * 60_000, 5, now)).toBe(true)
     expect(shouldRelock(now - 4 * 60_000, 5, now)).toBe(false)
+  })
+
+  it('never fires a biometric prompt while document is hidden / exiting the app', async () => {
+    const spy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    try {
+      const ok = await authenticateWithBiometrics('Unlock 4uLife', 'Use PIN')
+      expect(ok).toBe(false)
+      expect(isBiometricPromptActive()).toBe(false)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

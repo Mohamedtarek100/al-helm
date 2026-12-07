@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { AppLockScreen } from '../components/AppLockScreen'
 import { getLockSettings, shouldRelock } from '../services/appLock'
+import { isBiometricPromptActive } from '../services/biometric'
 import { currentAccountEmail } from '../services/lockRecovery'
 import { logoutCloudUser } from '../services/store'
 
@@ -30,22 +31,13 @@ export function LockGate({ children }: { children: ReactNode }) {
   const location = useLocation()
   const navigate = useNavigate()
   const lastActive = useRef<number | null>(null)
+  const backgroundedAt = useRef<number | null>(null)
+  const lastUnlockedAt = useRef<number>(0)
 
-  /**
-   * THE LOCK IS OBSERVED CONTINUOUSLY, NOT SNAPSHOTTED AT MOUNT.
-   *
-   * `useState(() => getLockSettings().enabled)` was read ONCE. Verified in the
-   * running app: with a PIN already stored, a hash navigation (`#/tasks`) left
-   * the app fully open, while a full reload locked correctly — same record, two
-   * different outcomes. Enabling the lock in Settings and returning within the
-   * same document had the same problem.
-   *
-   * `lockLive` is re-read on mount, on every route change, on focus, on
-   * visibility and on a storage event, so the gate and storage always agree.
-   */
   const [lockLive, setLockLive] = useState(() => getLockSettings().enabled)
   const refreshLockConfig = useCallback(() => {
     const enabled = getLockSettings().enabled
+    setLockEnabled((previous) => (previous === enabled ? previous : enabled))
     setLockLive((previous) => (previous === enabled ? previous : enabled))
   }, [])
   const effectiveLockEnabled = lockEnabled || lockLive
@@ -109,31 +101,61 @@ export function LockGate({ children }: { children: ReactNode }) {
     // argument here is `false` — passing an options object would be both a type
     // error and a mismatch that could leak handlers.
     return () => events.forEach((event) => document.removeEventListener(event, touch, false))
-  }, [lockEnabled])
+  }, [effectiveLockEnabled])
 
   useEffect(() => {
     const onVisibility = () => {
+      // Never mistake Android's native BiometricPrompt sheet opening/closing
+      // for the user leaving or returning to the app.
+      if (isBiometricPromptActive()) return
+
+      const current = getLockSettings()
+      setLockEnabled(current.enabled)
+      setLockLive(current.enabled)
+
       if (document.visibilityState === 'visible') {
-        // The user may have enabled or removed the lock in another tab or in
-        // Settings while the app was backgrounded, so the record is re-read on
-        // return rather than trusted from mount time.
-        const current = getLockSettings()
-        setLockEnabled(current.enabled)
-        if (!current.enabled) return
-        if (shouldRelock(lastActive.current ?? Date.now(), current.idleMinutes)) setSessionLocked(true)
+        if (!current.enabled) {
+          backgroundedAt.current = null
+          setSessionLocked(false)
+          return
+        }
+        // Brief grace window right after unlocking prevents a focus/resume
+        // bounce from immediately re-locking the screen.
+        if (Date.now() - lastUnlockedAt.current < 1_500) {
+          backgroundedAt.current = null
+          return
+        }
+        const awaySince = backgroundedAt.current ?? lastActive.current ?? Date.now()
+        backgroundedAt.current = null
+        if (current.idleMinutes === 0) {
+          setSessionLocked(true)
+        } else if (shouldRelock(awaySince, current.idleMinutes)) {
+          setSessionLocked(true)
+        }
         return
       }
-      if (!lockEnabled) return
-      setSessionLocked(true)
+
+      // App is going to background / user is exiting:
+      // Record the exact timestamp. When `idleMinutes === 0` ("Lock when I leave"),
+      // mark locked silently so Recent Apps stays private — AppLockScreen strictly
+      // waits until `visible` before ever showing a biometric prompt, so exiting
+      // is NEVER interrupted by a fingerprint popup! When `idleMinutes > 0`, honor
+      // the configured idle timer instead of locking on every brief app switch.
+      if (!current.enabled) return
+      backgroundedAt.current = Date.now()
+      if (current.idleMinutes === 0) {
+        setSessionLocked(true)
+      }
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => document.removeEventListener('visibilitychange', onVisibility)
-  }, [lockEnabled])
-
-
+  }, [])
 
   const unlock = useCallback(() => {
-    lastActive.current = Date.now()
+    const now = Date.now()
+    lastActive.current = now
+    lastUnlockedAt.current = now
+    backgroundedAt.current = null
     setSessionLocked(false)
   }, [])
 
