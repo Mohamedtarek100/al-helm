@@ -474,7 +474,7 @@ export async function analyzeWhiteboardWithAi(options: {
     const validPriorities = new Set<TaskPriority>(['urgent', 'high', 'medium', 'low'])
     const validCategories = new Set<TaskCategory>(['study', 'homework', 'revision', 'practice', 'art', 'other'])
     const rawTasks = Array.isArray(parsed.tasks) ? parsed.tasks : []
-    const tasks: SmartBoardTaskCandidate[] = rawTasks
+    let tasks: SmartBoardTaskCandidate[] = rawTasks
       .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object' && String(t.title ?? '').trim()))
       .slice(0, 18)
       .map((t, idx) => {
@@ -490,6 +490,28 @@ export async function analyzeWhiteboardWithAi(options: {
           selected: true,
         }
       })
+
+    // Guarantee tasks are populated from sections/cleanedText if the user explicitly requested tasks and AI returned sections only
+    if (tasks.length === 0) {
+      const derivedLines = [
+        ...sections.flatMap((s) => s.bullets),
+        ...(typeof parsed.cleanedText === 'string'
+          ? parsed.cleanedText
+              .split(/\r?\n/)
+              .map((l) => l.replace(/^[\s#•\-*✓[\]0-9.)]+/, '').trim())
+              .filter((l) => l.length >= 3)
+          : []),
+      ]
+      const uniqueDerived = Array.from(new Set(derivedLines)).slice(0, 10)
+      tasks = uniqueDerived.map((line, idx) => ({
+        id: `aitask_der_${idx}_${Date.now()}`,
+        title: line.slice(0, 120),
+        priority: 'medium',
+        dueDate: today,
+        category: 'study',
+        selected: true,
+      }))
+    }
 
     const solution = typeof parsed.solution === 'string' && parsed.solution.trim() ? parsed.solution.trim() : undefined
 

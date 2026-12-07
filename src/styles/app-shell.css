@@ -203,3 +203,58 @@
     padding-bottom: env(safe-area-inset-bottom);
   }
 }
+
+/* ---- Viewport-locked Smart Whiteboard layout (never buried behind mobile bottom nav!) ---- */
+.app-frame:has(.whiteboard-page) {
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-frame:has(.whiteboard-page) .app-topbar {
+  flex: 0 0 auto;
+}
+
+.app-body:has(.whiteboard-page) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.main-content:has(.whiteboard-page) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.main-content:has(.whiteboard-page) > .app-page.whiteboard-page {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  animation: none;
+}
+
+@media (max-width: 820px) {
+  .main-content:has(.whiteboard-page) > .app-page.whiteboard-page {
+    padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (orientation: landscape) and (max-height: 560px) {
+  .app-frame:has(.whiteboard-page) .mobile-nav {
+    display: none;
+  }
+
+  .main-content:has(.whiteboard-page) > .app-page.whiteboard-page {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}

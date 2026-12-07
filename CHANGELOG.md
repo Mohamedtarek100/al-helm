@@ -5,6 +5,14 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
+## 2.4.1 — versionCode 30
+
+### Smart Whiteboard Add-Task Fix & Edge-to-Edge Mobile UI Overhaul
+- **Fixed Adding Tasks from Smart Whiteboard (`SmartWhiteboard.tsx`, `whiteboardAi.ts`):** Added a dedicated **`+ Task / + مهمة`** HUD modal right on the whiteboard (with priority, date, and optional pinned task card), fixed mobile touch/drag swallowing taps on Sticky Note & Text Box `+ Task` buttons (larger touch targets + `stopPropagation` + green `✓ Added` state), added `try/catch` + priority/date normalization to AI bulk task creation, and guaranteed fallback task extraction when AI returns organized sections.
+- **Mobile Edge-to-Edge Canvas Space & Non-Clipped Floating Dock (`app-shell.css`, `AppShell.tsx`, `workspace-cs.css`, `SmartWhiteboard.tsx`):** Viewport-locked `/whiteboard` cleanly above the mobile bottom navigation bar (so the drawing dock is NEVER buried underneath it), hid the overlapping floating AI FAB on `/whiteboard`, replaced the solid header bar with a compact floating glass HUD over the full-bleed infinite canvas (all buttons fit cleanly inside `360px` width with Fullscreen always visible), and redesigned the bottom tool dock with a sleek floating Color/Brush/Size popover so 100% of tools fit with zero clipping.
+
+---
+
 ## 2.4.0 — versionCode 29
 
 ### Unrestricted Full-App AI Control (102 Tools + Bulk CRUD & 1-Tap Undo), Multi-Minute Deep Research Agent, AI Image Generation & Editing Studio, and Infinite Mobile-First Smart Whiteboard

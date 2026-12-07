@@ -30,6 +30,8 @@ import {
 import { useI18n } from '../i18n/useI18n'
 import { useToast } from './toastContext'
 import { createQuickNote, createTask, getState, updateSettings, useSettings } from '../services/store'
+import { normalizeTaskPriority } from '../services/taskPriority'
+import { todayKey } from '../services/date'
 import { createId, nowIso } from '../services/persistence/repository'
 import { generatePdfArtifact } from '../services/pdfGenerator'
 import { runCloudGenerateImage } from '../services/aiCloudActions'
@@ -55,7 +57,7 @@ import {
   type SmartBoardAiResult,
   type WhiteboardDoc,
 } from '../services/whiteboardAi'
-import type { CompanyHubData, CompanyOkr } from '../types'
+import type { CompanyHubData, CompanyOkr, TaskPriority } from '../types'
 
 interface CameraState {
   x: number
@@ -70,6 +72,15 @@ const PAPER_BG: Record<BoardPaper, string> = {
   grid: '#FAFCFF',
   lined: '#FFFDF8',
   dark: '#0B1220',
+}
+
+function addDaysKey(baseYmd: string, days: number): string {
+  const [y, m, d] = baseYmd.split('-').map(Number)
+  const dt = new Date(y, (m || 1) - 1, (d || 1) + days)
+  const yy = dt.getFullYear()
+  const mm = String(dt.getMonth() + 1).padStart(2, '0')
+  const dd = String(dt.getDate()).padStart(2, '0')
+  return `${yy}-${mm}-${dd}`
 }
 
 /** Infinite world-space background renderer — pans & zooms smoothly forever! */
@@ -89,7 +100,6 @@ function drawInfinitePaper(
   const worldBottom = (viewH - cam.y) / cam.zoom
 
   const step = paper === 'lined' ? 44 : 36
-  // Adapt spacing if zoomed way out so pattern stays crisp & fast
   const mult = cam.zoom < 0.45 ? 2 : 1
   const gap = step * mult
   const startX = Math.floor(worldLeft / gap) * gap
@@ -97,8 +107,8 @@ function drawInfinitePaper(
 
   ctx.save()
   if (paper === 'dots' || paper === 'dark') {
-    ctx.fillStyle = paper === 'dark' ? 'rgba(148, 163, 184, 0.22)' : 'rgba(100, 116, 139, 0.28)'
-    const r = Math.max(1.1, Math.min(2.4, 1.65 * cam.zoom))
+    ctx.fillStyle = paper === 'dark' ? 'rgba(148, 163, 184, 0.22)' : 'rgba(100, 116, 139, 0.26)'
+    const r = Math.max(1.1, Math.min(2.3, 1.55 * cam.zoom))
     for (let wy = startY; wy <= worldBottom; wy += gap) {
       const sy = wy * cam.zoom + cam.y
       for (let wx = startX; wx <= worldRight; wx += gap) {
@@ -268,12 +278,27 @@ export function SmartWhiteboard() {
   const [fullscreen, setFullscreen] = useState(false)
   const [dockCollapsed, setDockCollapsed] = useState(false)
   const [showShapesMenu, setShowShapesMenu] = useState(false)
+  const [showInkMenu, setShowInkMenu] = useState(false)
   const [showMoreMenu, setShowMoreMenu] = useState(false)
   const [aiSheetOpen, setAiSheetOpen] = useState(false)
   const [aiPromptInput, setAiPromptInput] = useState('')
   const [aiImgBusy, setAiImgBusy] = useState(false)
+  const [hasInteracted, setHasInteracted] = useState(false)
 
-  // Infinite World-Space Camera + Dynamic Stage Size (100% real viewport space!)
+  // Dedicated 1-Tap Quick Add Task Modal right on the Whiteboard!
+  const [quickTaskOpen, setQuickTaskOpen] = useState(false)
+  const [quickTaskTitle, setQuickTaskTitle] = useState('')
+  const [quickTaskPriority, setQuickTaskPriority] = useState<TaskPriority>('medium')
+  const [quickTaskDate, setQuickTaskDate] = useState(() => todayKey())
+  const [quickTaskPinCard, setQuickTaskPinCard] = useState(true)
+  const [quickTaskBusy, setQuickTaskBusy] = useState(false)
+
+  // Task creation feedback state (guaranteed visible confirmation per node / AI list)
+  const [addedNodeTaskIds, setAddedNodeTaskIds] = useState<Record<string, boolean>>({})
+  const [addedAiTaskIds, setAddedAiTaskIds] = useState<Record<string, boolean>>({})
+  const [addingAiTasksBusy, setAddingAiTasksBusy] = useState(false)
+
+  // Infinite World-Space Camera + Dynamic Stage Size
   const [camera, setCamera] = useState<CameraState>({ x: 0, y: 0, zoom: 1 })
   const [stageSize, setStageSize] = useState({ width: 960, height: 640 })
 
@@ -309,12 +334,10 @@ export function SmartWhiteboard() {
     origY: number
   } | null>(null)
 
-  // Persist boards whenever state changes
   useEffect(() => {
     saveBoards(boardState.activeId, boardState.boards)
   }, [boardState])
 
-  // Lock body scroll in fullscreen portal mode + Escape to exit fullscreen
   useEffect(() => {
     if (!fullscreen) return
     const prevOverflow = document.body.style.overflow
@@ -329,7 +352,6 @@ export function SmartWhiteboard() {
     }
   }, [fullscreen])
 
-  // Dynamically measure stage container so canvas fills 100% of phone/desktop screen!
   useEffect(() => {
     const el = stageRef.current
     if (!el) return
@@ -365,7 +387,6 @@ export function SmartWhiteboard() {
     })
   }, [])
 
-  /** High-DPI Retina infinite canvas painter. */
   const paintCanvas = useCallback((liveStroke?: BoardStroke | null, liveShape?: BoardShape | null) => {
     const canvas = canvasRef.current
     if (!canvas) return
@@ -383,7 +404,6 @@ export function SmartWhiteboard() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     drawInfinitePaper(ctx, doc.paper, stageSize.width, stageSize.height, camera)
 
-    // World-space transform for strokes & shapes
     ctx.translate(camera.x, camera.y)
     ctx.scale(camera.zoom, camera.zoom)
 
@@ -428,16 +448,16 @@ export function SmartWhiteboard() {
       setCamera({ x: 0, y: 0, zoom: 1 })
       return
     }
-    const pad = 48
+    const pad = 54
     const availW = Math.max(120, stageSize.width - pad * 2)
-    const availH = Math.max(120, stageSize.height - pad * 2 - 56)
+    const availH = Math.max(120, stageSize.height - pad * 2 - 80)
     const z = Math.max(0.25, Math.min(1.5, Math.min(availW / bounds.width, availH / bounds.height)))
     const cx = bounds.minX + bounds.width / 2
     const cy = bounds.minY + bounds.height / 2
     setCamera({
       zoom: Number(z.toFixed(3)),
       x: stageSize.width / 2 - cx * z,
-      y: (stageSize.height - 40) / 2 - cy * z,
+      y: stageSize.height / 2 - cy * z,
     })
   }, [doc, stageSize])
 
@@ -458,10 +478,16 @@ export function SmartWhiteboard() {
     }), false)
   }, [commitDoc, strokeSize])
 
+  const closeAllPopovers = () => {
+    setShowShapesMenu(false)
+    setShowInkMenu(false)
+    setShowMoreMenu(false)
+  }
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId)
-    setShowShapesMenu(false)
-    setShowMoreMenu(false)
+    closeAllPopovers()
+    if (!hasInteracted) setHasInteracted(true)
 
     activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
 
@@ -500,7 +526,7 @@ export function SmartWhiteboard() {
         y: Math.round(pt.y),
         text: '',
         color: doc.paper === 'dark' && color === '#0F172A' ? '#F8FAFC' : color,
-        fontSize: 26,
+        fontSize: 24,
         bold: false,
       }
       commitDoc((prev) => ({ ...prev, texts: [...prev.texts, node] }))
@@ -514,10 +540,10 @@ export function SmartWhiteboard() {
       const id = makeBoardId('stk')
       const node: BoardStickyNode = {
         id,
-        x: Math.round(pt.x - 120),
-        y: Math.round(pt.y - 80),
-        width: 240,
-        height: 170,
+        x: Math.round(pt.x - 110),
+        y: Math.round(pt.y - 75),
+        width: 220,
+        height: 155,
         text: '',
         bg: stickyColor,
       }
@@ -678,10 +704,6 @@ export function SmartWhiteboard() {
     }))
   }
 
-  /**
-   * Renders a tightly-cropped, high-DPI, high-contrast snapshot around the exact
-   * bounding box of all strokes/shapes/stickies/texts/images for Export & Gemini Vision!
-   */
   const renderCroppedSnapshotDataUrl = useCallback(async (forVision = false): Promise<string> => {
     const bounds = computeBoardContentBounds(doc)
     const pad = 72
@@ -703,7 +725,6 @@ export function SmartWhiteboard() {
     ctx.scale(scale, scale)
     ctx.translate(-(bounds.minX - pad), -(bounds.minY - pad))
 
-    // Draw images first
     for (const im of doc.images ?? []) {
       try {
         const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -713,7 +734,7 @@ export function SmartWhiteboard() {
           el.src = im.dataUrl
         })
         ctx.drawImage(img, im.x, im.y, im.width, im.height)
-      } catch { /* ignore broken image */ }
+      } catch { /* ignore */ }
     }
 
     for (const s of doc.strokes) drawSmoothStroke(ctx, s, forVision)
@@ -791,6 +812,7 @@ export function SmartWhiteboard() {
     }
     setAiBusy(true)
     setAiSheetOpen(true)
+    setAddedAiTaskIds({})
     try {
       const img = hasAnything ? await renderCroppedSnapshotDataUrl(true) : undefined
       const res = await analyzeWhiteboardWithAi({
@@ -820,15 +842,13 @@ export function SmartWhiteboard() {
     setAiImgBusy(true)
     try {
       const res = await runCloudGenerateImage({ prompt, style: 'illustration', aspectRatio: '4:3' })
-      const bounds = computeBoardContentBounds(doc)
-      const x = bounds.empty ? 120 : Math.round(bounds.maxX + 60)
-      const y = bounds.empty ? 100 : Math.round(bounds.minY)
+      const center = screenToWorld(stageSize.width / 2, stageSize.height / 2)
       const node: BoardImageNode = {
         id: makeBoardId('img'),
-        x,
-        y,
-        width: 420,
-        height: 315,
+        x: Math.round(center.x - 170),
+        y: Math.round(center.y - 130),
+        width: 340,
+        height: 260,
         dataUrl: res.imageDataUrl,
         label: prompt.slice(0, 40),
       }
@@ -852,10 +872,10 @@ export function SmartWhiteboard() {
       const center = screenToWorld(stageSize.width / 2, stageSize.height / 2)
       const node: BoardImageNode = {
         id: makeBoardId('img'),
-        x: Math.round(center.x - 180),
-        y: Math.round(center.y - 140),
-        width: 360,
-        height: 280,
+        x: Math.round(center.x - 160),
+        y: Math.round(center.y - 130),
+        width: 320,
+        height: 250,
         dataUrl,
         label: file.name,
       }
@@ -865,7 +885,6 @@ export function SmartWhiteboard() {
     reader.readAsDataURL(file)
   }
 
-  /** Renders a complete visual Mind Map / Flowchart (center card + arrows + colored branches) straight onto the infinite board! */
   const applyDiagramToBoard = (replaceBoard: boolean) => {
     if (!aiResult) return
     const diagram = aiResult.diagram ?? {
@@ -878,15 +897,15 @@ export function SmartWhiteboard() {
     }
 
     const bounds = replaceBoard ? { empty: true, minX: 0, minY: 0, maxX: 0, maxY: 0 } : computeBoardContentBounds(doc)
-    const originX = bounds.empty ? 620 : Math.round(bounds.maxX + 420)
-    const originY = bounds.empty ? 360 : Math.round(bounds.minY + 340)
+    const originX = bounds.empty ? 520 : Math.round(bounds.maxX + 380)
+    const originY = bounds.empty ? 320 : Math.round(bounds.minY + 300)
 
     const newStickies: BoardStickyNode[] = []
     const newShapes: BoardShape[] = []
     const newTexts: BoardTextNode[] = []
 
-    const centerW = 280
-    const centerH = 120
+    const centerW = 240
+    const centerH = 105
     newStickies.push({
       id: makeBoardId('stk'),
       x: originX - centerW / 2,
@@ -898,20 +917,20 @@ export function SmartWhiteboard() {
     })
 
     const count = diagram.branches.length
-    const rx = Math.max(380, count * 68)
-    const ry = Math.max(270, count * 46)
+    const rx = Math.max(330, count * 60)
+    const ry = Math.max(240, count * 42)
     const arrowColor = doc.paper === 'dark' ? '#60A5FA' : '#2563EB'
 
     diagram.branches.forEach((br, idx) => {
       const angle = (idx / count) * Math.PI * 2 - Math.PI / 2
-      const bx = Math.round(originX + Math.cos(angle) * rx - 145)
-      const by = Math.round(originY + Math.sin(angle) * ry - 95)
+      const bx = Math.round(originX + Math.cos(angle) * rx - 130)
+      const by = Math.round(originY + Math.sin(angle) * ry - 85)
       newStickies.push({
         id: makeBoardId('stk'),
         x: bx,
         y: by,
-        width: 290,
-        height: 195,
+        width: 260,
+        height: 175,
         bg: STICKY_COLORS[(idx + 1) % STICKY_COLORS.length],
         text: `${br.heading}\n\n${br.bullets.map((b) => `• ${b}`).join('\n')}`,
       })
@@ -922,18 +941,18 @@ export function SmartWhiteboard() {
         size: 3,
         x1: originX + Math.cos(angle) * (centerW * 0.52),
         y1: originY + Math.sin(angle) * (centerH * 0.52),
-        x2: bx + 145 - Math.cos(angle) * 145,
-        y2: by + 95 - Math.sin(angle) * 95,
+        x2: bx + 130 - Math.cos(angle) * 130,
+        y2: by + 85 - Math.sin(angle) * 85,
       })
     })
 
     if (aiResult.solution) {
       newStickies.push({
         id: makeBoardId('stk'),
-        x: originX - 240,
-        y: originY + ry + 150,
-        width: 480,
-        height: 260,
+        x: originX - 220,
+        y: originY + ry + 130,
+        width: 440,
+        height: 240,
         bg: '#BBF7D0',
         text: `✅ ${en ? 'Step-by-Step Solution' : 'الحل والشرح'}\n\n${aiResult.solution}`,
       })
@@ -952,12 +971,11 @@ export function SmartWhiteboard() {
     notify(en ? 'Placed smart visual Mind Map on your infinite canvas!' : 'تم رسم الخريطة الذهنية الذكية على السبورة!', 'success')
   }
 
-  /** Converts AI cleaned sections directly into crisp formatted Sticky/Text cards on the board! */
   const applyCleanTextToBoard = (replaceHandwriting: boolean) => {
     if (!aiResult) return
     const bounds = replaceHandwriting ? { empty: true, minX: 40, minY: 40, maxX: 40, maxY: 40 } : computeBoardContentBounds(doc)
-    const startX = bounds.empty ? 60 : Math.round(bounds.maxX + 80)
-    const startY = bounds.empty ? 50 : Math.round(bounds.minY)
+    const startX = bounds.empty ? 50 : Math.round(bounds.maxX + 70)
+    const startY = bounds.empty ? 65 : Math.round(bounds.minY)
 
     const newTexts: BoardTextNode[] = []
     const newStickies: BoardStickyNode[] = []
@@ -969,7 +987,7 @@ export function SmartWhiteboard() {
       y: startY,
       text: aiResult.title,
       color: headingColor,
-      fontSize: 34,
+      fontSize: 32,
       bold: true,
     })
 
@@ -977,9 +995,9 @@ export function SmartWhiteboard() {
       newStickies.push({
         id: makeBoardId('stk'),
         x: startX,
-        y: startY + 66,
-        width: 440,
-        height: 290,
+        y: startY + 60,
+        width: 380,
+        height: 260,
         bg: '#BBF7D0',
         text: `✅ ${en ? 'Solution' : 'الحل بالتفصيل'}\n\n${aiResult.solution}`,
       })
@@ -989,10 +1007,10 @@ export function SmartWhiteboard() {
         const row = Math.floor(i / 2)
         newStickies.push({
           id: makeBoardId('stk'),
-          x: startX + col * 340,
-          y: startY + 66 + row * 255,
-          width: 315,
-          height: 230,
+          x: startX + col * 300,
+          y: startY + 60 + row * 220,
+          width: 280,
+          height: 200,
           bg: STICKY_COLORS[i % STICKY_COLORS.length],
           text: `${sec.heading}\n\n${sec.bullets.map((b) => `• ${b}`).join('\n')}`,
         })
@@ -1001,9 +1019,9 @@ export function SmartWhiteboard() {
       newStickies.push({
         id: makeBoardId('stk'),
         x: startX,
-        y: startY + 66,
-        width: 440,
-        height: 300,
+        y: startY + 60,
+        width: 360,
+        height: 260,
         bg: STICKY_COLORS[0],
         text: aiResult.cleanedText,
       })
@@ -1026,83 +1044,187 @@ export function SmartWhiteboard() {
     )
   }
 
+  /** Rock-solid Quick Add Task directly from Whiteboard HUD (with optional live Task Sticky pinned onto board!). */
+  const openQuickTaskModal = () => {
+    closeAllPopovers()
+    let prefill = ''
+    if (selectedNode?.kind === 'sticky') {
+      const found = doc.stickies.find((s) => s.id === selectedNode.id)
+      if (found?.text.trim()) prefill = found.text.trim().split(/\r?\n/)[0].slice(0, 120)
+    } else if (selectedNode?.kind === 'text') {
+      const found = doc.texts.find((t) => t.id === selectedNode.id)
+      if (found?.text.trim()) prefill = found.text.trim().split(/\r?\n/)[0].slice(0, 120)
+    }
+    setQuickTaskTitle(prefill)
+    setQuickTaskDate(todayKey())
+    setQuickTaskPriority('medium')
+    setQuickTaskOpen(true)
+  }
+
+  const handleSubmitQuickTask = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const cleanTitle = quickTaskTitle.trim().slice(0, 140)
+    if (!cleanTitle || quickTaskBusy) return
+    setQuickTaskBusy(true)
+    try {
+      const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(quickTaskDate) ? quickTaskDate : todayKey()
+      const priority = normalizeTaskPriority(quickTaskPriority)
+      await createTask({
+        title: cleanTitle,
+        description: en ? `Created from Smart Whiteboard (${doc.title})` : `مضافة من السبورة الذكية (${doc.title})`,
+        subjectId: null,
+        dueDate,
+        dueTime: '',
+        priority,
+        category: 'study',
+        estimatedMinutes: 30,
+      })
+
+      if (quickTaskPinCard) {
+        const stageRect = stageRef.current?.getBoundingClientRect()
+        const cx = stageRect ? stageRect.left + stageRect.width / 2 : 200
+        const cy = stageRect ? stageRect.top + stageRect.height / 2 : 220
+        const worldPt = screenToWorld(cx, cy)
+        const cardId = makeBoardId('stk')
+        const taskSticky: BoardStickyNode = {
+          id: cardId,
+          x: Math.round(worldPt.x - 115 + (Math.random() * 30 - 15)),
+          y: Math.round(worldPt.y - 70 + (Math.random() * 30 - 15)),
+          width: 230,
+          height: 135,
+          bg: '#BBF7D0',
+          text: `✅ ${cleanTitle}\n📅 ${dueDate}`,
+        }
+        commitDoc((prev) => ({ ...prev, stickies: [...prev.stickies, taskSticky] }))
+        setAddedNodeTaskIds((prev) => ({ ...prev, [cardId]: true }))
+      }
+
+      notify(
+        en ? `Added "${cleanTitle}" to My Tasks!` : `تمت إضافة «${cleanTitle}» إلى قائمة المهام بنجاح ✅`,
+        'success',
+      )
+      setQuickTaskTitle('')
+      setQuickTaskOpen(false)
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : (en ? 'Could not save task' : 'تعذر حفظ المهمة — حاول مرة أخرى'),
+        'warning',
+      )
+    } finally {
+      setQuickTaskBusy(false)
+    }
+  }
+
+  /** Rock-solid AI extracted bulk task saver (normalized priority, guaranteed valid date, try/catch + per-row feedback!). */
   const addSelectedTasksToApp = async () => {
-    if (!aiResult) return
+    if (!aiResult || addingAiTasksBusy) return
     const chosen = aiResult.tasks.filter((t) => t.selected && t.title.trim())
     if (chosen.length === 0) {
       notify(en ? 'Select at least one task first.' : 'اختر مهمة واحدة على الأقل.', 'warning')
       return
     }
+    setAddingAiTasksBusy(true)
+    const fallbackDate = todayKey()
     let added = 0
-    for (const item of chosen) {
-      await createTask({
-        title: item.title,
-        description: en ? `Created from Smart Whiteboard (${doc.title})` : `مضافة من السبورة الذكية (${doc.title})`,
-        subjectId: null,
-        dueDate: item.dueDate,
-        dueTime: '',
-        priority: item.priority,
-        category: item.category,
-        estimatedMinutes: 30,
-      })
-      added += 1
+    const nextAddedMap: Record<string, boolean> = {}
+    try {
+      for (const item of chosen) {
+        const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(item.dueDate) ? item.dueDate : fallbackDate
+        await createTask({
+          title: item.title.trim().slice(0, 140),
+          description: en ? `Created from Smart Whiteboard (${doc.title})` : `مضافة من السبورة الذكية (${doc.title})`,
+          subjectId: null,
+          dueDate,
+          dueTime: '',
+          priority: normalizeTaskPriority(item.priority),
+          category: item.category || 'study',
+          estimatedMinutes: 30,
+        })
+        added += 1
+        nextAddedMap[item.id] = true
+      }
+      setAddedAiTaskIds((prev) => ({ ...prev, ...nextAddedMap }))
+      notify(
+        en ? `Added ${added} task(s) directly to My Tasks!` : `تمت إضافة ${added} مهام مباشرة إلى قائمة المهام بنجاح ✅`,
+        'success',
+      )
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : (en ? 'Could not add tasks' : 'حدث خطأ أثناء إضافة المهام'),
+        'warning',
+      )
+    } finally {
+      setAddingAiTasksBusy(false)
     }
-    notify(
-      en ? `Added ${added} task(s) directly to My Tasks!` : `تمت إضافة ${added} مهام مباشرة إلى قائمة المهام!`,
-      'success',
-    )
   }
 
   const addSelectedAsCompanyOkrs = async () => {
     if (!aiResult) return
     const chosen = aiResult.tasks.filter((t) => t.selected && t.title.trim())
     if (chosen.length === 0) return
-    const s = getState()
-    const curHub: CompanyHubData = s.settings.companyHub ?? {
-      profile: { name: '', tagline: '', vision: '', industry: 'Technology / Software', stage: 'mvp', currency: 'EGP', monthlyRevenueTarget: 50000, cashReserve: 0 },
-      okrs: [], projects: [], transactions: [], team: [], decisions: [],
+    try {
+      const s = getState()
+      const curHub: CompanyHubData = s.settings.companyHub ?? {
+        profile: { name: '', tagline: '', vision: '', industry: 'Technology / Software', stage: 'mvp', currency: 'EGP', monthlyRevenueTarget: 50000, cashReserve: 0 },
+        okrs: [], projects: [], transactions: [], team: [], decisions: [],
+      }
+      const newOkrs: CompanyOkr[] = chosen.map((c) => ({
+        id: createId('okr'),
+        title: c.title,
+        quarter: 'Q1',
+        category: 'growth',
+        priority: c.priority === 'urgent' ? 'high' : 'medium',
+        owner: '',
+        targetDate: /^\d{4}-\d{2}-\d{2}$/.test(c.dueDate) ? c.dueDate : todayKey(),
+        keyResults: [],
+        progress: 0,
+        status: 'on_track',
+        createdAt: nowIso(),
+      }))
+      await updateSettings({ companyHub: { ...curHub, okrs: [...newOkrs, ...curHub.okrs] } })
+      notify(en ? `Added ${newOkrs.length} OKR(s) to My Company!` : `تمت إضافة ${newOkrs.length} أهداف مباشرة إلى شركتي!`, 'success')
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Error', 'warning')
     }
-    const newOkrs: CompanyOkr[] = chosen.map((c) => ({
-      id: createId('okr'),
-      title: c.title,
-      quarter: 'Q1',
-      category: 'growth',
-      priority: c.priority === 'urgent' ? 'high' : 'medium',
-      owner: '',
-      targetDate: c.dueDate,
-      keyResults: [],
-      progress: 0,
-      status: 'on_track',
-      createdAt: nowIso(),
-    }))
-    await updateSettings({ companyHub: { ...curHub, okrs: [...newOkrs, ...curHub.okrs] } })
-    notify(en ? `Added ${newOkrs.length} OKR(s) to My Company!` : `تمت إضافة ${newOkrs.length} أهداف مباشرة إلى شركتي!`, 'success')
   }
 
   const saveResultAsNote = async () => {
     if (!aiResult) return
-    await createQuickNote({
-      title: aiResult.title || doc.title,
-      body: aiResult.solution ? `${aiResult.cleanedText}\n\n${aiResult.solution}` : aiResult.cleanedText,
-      language: 'text',
-    })
-    notify(en ? 'Saved clean notes to Quick Notes!' : 'تم حفظ الملخص المرتب في الملاحظات السريعة!', 'success')
+    try {
+      await createQuickNote({
+        title: aiResult.title || doc.title,
+        body: aiResult.solution ? `${aiResult.cleanedText}\n\n${aiResult.solution}` : aiResult.cleanedText,
+        language: 'text',
+      })
+      notify(en ? 'Saved clean notes to Quick Notes!' : 'تم حفظ الملخص المرتب في الملاحظات السريعة!', 'success')
+    } catch {
+      notify(en ? 'Could not save note' : 'تعذر حفظ الملاحظة', 'warning')
+    }
   }
 
-  const addSingleTextAsTask = async (text: string) => {
-    const clean = text.trim().split(/\r?\n/)[0]?.slice(0, 120)
-    if (!clean) return
-    await createTask({
-      title: clean,
-      description: text.trim().length > clean.length ? text.trim() : '',
-      subjectId: null,
-      dueDate: new Date().toISOString().slice(0, 10),
-      dueTime: '',
-      priority: 'medium',
-      category: 'study',
-      estimatedMinutes: 30,
-    })
-    notify(en ? `Added "${clean}" to My Tasks!` : `تمت إضافة «${clean}» إلى المهام!`, 'success')
+  /** Rock-solid 1-tap Sticky / TextBox -> Task button (immune to touch drag cancellation!). */
+  const addSingleTextAsTask = async (nodeId: string, text: string) => {
+    const clean = text.trim().split(/\r?\n/)[0]?.replace(/^[✅•\-*\s]+/, '').trim().slice(0, 140)
+    if (!clean) {
+      notify(en ? 'Write something in the note first!' : 'اكتب نص المهمة داخل البطاقة الأول!', 'warning')
+      return
+    }
+    try {
+      await createTask({
+        title: clean,
+        description: text.trim().length > clean.length ? text.trim() : (en ? `From Whiteboard (${doc.title})` : `من السبورة الذكية (${doc.title})`),
+        subjectId: null,
+        dueDate: todayKey(),
+        dueTime: '',
+        priority: 'medium',
+        category: 'study',
+        estimatedMinutes: 30,
+      })
+      setAddedNodeTaskIds((prev) => ({ ...prev, [nodeId]: true }))
+      notify(en ? `Added "${clean}" to My Tasks!` : `تمت إضافة «${clean}» إلى المهام بنجاح ✅`, 'success')
+    } catch (err) {
+      notify(err instanceof Error ? err.message : (en ? 'Failed to add task' : 'تعذر إضافة المهمة'), 'warning')
+    }
   }
 
   const startDragNode = (
@@ -1112,6 +1234,9 @@ export function SmartWhiteboard() {
     origX: number,
     origY: number,
   ) => {
+    // Never hijack clicks/taps on action buttons or textareas inside nodes!
+    const targetEl = e.target as HTMLElement | null
+    if (targetEl?.closest('button, textarea, input')) return
     e.stopPropagation()
     setSelectedNode({ kind, id })
     dragNodeRef.current = { kind, id, startX: e.clientX, startY: e.clientY, origX, origY }
@@ -1144,6 +1269,7 @@ export function SmartWhiteboard() {
     setRedoStack([])
     setCamera({ x: 0, y: 0, zoom: 1 })
     setAiResult(null)
+    setShowMoreMenu(false)
   }
 
   const deleteCurrentBoard = () => {
@@ -1159,7 +1285,10 @@ export function SmartWhiteboard() {
     setAiResult(null)
   }
 
+  const isInkTool = tool === 'pen' || tool === 'marker' || tool === 'highlighter'
   const isShapeTool = ['line', 'arrow', 'rect', 'circle', 'diamond'].includes(tool)
+  const activeSwatchColor = tool === 'sticky' ? stickyColor : color
+  const isBoardEmpty = doc.strokes.length === 0 && doc.stickies.length === 0 && doc.texts.length === 0 && (doc.images?.length ?? 0) === 0
 
   const boardUi = (
     <section className={`swb-shell ${fullscreen ? 'swb-shell--fullscreen' : ''}`} aria-label={en ? 'Smart Whiteboard' : 'السبورة الذكية'}>
@@ -1174,117 +1303,7 @@ export function SmartWhiteboard() {
         }}
       />
 
-      {/* Ultra-Slim Single-Row Mobile & Desktop Header — Leaves 90%+ Real Canvas Space! */}
-      <header className="swb-topbar swb-topbar--compact">
-        <div className="swb-topbar__left">
-          <select
-            className="swb-select"
-            value={doc.id}
-            aria-label={en ? 'Select board' : 'اختر السبورة'}
-            onChange={(e) => {
-              setBoardState((prev) => ({ ...prev, activeId: e.target.value }))
-              setAiResult(null)
-              setCamera({ x: 0, y: 0, zoom: 1 })
-            }}
-          >
-            {boardState.boards.map((b) => (
-              <option key={b.id} value={b.id}>{b.title}</option>
-            ))}
-          </select>
-          <button type="button" className="ai-hdr-btn" title={en ? 'New Board' : 'سبورة جديدة'} onClick={createNewBoard}>
-            <PlusIcon size={16} />
-          </button>
-          <button type="button" className="ai-hdr-btn" disabled={undoStack.length === 0} title={en ? 'Undo' : 'تراجع'} onClick={handleUndo}>
-            <UndoIcon size={16} />
-          </button>
-          <button type="button" className="ai-hdr-btn" disabled={redoStack.length === 0} title={en ? 'Redo' : 'إعادة'} onClick={handleRedo}>
-            <RedoIcon size={16} />
-          </button>
-        </div>
-
-        <div className="swb-topbar__right">
-          <button
-            type="button"
-            className={`swb-smart-pill ${aiSheetOpen ? 'swb-smart-pill--on' : ''}`}
-            aria-expanded={aiSheetOpen}
-            onClick={() => setAiSheetOpen((v) => !v)}
-          >
-            <WandSparkIcon size={15} />
-            <span>{en ? 'Smart AI' : 'ذكاء السبورة'}</span>
-          </button>
-
-          <div className="swb-zoom-pill">
-            <button type="button" aria-label="Zoom out" onClick={() => zoomAtPoint(camera.zoom * 0.85, stageSize.width / 2, stageSize.height / 2)}>−</button>
-            <button type="button" title={en ? 'Fit all content' : 'توسيط كل المحتوى'} onClick={fitToContent}>{Math.round(camera.zoom * 100)}%</button>
-            <button type="button" aria-label="Zoom in" onClick={() => zoomAtPoint(camera.zoom * 1.18, stageSize.width / 2, stageSize.height / 2)}>+</button>
-          </div>
-
-          <div style={{ position: 'relative' }}>
-            <button
-              type="button"
-              className={`ai-hdr-btn ${showMoreMenu ? 'ai-hdr-btn--active' : ''}`}
-              aria-label={en ? 'Board options' : 'خيارات السبورة'}
-              title={en ? 'Paper, Export & Options' : 'الخلفية والتصدير والخيارات'}
-              onClick={() => setShowMoreMenu((v) => !v)}
-            >
-              <span style={{ fontWeight: 900, fontSize: 15, lineHeight: 1 }}>⋯</span>
-            </button>
-
-            {showMoreMenu && (
-              <div className="swb-more-popover" onClick={(e) => e.stopPropagation()}>
-                <input
-                  className="input"
-                  value={doc.title}
-                  maxLength={60}
-                  placeholder={en ? 'Board name…' : 'اسم السبورة…'}
-                  onChange={(e) => commitDoc((prev) => ({ ...prev, title: e.target.value }), false)}
-                  style={{ padding: '6px 8px', fontSize: 12 }}
-                />
-                <select
-                  className="swb-select"
-                  style={{ maxWidth: 'none', width: '100%' }}
-                  value={doc.paper}
-                  aria-label={en ? 'Board background' : 'خلفية السبورة'}
-                  onChange={(e) => commitDoc((prev) => ({ ...prev, paper: e.target.value as BoardPaper }))}
-                >
-                  <option value="dots">{en ? 'Infinite Dots' : 'منقّط لانهائي'}</option>
-                  <option value="grid">{en ? 'Engineering Grid' : 'مربعات هندسية'}</option>
-                  <option value="lined">{en ? 'Notebook Lined' : 'دفتر مسطّر'}</option>
-                  <option value="white">{en ? 'Clean White' : 'أبيض نقي'}</option>
-                  <option value="cream">{en ? 'Warm Cream' : 'ورق كريمي'}</option>
-                  <option value="dark">{en ? 'Dark Obsidian Board' : 'سبورة داكنة'}</option>
-                </select>
-                <button type="button" className="swb-more-item" onClick={() => { setShowMoreMenu(false); photoInputRef.current?.click() }}>
-                  <ImageIcon size={14} /><span>{en ? 'Insert Photo' : 'إدراج صورة من الجهاز'}</span>
-                </button>
-                <button type="button" className="swb-more-item" onClick={() => { setShowMoreMenu(false); fitToContent() }}>
-                  <MoveIcon size={14} /><span>{en ? 'Fit All Content' : 'توسيط كل المحتوى'}</span>
-                </button>
-                <button type="button" className="swb-more-item" onClick={() => { setShowMoreMenu(false); void handleExportPng() }}>
-                  <DownloadIcon size={14} /><span>{en ? 'Export High-Res PNG' : 'حفظ صورة PNG'}</span>
-                </button>
-                <button type="button" className="swb-more-item" onClick={() => { setShowMoreMenu(false); handleExportPdf() }}>
-                  <FileDocIcon size={14} /><span>{en ? 'Open / Export PDF' : 'فتح وتصدير PDF'}</span>
-                </button>
-                <button type="button" className="swb-more-item swb-more-item--danger" onClick={() => { setShowMoreMenu(false); deleteCurrentBoard() }}>
-                  <TrashIcon size={14} /><span>{en ? 'Clear / Delete Board' : 'مسح السبورة'}</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            className={`ai-hdr-btn ${fullscreen ? 'ai-hdr-btn--active' : ''}`}
-            title={fullscreen ? (en ? 'Exit fullscreen' : 'إنهاء ملء الشاشة') : (en ? 'True Fullscreen Canvas' : 'ملء الشاشة الكامل')}
-            onClick={() => setFullscreen((v) => !v)}
-          >
-            {fullscreen ? <MinimizeIcon size={16} /> : <MaximizeIcon size={16} />}
-          </button>
-        </div>
-      </header>
-
-      {/* Infinite Edge-to-Edge Viewport Workspace */}
+      {/* 100% Edge-to-Edge Full-Bleed Infinite Workspace */}
       <div className="swb-workspace">
         <div
           className="swb-stage swb-stage--infinite"
@@ -1303,7 +1322,7 @@ export function SmartWhiteboard() {
             onPointerCancel={handlePointerUp}
           />
 
-          {/* World-Space GPU Overlay Layer — Pixel-Locked to Infinite Camera! */}
+          {/* World-Space GPU Overlay Layer — Pixel-Locked to Infinite Camera */}
           <div
             className="swb-world-layer"
             style={{
@@ -1326,6 +1345,7 @@ export function SmartWhiteboard() {
                       type="button"
                       className="swb-node-btn"
                       title={en ? 'Smaller' : 'تصغير'}
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation()
                         commitDoc((prev) => ({
@@ -1338,6 +1358,7 @@ export function SmartWhiteboard() {
                       type="button"
                       className="swb-node-btn"
                       title={en ? 'Larger' : 'تكبير'}
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation()
                         commitDoc((prev) => ({
@@ -1350,22 +1371,24 @@ export function SmartWhiteboard() {
                       type="button"
                       className="swb-node-btn"
                       title={en ? 'Delete image' : 'حذف'}
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation()
                         commitDoc((prev) => ({ ...prev, images: (prev.images ?? []).filter((x) => x.id !== im.id) }))
                       }}
                     >
-                      <CloseIcon size={12} />
+                      <CloseIcon size={13} />
                     </button>
                   </div>
                 </div>
               )
             })}
 
-            {/* Interactive Draggable Sticky Notes */}
+            {/* Interactive Draggable Sticky Notes (Touch-Safe 1-Tap Add-Task Button!) */}
             {doc.stickies.map((st) => {
               const isSelected = selectedNode?.kind === 'sticky' && selectedNode.id === st.id
               const isEditing = editingStickyId === st.id
+              const isAdded = Boolean(addedNodeTaskIds[st.id])
               return (
                 <div
                   key={st.id}
@@ -1387,27 +1410,33 @@ export function SmartWhiteboard() {
                 >
                   <div className="swb-sticky__bar">
                     <span className="swb-sticky__drag">⋮⋮</span>
-                    <div className="row" style={{ gap: 2 }}>
-                      {st.text.trim() && (
-                        <button
-                          type="button"
-                          className="swb-node-btn"
-                          title={en ? 'Add as Task' : 'أضف كمهمة'}
-                          onClick={(e) => { e.stopPropagation(); void addSingleTextAsTask(st.text) }}
-                        >
-                          <CheckSquareIcon size={12} />
-                        </button>
-                      )}
+                    <div className="row" style={{ gap: 4 }}>
+                      <button
+                        type="button"
+                        className={`swb-node-btn swb-node-btn--task ${isAdded ? 'swb-node-btn--done' : ''}`}
+                        title={isAdded ? (en ? 'Added to My Tasks' : 'تمت الإضافة للمهام') : (en ? 'Add to My Tasks' : 'أضف للمهام')}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void addSingleTextAsTask(st.id, st.text)
+                        }}
+                      >
+                        {isAdded ? <CheckIcon size={13} /> : <CheckSquareIcon size={13} />}
+                        <span>{isAdded ? (en ? 'Added' : 'أُضيفت') : (en ? '+ Task' : '+ مهمة')}</span>
+                      </button>
                       <button
                         type="button"
                         className="swb-node-btn"
                         title={en ? 'Delete sticky' : 'حذف'}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={(e) => {
                           e.stopPropagation()
                           commitDoc((prev) => ({ ...prev, stickies: prev.stickies.filter((item) => item.id !== st.id) }))
                         }}
                       >
-                        <CloseIcon size={12} />
+                        <CloseIcon size={13} />
                       </button>
                     </div>
                   </div>
@@ -1427,10 +1456,11 @@ export function SmartWhiteboard() {
               )
             })}
 
-            {/* Interactive Draggable Text Boxes */}
+            {/* Interactive Draggable Text Boxes (Touch-Safe 1-Tap Add-Task Button!) */}
             {doc.texts.map((tx) => {
               const isSelected = selectedNode?.kind === 'text' && selectedNode.id === tx.id
               const isEditing = editingTextId === tx.id
+              const isAdded = Boolean(addedNodeTaskIds[tx.id])
               return (
                 <div
                   key={tx.id}
@@ -1445,26 +1475,32 @@ export function SmartWhiteboard() {
                   }}
                 >
                   <div className="swb-textbox__tools">
-                    {tx.text.trim() && (
-                      <button
-                        type="button"
-                        className="swb-node-btn"
-                        title={en ? 'Add as Task' : 'أضف كمهمة'}
-                        onClick={(e) => { e.stopPropagation(); void addSingleTextAsTask(tx.text) }}
-                      >
-                        <CheckSquareIcon size={12} />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className={`swb-node-btn swb-node-btn--task ${isAdded ? 'swb-node-btn--done' : ''}`}
+                      title={en ? 'Add to My Tasks' : 'أضف للمهام'}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void addSingleTextAsTask(tx.id, tx.text)
+                      }}
+                    >
+                      {isAdded ? <CheckIcon size={13} /> : <CheckSquareIcon size={13} />}
+                      <span>{isAdded ? (en ? 'Added' : 'أُضيفت') : (en ? '+ Task' : '+ مهمة')}</span>
+                    </button>
                     <button
                       type="button"
                       className="swb-node-btn"
                       title={en ? 'Delete text' : 'حذف'}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={(e) => {
                         e.stopPropagation()
                         commitDoc((prev) => ({ ...prev, texts: prev.texts.filter((item) => item.id !== tx.id) }))
                       }}
                     >
-                      <CloseIcon size={12} />
+                      <CloseIcon size={13} />
                     </button>
                   </div>
                   <textarea
@@ -1487,94 +1523,270 @@ export function SmartWhiteboard() {
             })}
           </div>
 
-          {/* Pinch-Zoom Hint Pill (Only shown when board is completely empty) */}
-          {doc.strokes.length === 0 && doc.stickies.length === 0 && doc.texts.length === 0 && (doc.images?.length ?? 0) === 0 && (
-            <div className="swb-empty-hint" aria-hidden="true">
-              {en
-                ? 'Infinite Canvas · Pinch with 2 fingers to zoom & pan · Tap Smart AI for Mind Maps, OCR & Solving'
-                : 'سبورة لانهائية · كبّر واسحب بإصبعين في أي اتجاه · اضغط «ذكاء السبورة» للتنظيم والخرائط الذهنية وحل المسائل'}
+          {/* Floating Glass Top HUD — Fits 100% Inside 360px Mobile With Zero Overflow & Maximum Canvas! */}
+          <div className="swb-hud-top">
+            <div className="swb-hud-pill">
+              <button
+                type="button"
+                className="swb-hud-icon"
+                disabled={undoStack.length === 0}
+                title={en ? 'Undo' : 'تراجع'}
+                aria-label={en ? 'Undo' : 'تراجع'}
+                onClick={handleUndo}
+              >
+                <UndoIcon size={16} />
+              </button>
+              <button
+                type="button"
+                className="swb-hud-icon"
+                disabled={redoStack.length === 0}
+                title={en ? 'Redo' : 'إعادة'}
+                aria-label={en ? 'Redo' : 'إعادة'}
+                onClick={handleRedo}
+              >
+                <RedoIcon size={16} />
+              </button>
+              <button
+                type="button"
+                className="swb-hud-zoom-tag"
+                title={en ? 'Fit all content' : 'توسيط كل المحتوى'}
+                onClick={fitToContent}
+              >
+                {Math.round(camera.zoom * 100)}%
+              </button>
+            </div>
+
+            <div className="swb-hud-pill swb-hud-pill--right">
+              <button
+                type="button"
+                className={`swb-task-pill ${quickTaskOpen ? 'swb-task-pill--on' : ''}`}
+                aria-expanded={quickTaskOpen}
+                onClick={openQuickTaskModal}
+              >
+                <CheckSquareIcon size={14} />
+                <span>{en ? '+ Task' : '+ مهمة'}</span>
+              </button>
+
+              <button
+                type="button"
+                className={`swb-smart-pill ${aiSheetOpen ? 'swb-smart-pill--on' : ''}`}
+                aria-expanded={aiSheetOpen}
+                onClick={() => { closeAllPopovers(); setAiSheetOpen((v) => !v) }}
+              >
+                <WandSparkIcon size={14} />
+                <span>{en ? 'Smart AI' : 'ذكاء'}</span>
+              </button>
+
+              <button
+                type="button"
+                className={`swb-hud-icon ${showMoreMenu ? 'swb-hud-icon--active' : ''}`}
+                aria-label={en ? 'Board menu' : 'خيارات السبورة'}
+                title={en ? 'Boards, Paper & Export' : 'السبورات والخلفية والتصدير'}
+                onClick={() => { setShowShapesMenu(false); setShowInkMenu(false); setShowMoreMenu((v) => !v) }}
+              >
+                <span style={{ fontWeight: 900, fontSize: 16, lineHeight: 1 }}>⋯</span>
+              </button>
+
+              <button
+                type="button"
+                className={`swb-hud-icon ${fullscreen ? 'swb-hud-icon--active' : ''}`}
+                aria-label={fullscreen ? (en ? 'Exit fullscreen' : 'إنهاء ملء الشاشة') : (en ? 'True Fullscreen Canvas' : 'ملء الشاشة الكامل')}
+                title={fullscreen ? (en ? 'Exit fullscreen' : 'إنهاء ملء الشاشة') : (en ? 'Fullscreen' : 'ملء الشاشة')}
+                onClick={() => setFullscreen((v) => !v)}
+              >
+                {fullscreen ? <MinimizeIcon size={16} /> : <MaximizeIcon size={16} />}
+              </button>
+            </div>
+          </div>
+
+          {/* Board Options / Switcher Popover */}
+          {showMoreMenu && (
+            <div className="swb-more-popover" onClick={(e) => e.stopPropagation()}>
+              <div className="row" style={{ gap: 4 }}>
+                <select
+                  className="swb-select"
+                  style={{ maxWidth: 'none', flex: 1 }}
+                  value={doc.id}
+                  aria-label={en ? 'Select board' : 'اختر السبورة'}
+                  onChange={(e) => {
+                    setBoardState((prev) => ({ ...prev, activeId: e.target.value }))
+                    setAiResult(null)
+                    setCamera({ x: 0, y: 0, zoom: 1 })
+                  }}
+                >
+                  {boardState.boards.map((b) => (
+                    <option key={b.id} value={b.id}>{b.title}</option>
+                  ))}
+                </select>
+                <button type="button" className="ai-hdr-btn" title={en ? 'New Board' : 'سبورة جديدة'} onClick={createNewBoard}>
+                  <PlusIcon size={15} />
+                </button>
+              </div>
+              <input
+                className="input"
+                value={doc.title}
+                maxLength={60}
+                placeholder={en ? 'Rename board…' : 'تسمية السبورة…'}
+                onChange={(e) => commitDoc((prev) => ({ ...prev, title: e.target.value }), false)}
+                style={{ padding: '6px 8px', fontSize: 12 }}
+              />
+              <select
+                className="swb-select"
+                style={{ maxWidth: 'none', width: '100%' }}
+                value={doc.paper}
+                aria-label={en ? 'Board background' : 'خلفية السبورة'}
+                onChange={(e) => commitDoc((prev) => ({ ...prev, paper: e.target.value as BoardPaper }))}
+              >
+                <option value="dots">{en ? 'Infinite Dots' : 'منقّط لانهائي'}</option>
+                <option value="grid">{en ? 'Engineering Grid' : 'مربعات هندسية'}</option>
+                <option value="lined">{en ? 'Notebook Lined' : 'دفتر مسطّر'}</option>
+                <option value="white">{en ? 'Clean White' : 'أبيض نقي'}</option>
+                <option value="cream">{en ? 'Warm Cream' : 'ورق كريمي'}</option>
+                <option value="dark">{en ? 'Dark Obsidian Board' : 'سبورة داكنة'}</option>
+              </select>
+              <div className="row" style={{ gap: 4 }}>
+                <button type="button" className="swb-more-item" style={{ flex: 1, justifyContent: 'center' }} onClick={() => zoomAtPoint(camera.zoom * 0.85, stageSize.width / 2, stageSize.height / 2)}>− {en ? 'Zoom' : 'تصغير'}</button>
+                <button type="button" className="swb-more-item" style={{ flex: 1, justifyContent: 'center' }} onClick={() => zoomAtPoint(camera.zoom * 1.18, stageSize.width / 2, stageSize.height / 2)}>+ {en ? 'Zoom' : 'تكبير'}</button>
+              </div>
+              <button type="button" className="swb-more-item" onClick={() => { setShowMoreMenu(false); photoInputRef.current?.click() }}>
+                <ImageIcon size={14} /><span>{en ? 'Insert Photo' : 'إدراج صورة من الجهاز'}</span>
+              </button>
+              <button type="button" className="swb-more-item" onClick={() => { setShowMoreMenu(false); fitToContent() }}>
+                <MoveIcon size={14} /><span>{en ? 'Fit All Content' : 'توسيط كل المحتوى'}</span>
+              </button>
+              <button type="button" className="swb-more-item" onClick={() => { setShowMoreMenu(false); void handleExportPng() }}>
+                <DownloadIcon size={14} /><span>{en ? 'Export High-Res PNG' : 'حفظ صورة PNG'}</span>
+              </button>
+              <button type="button" className="swb-more-item" onClick={() => { setShowMoreMenu(false); handleExportPdf() }}>
+                <FileDocIcon size={14} /><span>{en ? 'Open / Export PDF' : 'فتح وتصدير PDF'}</span>
+              </button>
+              <button type="button" className="swb-more-item swb-more-item--danger" onClick={() => { setShowMoreMenu(false); deleteCurrentBoard() }}>
+                <TrashIcon size={14} /><span>{en ? 'Clear / Delete Board' : 'مسح السبورة'}</span>
+              </button>
             </div>
           )}
 
-          {/* Collapsible Floating Pro Tool Dock */}
-          {dockCollapsed ? (
-            <button
-              type="button"
-              className="swb-dock-reopen"
-              onClick={() => setDockCollapsed(false)}
-            >
-              <PenToolIcon size={16} />
-              <span>{en ? 'Tools' : 'الأدوات'}</span>
-            </button>
-          ) : (
-            <div className="swb-dock" role="toolbar" aria-label={en ? 'Whiteboard tools' : 'أدوات السبورة'}>
-              <div className="swb-dock__group">
-                <button type="button" className={`swb-tool ${tool === 'pen' ? 'swb-tool--active' : ''}`} title={en ? 'Pen' : 'قلم'} onClick={() => setTool('pen')}>
-                  <PenToolIcon size={17} />
-                </button>
-                <button type="button" className={`swb-tool ${tool === 'marker' ? 'swb-tool--active' : ''}`} title={en ? 'Bold Marker' : 'ماركر'} onClick={() => setTool('marker')}>
-                  <span style={{ fontWeight: 900, fontSize: 13 }}>M</span>
-                </button>
-                <button type="button" className={`swb-tool ${tool === 'highlighter' ? 'swb-tool--active' : ''}`} title={en ? 'Highlighter' : 'تظليل'} onClick={() => setTool('highlighter')}>
-                  <HighlighterIcon size={17} />
-                </button>
-                <button type="button" className={`swb-tool ${tool === 'eraser' ? 'swb-tool--active' : ''}`} title={en ? 'Eraser' : 'ممحاة'} onClick={() => setTool('eraser')}>
-                  <EraserIcon size={17} />
-                </button>
-              </div>
+          {/* Subtle Single-Line Whisper Hint (vanishes immediately once user touches the board) */}
+          {isBoardEmpty && !hasInteracted && (
+            <div className="swb-whisper-hint" aria-hidden="true">
+              {en ? 'Pinch with 2 fingers to zoom & pan freely' : 'اسحب وكبّر بإصبعين بحرية في أي اتجاه'}
+            </div>
+          )}
 
-              <span className="swb-dock__sep" aria-hidden="true" />
-
-              <div className="swb-dock__group" style={{ position: 'relative' }}>
-                <button type="button" className={`swb-tool ${tool === 'arrow' ? 'swb-tool--active' : ''}`} title={en ? 'Arrow' : 'سهم'} onClick={() => setTool('arrow')}>
-                  <ArrowDiagIcon size={17} />
-                </button>
-                <button
-                  type="button"
-                  className={`swb-tool ${isShapeTool && tool !== 'arrow' ? 'swb-tool--active' : ''}`}
-                  title={en ? 'Shapes' : 'أشكال'}
-                  onClick={() => setShowShapesMenu((v) => !v)}
-                >
-                  <ShapesIcon size={17} />
-                </button>
-                {showShapesMenu && (
-                  <div className="swb-shapes-popover">
-                    {([
-                      { id: 'rect', label: en ? 'Rect' : 'مستطيل' },
-                      { id: 'circle', label: en ? 'Circle' : 'دائرة' },
-                      { id: 'diamond', label: en ? 'Diamond' : 'معيّن' },
-                      { id: 'line', label: en ? 'Line' : 'خط' },
-                      { id: 'arrow', label: en ? 'Arrow' : 'سهم' },
-                    ] as Array<{ id: BoardTool; label: string }>).map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        className={`swb-shape-opt ${tool === s.id ? 'swb-shape-opt--active' : ''}`}
-                        onClick={() => { setTool(s.id); setShowShapesMenu(false) }}
-                      >
-                        {s.label}
-                      </button>
-                    ))}
+          {/* Dedicated Quick Add Task Floating Sheet directly on Whiteboard! */}
+          {quickTaskOpen && (
+            <div className="swb-quick-task-backdrop" role="dialog" aria-modal="true" aria-label={en ? 'Add Task from Whiteboard' : 'إضافة مهمة من السبورة'} onClick={() => setQuickTaskOpen(false)}>
+              <form className="swb-quick-task-card" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { void handleSubmitQuickTask(e) }}>
+                <div className="row row--between" style={{ marginBottom: 10 }}>
+                  <div className="row" style={{ gap: 6 }}>
+                    <CheckSquareIcon size={16} />
+                    <strong>{en ? 'Add Task to My Tasks' : 'إضافة مهمة مباشرة من السبورة'}</strong>
                   </div>
-                )}
-                <button type="button" className={`swb-tool ${tool === 'text' ? 'swb-tool--active' : ''}`} title={en ? 'Text' : 'نص'} onClick={() => setTool('text')}>
-                  <TypeTextIcon size={17} />
+                  <button type="button" className="ai-hdr-btn" aria-label={en ? 'Close' : 'إغلاق'} onClick={() => setQuickTaskOpen(false)}>
+                    <CloseIcon size={15} />
+                  </button>
+                </div>
+
+                <input
+                  className="input"
+                  autoFocus
+                  value={quickTaskTitle}
+                  onChange={(e) => setQuickTaskTitle(e.target.value)}
+                  placeholder={en ? 'Task title (e.g. Finish Algorithms Sheet)…' : 'اكتب اسم المهمة (مثلاً: مراجعة شيت الخوارزميات)…'}
+                />
+
+                <div className="row row--wrap" style={{ gap: 6, marginTop: 10 }}>
+                  {([
+                    { id: 'medium', label: en ? 'Normal' : 'عادي' },
+                    { id: 'high', label: en ? 'High' : 'مهم' },
+                    { id: 'urgent', label: en ? 'Urgent' : 'عاجل' },
+                  ] as Array<{ id: TaskPriority; label: string }>).map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`ai-img-chip ${quickTaskPriority === p.id ? 'ai-img-chip--active' : ''}`}
+                      onClick={() => setQuickTaskPriority(p.id)}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="row row--wrap" style={{ gap: 6, marginTop: 10, alignItems: 'center' }}>
+                  <button type="button" className="ai-code-btn" onClick={() => setQuickTaskDate(todayKey())}>
+                    {en ? 'Today' : 'اليوم'}
+                  </button>
+                  <button type="button" className="ai-code-btn" onClick={() => setQuickTaskDate(addDaysKey(todayKey(), 1))}>
+                    {en ? 'Tomorrow' : 'بكرة'}
+                  </button>
+                  <input
+                    type="date"
+                    className="input"
+                    value={quickTaskDate}
+                    onChange={(e) => setQuickTaskDate(e.target.value)}
+                    style={{ flex: 1, minWidth: 130, padding: '5px 8px', fontSize: 12 }}
+                  />
+                </div>
+
+                <label className="row" style={{ gap: 8, marginTop: 10, fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={quickTaskPinCard}
+                    onChange={(e) => setQuickTaskPinCard(e.target.checked)}
+                  />
+                  <span>{en ? 'Also pin as a Task card on this board' : 'ثبّتها كبطاقة خضراء على السبورة أيضاً'}</span>
+                </label>
+
+                <div className="row row--end" style={{ gap: 8, marginTop: 14 }}>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setQuickTaskOpen(false)}>
+                    {en ? 'Cancel' : 'إلغاء'}
+                  </Button>
+                  <Button type="submit" size="sm" variant="primary" loading={quickTaskBusy} disabled={!quickTaskTitle.trim()} leadingIcon={<CheckIcon size={14} />}>
+                    {en ? 'Save to My Tasks' : 'حفظ في المهام'}
+                  </Button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* Shapes Popover (positioned cleanly above dock) */}
+          {showShapesMenu && (
+            <div className="swb-float-popover" role="menu" aria-label={en ? 'Shapes' : 'الأشكال'}>
+              {([
+                { id: 'arrow', label: en ? 'Arrow ↗' : 'سهم ↗' },
+                { id: 'line', label: en ? 'Line' : 'خط' },
+                { id: 'rect', label: en ? 'Box' : 'مستطيل' },
+                { id: 'circle', label: en ? 'Circle' : 'دائرة' },
+                { id: 'diamond', label: en ? 'Diamond' : 'معيّن' },
+              ] as Array<{ id: BoardTool; label: string }>).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`swb-shape-opt ${tool === s.id ? 'swb-shape-opt--active' : ''}`}
+                  onClick={() => { setTool(s.id); setShowShapesMenu(false) }}
+                >
+                  {s.label}
                 </button>
-                <button type="button" className={`swb-tool ${tool === 'sticky' ? 'swb-tool--active' : ''}`} title={en ? 'Sticky Note' : 'بطاقة'} onClick={() => setTool('sticky')}>
-                  <StickyNoteIcon size={17} />
+              ))}
+            </div>
+          )}
+
+          {/* Ink / Color / Stroke Size Popover (so 100% of colors & brush styles fit cleanly on any phone!) */}
+          {showInkMenu && (
+            <div className="swb-float-popover swb-float-popover--ink" role="menu" aria-label={en ? 'Colors & brush' : 'الألوان والقلم'}>
+              <div className="row" style={{ gap: 4, justifyContent: 'center' }}>
+                <button type="button" className={`swb-shape-opt ${tool === 'pen' ? 'swb-shape-opt--active' : ''}`} onClick={() => setTool('pen')}>
+                  {en ? 'Pen' : 'قلم'}
                 </button>
-                <button type="button" className={`swb-tool ${tool === 'select' ? 'swb-tool--active' : ''}`} title={en ? 'Select & Move' : 'تحريك'} onClick={() => setTool('select')}>
-                  <MoveIcon size={16} />
+                <button type="button" className={`swb-shape-opt ${tool === 'marker' ? 'swb-shape-opt--active' : ''}`} onClick={() => setTool('marker')}>
+                  {en ? 'Marker' : 'ماركر'}
                 </button>
-                <button type="button" className={`swb-tool ${tool === 'pan' ? 'swb-tool--active' : ''}`} title={en ? 'Pan Infinite Canvas' : 'سحب السبورة'} onClick={() => setTool('pan')}>
-                  <span style={{ fontSize: 11, fontWeight: 800 }}>{en ? 'Pan' : 'سحب'}</span>
+                <button type="button" className={`swb-shape-opt ${tool === 'highlighter' ? 'swb-shape-opt--active' : ''}`} onClick={() => setTool('highlighter')}>
+                  {en ? 'Highlight' : 'تظليل'}
                 </button>
               </div>
-
-              <span className="swb-dock__sep" aria-hidden="true" />
-
-              <div className="swb-dock__group swb-dock__colors">
-                {(tool === 'sticky' ? STICKY_COLORS : BOARD_INK_PALETTE.slice(0, 6)).map((hex) => {
+              <div className="row row--wrap" style={{ gap: 7, justifyContent: 'center' }}>
+                {(tool === 'sticky' ? STICKY_COLORS : BOARD_INK_PALETTE.slice(0, 8)).map((hex) => {
                   const active = tool === 'sticky' ? stickyColor === hex : color === hex
                   return (
                     <button
@@ -1590,33 +1802,121 @@ export function SmartWhiteboard() {
                     />
                   )
                 })}
-                <div className="swb-sizes">
-                  {[2, 4, 7, 12].map((sz) => (
-                    <button
-                      key={sz}
-                      type="button"
-                      className={`swb-size-dot ${strokeSize === sz ? 'swb-size-dot--active' : ''}`}
-                      aria-label={`Stroke size ${sz}`}
-                      onClick={() => setStrokeSize(sz)}
-                    >
-                      <i style={{ width: Math.min(13, sz + 3), height: Math.min(13, sz + 3) }} />
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  className="swb-tool"
-                  title={en ? 'Hide toolbar for max canvas' : 'إخفاء الشريط لأقصى مساحة'}
-                  onClick={() => setDockCollapsed(true)}
-                >
-                  <CloseIcon size={14} />
-                </button>
               </div>
+              <div className="row" style={{ gap: 8, justifyContent: 'center' }}>
+                {[2, 4, 7, 12].map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    className={`swb-size-dot ${strokeSize === sz ? 'swb-size-dot--active' : ''}`}
+                    aria-label={`Stroke size ${sz}`}
+                    onClick={() => setStrokeSize(sz)}
+                  >
+                    <i style={{ width: Math.min(14, sz + 3), height: Math.min(14, sz + 3) }} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Non-Clipped Floating Bottom Tool Dock (Fits 100% Inside 360px Mobile With ZERO Cut-Off!) */}
+          {dockCollapsed ? (
+            <button
+              type="button"
+              className="swb-dock-reopen"
+              onClick={() => setDockCollapsed(false)}
+            >
+              <PenToolIcon size={16} />
+              <span>{en ? 'Tools' : 'الأدوات'}</span>
+            </button>
+          ) : (
+            <div className="swb-dock swb-dock--compact" role="toolbar" aria-label={en ? 'Whiteboard tools' : 'أدوات السبورة'}>
+              <button
+                type="button"
+                className={`swb-tool ${isInkTool ? 'swb-tool--active' : ''}`}
+                title={en ? 'Pen / Marker / Highlighter' : 'قلم / ماركر / تظليل'}
+                onClick={() => {
+                  if (isInkTool) { setShowInkMenu((v) => !v); setShowShapesMenu(false) }
+                  else { setTool('pen'); setShowShapesMenu(false) }
+                }}
+              >
+                {tool === 'highlighter' ? <HighlighterIcon size={17} /> : <PenToolIcon size={17} />}
+              </button>
+              <button
+                type="button"
+                className={`swb-tool ${tool === 'eraser' ? 'swb-tool--active' : ''}`}
+                title={en ? 'Eraser' : 'ممحاة'}
+                onClick={() => { setTool('eraser'); closeAllPopovers() }}
+              >
+                <EraserIcon size={17} />
+              </button>
+              <button
+                type="button"
+                className={`swb-tool ${isShapeTool ? 'swb-tool--active' : ''}`}
+                title={en ? 'Shapes & Arrows' : 'أشكال وأسهم'}
+                onClick={() => { setShowShapesMenu((v) => !v); setShowInkMenu(false); setShowMoreMenu(false) }}
+              >
+                {tool === 'arrow' ? <ArrowDiagIcon size={17} /> : <ShapesIcon size={17} />}
+              </button>
+              <button
+                type="button"
+                className={`swb-tool ${tool === 'text' ? 'swb-tool--active' : ''}`}
+                title={en ? 'Add Text Box' : 'إضافة نص'}
+                onClick={() => { setTool('text'); closeAllPopovers() }}
+              >
+                <TypeTextIcon size={17} />
+              </button>
+              <button
+                type="button"
+                className={`swb-tool ${tool === 'sticky' ? 'swb-tool--active' : ''}`}
+                title={en ? 'Add Sticky Note' : 'بطاقة لاصقة'}
+                onClick={() => { setTool('sticky'); closeAllPopovers() }}
+              >
+                <StickyNoteIcon size={17} />
+              </button>
+              <button
+                type="button"
+                className={`swb-tool ${tool === 'select' ? 'swb-tool--active' : ''}`}
+                title={en ? 'Select & Move Cards' : 'تحريك البطاقات'}
+                onClick={() => { setTool('select'); closeAllPopovers() }}
+              >
+                <MoveIcon size={16} />
+              </button>
+              <button
+                type="button"
+                className={`swb-tool ${tool === 'pan' ? 'swb-tool--active' : ''}`}
+                title={en ? 'Pan Infinite Canvas' : 'سحب السبورة'}
+                onClick={() => { setTool('pan'); closeAllPopovers() }}
+              >
+                <span style={{ fontSize: 11, fontWeight: 800 }}>{en ? 'Pan' : 'سحب'}</span>
+              </button>
+
+              <span className="swb-dock__sep" aria-hidden="true" />
+
+              <button
+                type="button"
+                className={`swb-color-trigger ${showInkMenu ? 'swb-color-trigger--active' : ''}`}
+                aria-label={en ? 'Color & stroke size' : 'اللون وحجم الخط'}
+                title={en ? 'Color & stroke size' : 'اللون وحجم الخط'}
+                onClick={() => { setShowInkMenu((v) => !v); setShowShapesMenu(false); setShowMoreMenu(false) }}
+              >
+                <span className="swb-color-trigger__dot" style={{ background: activeSwatchColor }} />
+              </button>
+
+              <button
+                type="button"
+                className="swb-tool"
+                aria-label={en ? 'Hide toolbar' : 'إخفاء الشريط'}
+                title={en ? 'Hide toolbar for max canvas' : 'إخفاء الشريط لأقصى مساحة'}
+                onClick={() => { closeAllPopovers(); setDockCollapsed(true) }}
+              >
+                <CloseIcon size={14} />
+              </button>
             </div>
           )}
         </div>
 
-        {/* High-IQ Smart Whiteboard AI Brain Sheet (Vision OCR · Mind Map · Solve · Brainstorm · Tasks · AI Image) */}
+        {/* High-IQ Smart Whiteboard AI Brain Sheet */}
         {aiSheetOpen && (
           <aside className="swb-ai-panel" aria-label={en ? 'Smart Whiteboard AI Brain' : 'ذكاء السبورة المتقدم'}>
             <div className="swb-ai-panel__head">
@@ -1630,7 +1930,6 @@ export function SmartWhiteboard() {
             </div>
 
             <div className="swb-ai-panel__body">
-              {/* Custom Natural-Language AI Command Input (Works even on an empty board!) */}
               <form
                 className="swb-ai-cmd"
                 onSubmit={(e) => {
@@ -1646,7 +1945,7 @@ export function SmartWhiteboard() {
                   style={{ fontSize: 12.5, padding: '8px 10px' }}
                 />
                 <div className="row row--wrap" style={{ gap: 6, marginTop: 6 }}>
-                  <Button size="sm" variant="primary" type="submit" loading={aiBusy} disabled={!aiPromptInput.trim() && doc.strokes.length + doc.stickies.length + doc.texts.length === 0}>
+                  <Button size="sm" variant="primary" type="submit" loading={aiBusy} disabled={!aiPromptInput.trim() && isBoardEmpty}>
                     <WandSparkIcon size={13} />
                     <span>{en ? 'Run AI on Board' : 'نفّذ على السبورة'}</span>
                   </Button>
@@ -1657,7 +1956,6 @@ export function SmartWhiteboard() {
                 </div>
               </form>
 
-              {/* 6 Flagship Smart AI Action Tiles */}
               <div className="swb-ai-modes-grid">
                 <button type="button" className="swb-ai-mode-card" disabled={aiBusy} onClick={() => { void runSmartAi('clean') }}>
                   <WandSparkIcon size={15} />
@@ -1766,12 +2064,16 @@ export function SmartWhiteboard() {
                               }) : prev)}
                             />
                             <span>{task.title}</span>
-                            <span className="swb-task-prio">{task.priority}</span>
+                            {addedAiTaskIds[task.id] ? (
+                              <span className="swb-task-added">✓ {en ? 'Added' : 'أُضيفت'}</span>
+                            ) : (
+                              <span className="swb-task-prio">{task.priority}</span>
+                            )}
                           </label>
                         ))}
                       </div>
                       <div className="row row--wrap" style={{ gap: 6, marginTop: 8 }}>
-                        <Button size="sm" variant="primary" leadingIcon={<CheckIcon size={14} />} onClick={() => { void addSelectedTasksToApp() }}>
+                        <Button size="sm" variant="primary" loading={addingAiTasksBusy} leadingIcon={<CheckIcon size={14} />} onClick={() => { void addSelectedTasksToApp() }}>
                           {en ? 'Add to My Tasks' : 'أضف للمهام'}
                         </Button>
                         {isCs && (

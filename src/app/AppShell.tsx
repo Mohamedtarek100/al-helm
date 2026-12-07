@@ -295,7 +295,7 @@ export function AppShell() {
           ))}
         </div>
       </nav>
-      {!aiOpen && (
+      {!aiOpen && location.pathname !== '/whiteboard' && (
         <button type="button" className="ai-fab" aria-label={t('aiTitle')} onClick={() => setAiOpen(true)}>
           <BotSparkIcon size={20} />
           <span>{t('aiOpen')}</span>
