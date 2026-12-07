@@ -99,6 +99,14 @@ export function describeToolCall(tool: string, args: Record<string, unknown>, ar
     update_company_okr_progress: ['Updating OKR progress', 'بيحدّث تقدم هدف الشركة'],
     add_company_project: [`Adding project “${q}”`, `بيضيف مشروع «${q}» للشركة`],
     add_company_transaction: ['Recording company transaction', 'بيسجّل معاملة مالية للشركة'],
+    bulk_delete_tasks: ['Deleting matching tasks in bulk', 'بيمسح المهام المطلوبة دفعة واحدة'],
+    bulk_complete_tasks: ['Updating multiple tasks', 'بيحدّث حالة المهام دفعة واحدة'],
+    bulk_update_tasks: ['Rescheduling / updating tasks', 'بيعدّل المهام دفعة واحدة'],
+    bulk_delete_items: ['Clearing selected app items', 'بيمسح العناصر المطلوبة دفعة واحدة'],
+    generate_image: [`Generating AI image “${q}”`, `بيولّد صورة بالذكاء الاصطناعي «${q}»`],
+    edit_image: [`Editing image: “${q}”`, `بيعدّل الصورة: «${q}»`],
+    deep_research: [`Running multi-wave Deep Research on “${q}”`, `بيجري بحثاً عميقاً متعدد المراحل عن «${q}»`],
+    create_whiteboard_diagram: [`Building Smart Whiteboard “${q}”`, `بيبني سبورة ذكية «${q}»`],
   }
   const entry = map[tool]
   if (entry) return ar ? entry[1] : entry[0]

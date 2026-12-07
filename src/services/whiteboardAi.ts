@@ -18,6 +18,15 @@ export type BoardTool =
   | 'select'
   | 'pan'
 
+export type SmartBoardAiMode =
+  | 'clean'
+  | 'tasks'
+  | 'summarize'
+  | 'mindmap'
+  | 'solve'
+  | 'brainstorm'
+  | 'custom'
+
 export interface BoardPoint {
   x: number
   y: number
@@ -64,6 +73,16 @@ export interface BoardStickyNode {
   bg: string
 }
 
+export interface BoardImageNode {
+  id: string
+  x: number
+  y: number
+  width: number
+  height: number
+  dataUrl: string
+  label?: string
+}
+
 export interface WhiteboardDoc {
   id: string
   title: string
@@ -74,6 +93,7 @@ export interface WhiteboardDoc {
   shapes: BoardShape[]
   texts: BoardTextNode[]
   stickies: BoardStickyNode[]
+  images?: BoardImageNode[]
   updatedAt: string
 }
 
@@ -86,20 +106,38 @@ export interface SmartBoardTaskCandidate {
   selected: boolean
 }
 
+export interface SmartBoardDiagramPlan {
+  center: string
+  branches: Array<{ heading: string; bullets: string[] }>
+}
+
 export interface SmartBoardAiResult {
   title: string
   cleanedText: string
+  solution?: string
   sections: Array<{ heading: string; bullets: string[] }>
+  diagram?: SmartBoardDiagramPlan
   tasks: SmartBoardTaskCandidate[]
   source: 'cloud-vision' | 'offline-local'
+  mode?: SmartBoardAiMode
   model?: string
+}
+
+export interface BoardBounds {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+  width: number
+  height: number
+  empty: boolean
 }
 
 const BOARDS_STORAGE_KEY = 'alhelm.v23.smartWhiteboards.v1'
 export const BOARD_W = 1920
 export const BOARD_H = 1280
 
-export const STICKY_COLORS = ['#FEF08A', '#FBCFE8', '#BAE6FD', '#BBF7D0', '#DDD6FE']
+export const STICKY_COLORS = ['#FEF08A', '#FBCFE8', '#BAE6FD', '#BBF7D0', '#DDD6FE', '#FED7AA']
 export const BOARD_INK_PALETTE = [
   '#0F172A',
   '#2563EB',
@@ -128,6 +166,7 @@ export function createEmptyBoard(title = 'Smart Board', paper: BoardPaper = 'dot
     shapes: [],
     texts: [],
     stickies: [],
+    images: [],
     updatedAt: new Date().toISOString(),
   }
 }
@@ -138,7 +177,16 @@ export function loadBoards(defaultTitle: string): { activeId: string; boards: Wh
     if (raw) {
       const parsed = JSON.parse(raw) as { activeId?: string; boards?: WhiteboardDoc[] }
       if (Array.isArray(parsed.boards) && parsed.boards.length > 0) {
-        const valid = parsed.boards.filter((b) => b && typeof b.id === 'string')
+        const valid = parsed.boards
+          .filter((b) => b && typeof b.id === 'string')
+          .map((b) => ({
+            ...b,
+            strokes: Array.isArray(b.strokes) ? b.strokes : [],
+            shapes: Array.isArray(b.shapes) ? b.shapes : [],
+            texts: Array.isArray(b.texts) ? b.texts : [],
+            stickies: Array.isArray(b.stickies) ? b.stickies : [],
+            images: Array.isArray(b.images) ? b.images : [],
+          }))
         if (valid.length > 0) {
           const activeId = parsed.activeId && valid.some((b) => b.id === parsed.activeId)
             ? parsed.activeId
@@ -156,6 +204,87 @@ export function saveBoards(activeId: string, boards: WhiteboardDoc[]): void {
   try {
     localStorage.setItem(BOARDS_STORAGE_KEY, JSON.stringify({ activeId, boards: boards.slice(0, 24) }))
   } catch { /* quota */ }
+}
+
+/** Inserts an AI-generated or uploaded image straight onto the active Smart Whiteboard. */
+export function appendImageToActiveBoard(dataUrl: string, label = 'AI Visual'): string {
+  const loaded = loadBoards('Smart Board 1')
+  const active = loaded.boards.find((b) => b.id === loaded.activeId) ?? loaded.boards[0]
+  const bounds = computeBoardContentBounds(active)
+  const x = bounds.empty ? 160 : Math.round(bounds.maxX + 60)
+  const y = bounds.empty ? 140 : Math.round(bounds.minY)
+  const imgNode: BoardImageNode = {
+    id: makeBoardId('img'),
+    x,
+    y,
+    width: 420,
+    height: 420,
+    dataUrl,
+    label,
+  }
+  const updated: WhiteboardDoc = {
+    ...active,
+    images: [...(active.images ?? []), imgNode],
+    updatedAt: new Date().toISOString(),
+  }
+  const nextBoards = loaded.boards.map((b) => (b.id === active.id ? updated : b))
+  saveBoards(active.id, nextBoards)
+  return active.id
+}
+
+/** Computes the exact infinite world-space bounding box of all elements on the board. */
+export function computeBoardContentBounds(doc: WhiteboardDoc): BoardBounds {
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+
+  const include = (x: number, y: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return
+    if (x < minX) minX = x
+    if (y < minY) minY = y
+    if (x > maxX) maxX = x
+    if (y > maxY) maxY = y
+  }
+
+  for (const s of doc.strokes) {
+    const pad = Math.max(8, s.size)
+    for (const p of s.points) {
+      include(p.x - pad, p.y - pad)
+      include(p.x + pad, p.y + pad)
+    }
+  }
+  for (const sh of doc.shapes) {
+    include(Math.min(sh.x1, sh.x2) - 12, Math.min(sh.y1, sh.y2) - 12)
+    include(Math.max(sh.x1, sh.x2) + 12, Math.max(sh.y1, sh.y2) + 12)
+  }
+  for (const st of doc.stickies) {
+    include(st.x, st.y)
+    include(st.x + st.width, st.y + st.height)
+  }
+  for (const tx of doc.texts) {
+    include(tx.x, tx.y)
+    const lines = Math.max(1, tx.text.split(/\r?\n/).length)
+    const estW = Math.min(640, Math.max(180, tx.text.length * (tx.fontSize * 0.55)))
+    include(tx.x + estW, tx.y + lines * tx.fontSize * 1.45 + 24)
+  }
+  for (const im of doc.images ?? []) {
+    include(im.x, im.y)
+    include(im.x + im.width, im.y + im.height)
+  }
+
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+    return { minX: 0, minY: 0, maxX: 900, maxY: 600, width: 900, height: 600, empty: true }
+  }
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width: Math.max(120, maxX - minX),
+    height: Math.max(120, maxY - minY),
+    empty: false,
+  }
 }
 
 /**
@@ -199,6 +328,12 @@ export function extractBoardContentOffline(doc: WhiteboardDoc, en: boolean): Sma
     sections: uniqueLines.length > 0
       ? [{ heading: doc.title || (en ? 'Key Points' : 'النقاط الرئيسية'), bullets: uniqueLines }]
       : [],
+    diagram: uniqueLines.length > 0
+      ? {
+          center: doc.title || (en ? 'Main Topic' : 'الموضوع الرئيسي'),
+          branches: uniqueLines.slice(0, 6).map((l) => ({ heading: l.slice(0, 48), bullets: [l] })),
+        }
+      : undefined,
     tasks,
     source: 'offline-local',
   }
@@ -219,17 +354,19 @@ function parseJsonFromAiText(raw: string): Record<string, unknown> | null {
 }
 
 /**
- * Sends a snapshot of the whiteboard + typed text/stickies to 4uLife's live
- * Cloud Gemini Vision gateway so the user's Arabic or English handwriting is
- * transcribed, corrected, structured cleanly, and turned into actionable tasks!
+ * High-IQ Multimodal Smart Whiteboard Brain powered by Gemini 4 Hydrogen / 3.8 Flash Vision.
+ * Reads tightly-cropped high-contrast mobile/desktop handwriting (Arabic, Egyptian Arabic, English),
+ * equations, code, flowcharts, and sticky notes — and outputs structured cards, radial mind maps,
+ * step-by-step solutions, brainstorm branches, and ready-to-import app tasks!
  */
 export async function analyzeWhiteboardWithAi(options: {
-  imageDataUrl: string
+  imageDataUrl?: string
   doc: WhiteboardDoc
-  mode: 'clean' | 'tasks' | 'summarize'
+  mode: SmartBoardAiMode
   language: 'ar' | 'en'
+  customPrompt?: string
 }): Promise<SmartBoardAiResult> {
-  const { imageDataUrl, doc, mode, language } = options
+  const { imageDataUrl, doc, mode, language, customPrompt } = options
   const en = language === 'en'
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -242,36 +379,47 @@ export async function analyzeWhiteboardWithAi(options: {
   ].join('\n').trim()
 
   const today = todayKey()
+  const modeDirectives: Record<SmartBoardAiMode, string> = {
+    clean: 'MODE = SMART VISION OCR & AUTO-ORGANIZE: Decipher ALL handwritten Arabic/Egyptian/English words accurately (even messy finger handwriting on a phone!), correct spelling/grammar, organize everything into crisp themed sections with clear bullets, AND extract any actionable tasks.',
+    tasks: 'MODE = ACTIONABLE TASK & OKR EXTRACTION: Extract EVERY single actionable task, study deliverable, reminder, deadline, or company goal from the handwriting and notes, with realistic priorities and due dates.',
+    summarize: 'MODE = EXECUTIVE SUMMARY: Synthesize all board content into a sharp executive brief with key insights, structured sections, and next steps.',
+    mindmap: 'MODE = MIND MAP & DIAGRAM ARCHITECT: Design a comprehensive, crystal-clear visual mind map (`diagram`) with a central core concept (`center`) and 4-6 distinct, insightful branches (`branches`), each with 2-4 crisp bullet points ready to render as connected colored cards on the canvas!',
+    solve: 'MODE = PROBLEM SOLVER & TUTOR: Read the handwritten/typed math equation, CS algorithm, code bug, physics problem, or business case on the board. Solve it rigorously step-by-step inside `solution`, verify the final answer, and also put concise takeaway cards in `sections`.',
+    brainstorm: 'MODE = CREATIVE BRAINSTORM EXPANSION: Read the existing ideas on the board and expand them with 5-6 fresh, high-value strategic angles, missing ideas, risks, and bold creative branches inside `diagram` and `sections`.',
+    custom: `MODE = CUSTOM USER REQUEST: Follow the user's exact instruction on this whiteboard: "${customPrompt || ''}". Populate sections, diagram (if visual layout/mind map helps), solution (if solving/explaining), and tasks (if action items are relevant).`,
+  }
+
   const instruction = [
-    'You are 4uLife Smart Whiteboard AI.',
-    'Carefully read ALL handwritten text (Arabic, Egyptian Arabic, and/or English), diagrams, arrows, sticky notes, and typed notes in the whiteboard image.',
-    mode === 'tasks'
-      ? 'Focus strongly on extracting EVERY concrete actionable task, deadline, study goal, or business item.'
-      : 'Focus on transcribing the handwriting accurately, fixing spelling/grammar, organizing ideas into clear headings and crisp bullets, AND extracting any actionable tasks.',
-    `Reply STRICTLY as valid JSON matching this schema (no extra commentary outside JSON):`,
-    `{`,
-    `  "title": "Short clean title in the same language as the board (${en ? 'English' : 'Arabic'})",`,
-    `  "cleanedText": "Clean, polished, well-formatted summary/notes in Markdown bullets",`,
-    `  "sections": [{ "heading": "Section title", "bullets": ["Clean point 1", "Clean point 2"] }],`,
+    'You are 4uLife Principal Multimodal Smart Whiteboard AI (Gemini 4 Vision caliber).',
+    'Inspect the whiteboard image (handwritten Arabic, Egyptian Arabic, English, math formulas, arrows, boxes, sketches) AND the typed board context below.',
+    modeDirectives[mode],
+    customPrompt && mode !== 'custom' ? `Additional user instruction: ${customPrompt}` : '',
+    `Respond in ${en ? 'English' : 'natural, sharp Arabic (matching the user’s language on the board; keep code/technical terms in English)'}.`,
+    'Reply STRICTLY as valid JSON matching this schema (NO text outside JSON):',
+    '{',
+    `  "title": "Short sharp board title",`,
+    `  "cleanedText": "Well-structured Markdown summary/transcription with clear headings and bullets",`,
+    `  "solution": "Optional step-by-step solution/explanation (required in solve mode, omit or empty string otherwise)",`,
+    `  "sections": [{ "heading": "Card Heading", "bullets": ["Concise point 1", "Concise point 2"] }],`,
+    `  "diagram": { "center": "Core topic", "branches": [{ "heading": "Branch 1", "bullets": ["Point A", "Point B"] }] },`,
     `  "tasks": [{ "title": "Actionable task title", "priority": "urgent|high|medium|low", "dueDate": "${today}", "category": "study|homework|revision|practice|art|other" }]`,
-    `}`,
-    typedContext ? `\nAlso include these typed notes on the board:\n${typedContext}` : '',
-  ].join('\n')
+    '}',
+    typedContext ? `\nTyped nodes currently on the board:\n${typedContext}` : '',
+  ].filter(Boolean).join('\n')
+
+  const userContent: Array<Record<string, unknown>> = [{ type: 'text', text: instruction }]
+  if (imageDataUrl && imageDataUrl.startsWith('data:image/')) {
+    userContent.push({ type: 'image_url', image_url: { url: imageDataUrl } })
+  }
 
   try {
     const res = await fetch(CLOUD_AI_ENDPOINT, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: instruction },
-              { type: 'image_url', image_url: { url: imageDataUrl } },
-            ],
-          },
-        ],
+        preferredModel: 'gemini-4-hydrogen',
+        hasImages: userContent.length > 1,
+        messages: [{ role: 'user', content: userContent }],
       }),
     })
 
@@ -286,9 +434,10 @@ export async function analyzeWhiteboardWithAi(options: {
       return {
         title: doc.title || (en ? 'Smart Organized Notes' : 'ملاحظات مرتبة بالذكاء الاصطناعي'),
         cleanedText: text || extractBoardContentOffline(doc, en).cleanedText,
-        sections: text ? [{ heading: en ? 'Organized Notes' : 'الكلام المرتب', bullets: text.split(/\n+/).filter(Boolean).slice(0, 12) }] : [],
+        sections: text ? [{ heading: en ? 'AI Analysis' : 'تحليل السبورة', bullets: text.split(/\n+/).filter(Boolean).slice(0, 12) }] : [],
         tasks: extractBoardContentOffline(doc, en).tasks,
         source: 'cloud-vision',
+        mode,
         model: data.model,
       }
     }
@@ -302,12 +451,32 @@ export async function analyzeWhiteboardWithAi(options: {
       }))
       .filter((s) => s.bullets.length > 0)
 
+    let diagram: SmartBoardDiagramPlan | undefined
+    if (parsed.diagram && typeof parsed.diagram === 'object') {
+      const dg = parsed.diagram as { center?: unknown; branches?: unknown }
+      const branches = Array.isArray(dg.branches)
+        ? dg.branches
+            .filter((b): b is { heading?: unknown; bullets?: unknown } => Boolean(b && typeof b === 'object'))
+            .map((b) => ({
+              heading: String(b.heading ?? '').trim(),
+              bullets: Array.isArray(b.bullets) ? b.bullets.map((x) => String(x).trim()).filter(Boolean) : [],
+            }))
+            .filter((b) => b.heading || b.bullets.length > 0)
+        : []
+      if (branches.length > 0) {
+        diagram = {
+          center: String(dg.center ?? parsed.title ?? doc.title ?? '').trim() || (en ? 'Core Topic' : 'الموضوع الرئيسي'),
+          branches: branches.slice(0, 8),
+        }
+      }
+    }
+
     const validPriorities = new Set<TaskPriority>(['urgent', 'high', 'medium', 'low'])
     const validCategories = new Set<TaskCategory>(['study', 'homework', 'revision', 'practice', 'art', 'other'])
     const rawTasks = Array.isArray(parsed.tasks) ? parsed.tasks : []
     const tasks: SmartBoardTaskCandidate[] = rawTasks
       .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object' && String(t.title ?? '').trim()))
-      .slice(0, 15)
+      .slice(0, 18)
       .map((t, idx) => {
         const pr = String(t.priority ?? 'medium') as TaskPriority
         const cat = String(t.category ?? 'study') as TaskCategory
@@ -322,12 +491,17 @@ export async function analyzeWhiteboardWithAi(options: {
         }
       })
 
+    const solution = typeof parsed.solution === 'string' && parsed.solution.trim() ? parsed.solution.trim() : undefined
+
     return {
       title: String(parsed.title ?? doc.title ?? (en ? 'Organized Board' : 'سبورة مرتبة')).trim(),
-      cleanedText: String(parsed.cleanedText ?? '').trim() || sections.map((s) => `## ${s.heading}\n${s.bullets.map((b) => `- ${b}`).join('\n')}`).join('\n\n'),
+      cleanedText: String(parsed.cleanedText ?? '').trim() || solution || sections.map((s) => `## ${s.heading}\n${s.bullets.map((b) => `- ${b}`).join('\n')}`).join('\n\n'),
+      solution,
       sections,
+      diagram,
       tasks,
       source: 'cloud-vision',
+      mode,
       model: data.model,
     }
   } catch {

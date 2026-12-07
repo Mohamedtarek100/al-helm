@@ -425,6 +425,20 @@ function renderTextLines(rawText: string, sIdx: number): ReactNode[] {
       }
     }
 
+    if (trimmed.startsWith('![')) {
+      const imgM = /^!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:image\/[^\s)]+)\)$/.exec(trimmed)
+      if (imgM) {
+        nodes.push(
+          <figure key={`img-${sIdx}-${lIdx}`} className="ai-md__figure">
+            <img src={imgM[2]} alt={imgM[1] || 'AI image'} className="ai-md__img" loading="lazy" />
+            {imgM[1] && <figcaption className="t-xs t-muted">{imgM[1]}</figcaption>}
+          </figure>,
+        )
+        lIdx += 1
+        continue
+      }
+    }
+
     if (trimmed.startsWith('### ')) {
       nodes.push(<h4 key={lIdx} className="ai-md__h3">{renderInlineFormatting(trimmed.slice(4), `${sIdx}-${lIdx}`)}</h4>)
     } else if (/^[-*_]{3,}$/.test(trimmed)) {

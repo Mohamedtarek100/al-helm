@@ -31,14 +31,18 @@ import {
   ShareIcon,
   SidebarPanelIcon,
   SmartphoneIcon,
+  StickyNoteIcon,
   TerminalIcon,
   TrashIcon,
+  UndoIcon,
   VolumeIcon,
+  WandSparkIcon,
   ZapBoltIcon,
 } from './icons'
 import { AiSettingsCard } from './AiSettingsCard'
 import { AiChatMarkdown } from './AiChatMarkdown'
 import { AiTrainingPanel } from './AiTrainingPanel'
+import { ImageEditModal } from './ImageEditModal'
 import { PdfViewerModal, type PdfViewerDocument } from './PdfViewerModal'
 import { ProgressBar } from './Display'
 import { useI18n } from '../i18n/useI18n'
@@ -83,6 +87,13 @@ import {
   type AgentProgressEvent,
 } from '../services/aiProgress'
 import {
+  subscribeDeepResearch,
+  type DeepResearchDepth,
+  type DeepResearchLiveState,
+} from '../services/deepResearch'
+import { downloadDataUrlImage } from '../services/imageEditor'
+import { appendImageToActiveBoard } from '../services/whiteboardAi'
+import {
   createNewConversation,
   deleteConversationById,
   filterConversations,
@@ -93,7 +104,7 @@ import {
   updateConversationMessages,
   type AiConversation,
 } from '../services/aiConversations'
-import { AI_TOOL_DEFS, type PendingToolConfirmation, type ToolSourceItem } from '../services/aiTools'
+import { AI_TOOL_DEFS, undoAiAction, type PendingToolConfirmation, type ToolSourceItem } from '../services/aiTools'
 
 function speakText(text: string) {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
@@ -269,19 +280,33 @@ interface PromptLibraryItem {
 
 const PROMPT_LIBRARY: PromptLibraryItem[] = [
   {
+    category: 'search',
+    labelEn: 'Deep Research Report (Multi-Min)',
+    labelAr: 'بحث عميق شامل بالمصادر (Deep Research)',
+    promptEn: 'Deep research the best modern AI startup monetization models in 2026 with verified stats, comparison table, and recommendations',
+    promptAr: 'ديب سيرش عن أفضل استراتيجيات بناء ونمو شركات البرمجيات والذكاء الاصطناعي في 2026 مع جدول مقارنة ومصادر موثقة',
+    webSearch: true,
+  },
+  {
+    category: 'report',
+    labelEn: 'Generate Pro Image / Logo',
+    labelAr: 'توليد صورة أو لوجو احترافي',
+    promptEn: 'Generate a sleek minimalist futuristic tech startup logo with glowing emerald geometric cube on dark obsidian background',
+    promptAr: 'صمملي صورة احترافية للوجو شركة تقنية حديثة بشكل مكعب هندسي مضيء بألوان زمردية على خلفية داكنة فخمة',
+  },
+  {
+    category: 'report',
+    labelEn: 'Clear All Open Tasks (Bulk)',
+    labelAr: 'مسح كل المهام المفتوحة دفعة واحدة',
+    promptEn: 'Delete all my open tasks right now in one batch',
+    promptAr: 'امسح كل التسكات اللي عليا دلوقتي دفعة واحدة',
+  },
+  {
     category: 'report',
     labelEn: 'Full Analytics Report + Chart',
     labelAr: 'تقرير وإحصائيات شاملة + رسم بياني',
     promptEn: 'Generate a full weekly analytics report of my app data with a visual chart and top insights',
     promptAr: 'اعملي تقرير وإحصائيات شاملة عن أدائي ومهامي وتركيزي في التطبيق مع رسم بياني وتوصيات',
-  },
-  {
-    category: 'search',
-    labelEn: 'Live Web Research',
-    labelAr: 'بحث حي على الإنترنت بالمصادر',
-    promptEn: 'Search the web for the latest best practices in React 19 and summarize with clickable source links',
-    promptAr: 'ابحث على الإنترنت عن أحدث نصائح تنظيم الوقت والمذاكرة العميقة ولخّصلي بالمصادر واللينكات',
-    webSearch: true,
   },
   {
     category: 'pdf',
@@ -303,20 +328,6 @@ const PROMPT_LIBRARY: PromptLibraryItem[] = [
     labelAr: 'فحص مساحة وبطارية الموبايل',
     promptEn: 'Check my phone storage, app cache size, and battery status right now',
     promptAr: 'افحص حالة الموبايل ومساحة التخزين والكاش والبطارية دلوقتي',
-  },
-  {
-    category: 'mobile',
-    labelEn: 'Toggle Flashlight / Volume',
-    labelAr: 'تشغيل الكشاف أو ضبط الصوت',
-    promptEn: 'Turn on my phone flashlight',
-    promptAr: 'شغّل كشاف الموبايل دلوقتي',
-  },
-  {
-    category: 'mobile',
-    labelEn: 'Open Email Inbox',
-    labelAr: 'فتح ومراجعة الإيميل',
-    promptEn: 'Open my Gmail inbox so I can review my emails',
-    promptAr: 'افتح الإيميل بتاعي عشان أراجع رسايلي',
   },
   {
     category: 'train',
@@ -355,6 +366,15 @@ export function AiAgentDrawer({
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [libraryTab, setLibraryTab] = useState<'prompts' | 'docs' | 'sources'>('prompts')
   const [webSearchMode, setWebSearchMode] = useState(false)
+  const [deepResearchMode, setDeepResearchMode] = useState(false)
+  const [deepResearchDepth, setDeepResearchDepth] = useState<DeepResearchDepth>(() => loadAiConfig().deepResearchDepth)
+  const [imageMode, setImageMode] = useState(false)
+  const [editingImageUrl, setEditingImageUrl] = useState<string | null>(null)
+  const [studioEditModalUrl, setStudioEditModalUrl] = useState<string | null>(null)
+  const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null)
+  const [undoneIds, setUndoneIds] = useState<Record<string, string>>({})
+  const [deepResearchLive, setDeepResearchLive] = useState<DeepResearchLiveState | null>(null)
+  const [researchElapsed, setResearchElapsed] = useState(0)
   const [chatSearch, setChatSearch] = useState('')
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
@@ -383,9 +403,11 @@ export function AiAgentDrawer({
   const [liveCloudModels, setLiveCloudModels] = useState<string[]>([])
 
   const listRef = useRef<HTMLDivElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const abortControllerRef = useRef<AbortController | null>(null)
   const speechSupported = Boolean(getSpeechCtor())
 
   const activeConv = useMemo(
@@ -423,7 +445,22 @@ export function AiAgentDrawer({
     })
   }, [defaultChatTitle])
 
-  useEffect(() => subscribeAiConfig(() => setConfig(loadAiConfig())), [])
+  useEffect(() => subscribeAiConfig(() => {
+    const next = loadAiConfig()
+    setConfig(next)
+    setDeepResearchDepth(next.deepResearchDepth)
+  }), [])
+  useEffect(() => subscribeDeepResearch((state) => setDeepResearchLive(state)), [])
+  useEffect(() => {
+    if (!deepResearchLive?.active) {
+      setResearchElapsed(0)
+      return
+    }
+    const tick = () => setResearchElapsed(Math.max(0, Math.floor((Date.now() - deepResearchLive.startedAt) / 1000)))
+    tick()
+    const id = window.setInterval(tick, 1000)
+    return () => window.clearInterval(id)
+  }, [deepResearchLive?.active, deepResearchLive?.startedAt])
   useEffect(() => subscribeWebLlmProgress(() => setWebLlmProg(getWebLlmProgress())), [])
   useEffect(() => subscribeWllamaProgress(() => setWllamaProg(getWllamaProgress())), [])
   useEffect(() => subscribeAiBrain(() => setBrainStats(getBrainStats())), [])
@@ -517,16 +554,22 @@ export function AiAgentDrawer({
     }
   }, [handleFilesSelected])
 
-  const send = useCallback(async (textOverride?: string, forceSearch?: boolean) => {
+  const send = useCallback(async (textOverride?: string, forceSearch?: boolean, forceDeepResearch?: boolean, forceImageMode?: boolean) => {
     const prompt = (textOverride ?? input).trim()
     const attached = textOverride ? [] : pendingAttachments
     if ((!prompt && attached.length === 0) || busy) return
     const useWebSearch = forceSearch ?? webSearchMode
+    const useDeepResearch = forceDeepResearch ?? deepResearchMode
+    const useImageMode = forceImageMode ?? imageMode
+    const targetEditImage = editingImageUrl
     setInput('')
     setLibraryOpen(false)
     setModelMenuOpen(false)
     setLiveSteps([])
-    if (!textOverride) setPendingAttachments([])
+    if (!textOverride) {
+      setPendingAttachments([])
+      setEditingImageUrl(null)
+    }
 
     const displayPrompt = prompt || (en ? 'Analyze the attached file(s).' : 'حلل الملفات أو الصور المرفقة.')
     const userMsg: AiChatMessage = {
@@ -539,9 +582,16 @@ export function AiAgentDrawer({
     const snapshotHistory = messages
     setActiveMessages((prev) => [...prev, userMsg])
     setBusy(true)
+    const ac = new AbortController()
+    abortControllerRef.current = ac
     try {
       const result = await runAiAgentTurn(snapshotHistory, displayPrompt, (path) => navigate(path), attached, {
         webSearchMode: useWebSearch,
+        deepResearchMode: useDeepResearch,
+        deepResearchDepth,
+        imageMode: useImageMode,
+        activeImageDataUrl: targetEditImage ?? undefined,
+        signal: ac.signal,
       })
       setActiveMessages((prev) => [
         ...prev,
@@ -551,6 +601,8 @@ export function AiAgentDrawer({
           content: result.reply,
           actions: result.actions,
           sources: result.sources,
+          followUps: result.followUps,
+          researchStats: result.researchStats,
           pending: result.pending,
           puterAuthNeeded: result.puterAuthNeeded,
           usedModel: result.usedModel,
@@ -572,10 +624,11 @@ export function AiAgentDrawer({
         },
       ])
     } finally {
+      abortControllerRef.current = null
       setBusy(false)
       setLiveSteps([])
     }
-  }, [busy, en, input, messages, navigate, pendingAttachments, setActiveMessages, t, webSearchMode])
+  }, [busy, deepResearchDepth, deepResearchMode, editingImageUrl, en, imageMode, input, messages, navigate, pendingAttachments, setActiveMessages, t, webSearchMode])
 
   useEffect(() => {
     if (!open || !queuedPrompt || busy) return
@@ -632,38 +685,91 @@ export function AiAgentDrawer({
 
   const welcomeCards = [
     {
-      icon: <BarChartIcon size={18} />,
-      title: en ? 'Full App Report & Charts' : 'تقارير وإحصائيات التطبيق',
-      prompt: en
-        ? 'Generate a full weekly analytics report of my tasks, focus hours, courses, and habits with a visual chart'
-        : 'اعملي تقرير وإحصائيات شاملة عن مهامي وساعات تركيزي وعاداتي في التطبيق مع رسم بياني',
-      search: false,
-    },
-    {
       icon: <GlobeIcon size={18} />,
-      title: en ? 'Live Web Search & Links' : 'بحث حي على الإنترنت بالمصادر',
+      title: en ? 'Deep Research (Multi-Min)' : 'بحث عميق شامل (Deep Research)',
       prompt: en
-        ? (isCs ? 'Search the web for latest React 19 and TypeScript best practices with source links' : 'Search the web for the best active recall study techniques with clickable sources')
-        : (isCs ? 'ابحث على الإنترنت عن أحدث مميزات React 19 و TypeScript وهاتلي ملخص بالمصادر واللينكات' : 'ابحث على الإنترنت عن أفضل طرق المذاكرة الفعالة وتنظيم الوقت بالمصادر واللينكات'),
-      search: true,
+        ? 'Deep research the strongest AI & software engineering career trends for 2026–2027 with comparison tables and verified citations'
+        : 'ديب سيرش عن أقوى اتجاهات البرمجة والذكاء الاصطناعي وريادة الأعمال في 2026 مع جدول مقارنة ومصادر موثقة',
+      search: false,
+      deep: true,
+      img: false,
     },
     {
-      icon: <TerminalIcon size={18} />,
-      title: en ? 'Write & Run Python / JS' : 'كتابة وتشغيل الأكواد فعلياً',
+      icon: <ImageIcon size={18} />,
+      title: en ? 'Generate & Edit AI Images' : 'توليد وتعديل الصور بالذكاء',
       prompt: en
-        ? 'Write and run a Python script that calculates prime numbers up to 100 and prints the count and list'
-        : 'اكتب وشغّل كود Python يحسب الأعداد الأولية من 1 لـ 100 واطبع النتيجة والعدد',
+        ? 'Generate a futuristic glowing emerald & dark obsidian workspace logo banner in 16:9 cinematic lighting'
+        : 'صمملي صورة احترافية لمكتب مبرمج مستقبلي بإضاءة نيون زمردية هادئة وجودة سينمائية',
       search: false,
+      deep: false,
+      img: true,
+    },
+    {
+      icon: <BarChartIcon size={18} />,
+      title: en ? 'Full App Control & Reports' : 'تحكم كامل وتقارير التطبيق',
+      prompt: en
+        ? 'Generate a full weekly analytics report of my tasks, focus hours, courses, and company metrics with a visual chart'
+        : 'اعملي تقرير وإحصائيات شاملة عن مهامي وساعات تركيزي وعاداتي في التطبيق مع رسم بياني وتوصيات عملية',
+      search: false,
+      deep: false,
+      img: false,
     },
     {
       icon: <SmartphoneIcon size={18} />,
-      title: en ? 'Control My Phone & PDF' : 'تحكم الموبايل وإنشاء PDF',
+      title: en ? 'Code Runner, Whiteboard & Phone' : 'تشغيل كود، السبورة والموبايل',
       prompt: en
-        ? 'Check my phone storage, cache, and battery status, then generate a clean PDF summary of today’s tasks'
-        : 'افحص حالة الموبايل والمساحة والبطارية، واعملي ملف PDF منظم بمهامي النهارده',
+        ? 'Check my phone status & storage, or write and run a Python benchmark right now'
+        : 'اكتب وشغّل كود Python يحسب أول 20 عدد أولي ويطبع النتيجة، وبعدها افحص حالة الموبايل',
       search: false,
+      deep: false,
+      img: false,
     },
   ]
+
+  const handleUndoTool = async (undoId: string) => {
+    const res = await undoAiAction(undoId)
+    setUndoneIds((prev) => ({ ...prev, [undoId]: res.summary }))
+  }
+
+  const handleSendImageToWhiteboard = (dataUrl: string, label?: string) => {
+    appendImageToActiveBoard(dataUrl, label || 'AI Visual')
+    navigate('/whiteboard')
+    onClose()
+  }
+
+  const handleSendTextToWhiteboard = (msg: AiChatMessage) => {
+    const lines = msg.content
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^#+\s*/, '').replace(/^[-*•]\s*/, '').trim())
+      .filter((l) => l.length > 3 && !l.startsWith('```'))
+      .slice(0, 6)
+    const nodes = lines.join('\n') || msg.content.slice(0, 220)
+    void send(
+      en
+        ? `Create a Smart Whiteboard diagram titled "${activeConv?.title || 'AI Notes'}" with these key points:\n${nodes}`
+        : `أنشئ سبورة ذكية منظمة بعنوان «${activeConv?.title || 'ملخص AI'}» بهذه النقاط:\n${nodes}`,
+    )
+  }
+
+  const handleApplyStudioImageEdit = (editedDataUrl: string, summary: string) => {
+    setActiveMessages((prev) => [
+      ...prev,
+      {
+        id: `a_img_${Date.now()}`,
+        role: 'assistant',
+        content: en ? `Updated your image in Image Edit Studio ✨` : `تم حفظ التعديل البصري على الصورة بنجاح ✨`,
+        actions: [{
+          tool: 'edit_image',
+          ok: true,
+          summary,
+          imageDataUrl: editedDataUrl,
+        }],
+        usedModel: 'pixel-studio',
+        usedProvider: 'local',
+        at: new Date().toISOString(),
+      },
+    ])
+  }
 
   const handleConfirm = async (msgId: string, pending: PendingToolConfirmation) => {
     setBusy(true)
@@ -982,6 +1088,16 @@ export function AiAgentDrawer({
             <div className="row" style={{ gap: 3, flexShrink: 0 }}>
               <button
                 type="button"
+                className={`ai-autonomy-pill ${config.unrestrictedMode ? 'ai-autonomy-pill--on' : ''}`}
+                aria-pressed={config.unrestrictedMode}
+                title={en ? 'Toggle Unrestricted Full-App Control (no confirmation pauses)' : 'تحكم حر بدون قيود أو تأكيدات متكررة داخل تطبيقي'}
+                onClick={() => saveAiConfig({ unrestrictedMode: !config.unrestrictedMode })}
+              >
+                <ZapBoltIcon size={12} />
+                <span>{config.unrestrictedMode ? (en ? 'Full Auto' : 'تحكم حر') : (en ? 'Confirm' : 'بتأكيد')}</span>
+              </button>
+              <button
+                type="button"
                 className="ai-hdr-btn"
                 aria-label={en ? 'New Chat' : 'محادثة جديدة'}
                 title={en ? 'New Chat' : 'محادثة جديدة'}
@@ -1207,8 +1323,8 @@ export function AiAgentDrawer({
                   </h3>
                   <p className="ai-welcome-hub__sub">
                     {en
-                      ? `Connected to your entire app (${AI_TOOL_DEFS.length} tools) · Live Web Search & Links · Python & JS Runner · Reports & Charts · In-App PDF · Mobile Control`
-                      : `مرتبط بكل جزء في التطبيق (${AI_TOOL_DEFS.length} أداة) · بحث إنترنت حي بالمصادر · تشغيل Python و JS · تقارير ورسوم بيانية · عارض PDF · تحكم حقيقي بالموبايل`}
+                      ? `Unrestricted Full-App Copilot (${AI_TOOL_DEFS.length} tools) · Multi-Minute Deep Research · AI Image Generation & Editing · Python & JS Runner · Smart Whiteboard & Mobile Control`
+                      : `تحكم كامل بدون قيود في تطبيقك (${AI_TOOL_DEFS.length} أداة) · بحث عميق Deep Research بالدقائق · توليد وتعديل الصور · تشغيل Python و JS · السبورة الذكية وتحكم الموبايل`}
                   </p>
 
                   <div className="ai-welcome-grid">
@@ -1217,7 +1333,7 @@ export function AiAgentDrawer({
                         key={card.title}
                         type="button"
                         className="ai-welcome-card"
-                        onClick={() => { void send(card.prompt, card.search) }}
+                        onClick={() => { void send(card.prompt, card.search, card.deep, card.img) }}
                       >
                         <span className="ai-welcome-card__icon" aria-hidden="true">{card.icon}</span>
                         <span className="ai-welcome-card__title">{card.title}</span>
@@ -1242,11 +1358,57 @@ export function AiAgentDrawer({
                     </div>
                   )}
 
+                  {/* Context-Aware 1-Tap Follow-Up Suggestions on the Latest Assistant Reply */}
+                  {msg.role === 'assistant' && msgIdx === messages.length - 1 && !busy && msg.followUps && msg.followUps.length > 0 && (
+                    <div className="ai-followups-row" aria-label={en ? 'Suggested follow-ups' : 'اقتراحات متابعة'}>
+                      {msg.followUps.map((q) => (
+                        <button
+                          key={q}
+                          type="button"
+                          className="ai-followup-chip"
+                          onClick={() => { void send(q) }}
+                        >
+                          <WandSparkIcon size={12} />
+                          <span>{q}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   {msg.attachments && msg.attachments.length > 0 && (
                     <div className="ai-msg-attachments">
                       {msg.attachments.map((att) => (
                         att.kind === 'image' && att.dataUrl ? (
-                          <img key={att.id} src={att.dataUrl} alt={att.name} className="ai-msg-thumb" />
+                          <div key={att.id} className="ai-msg-thumb-wrap">
+                            <img
+                              src={att.dataUrl}
+                              alt={att.name}
+                              className="ai-msg-thumb"
+                              onClick={() => setLightboxImageUrl(att.dataUrl!)}
+                            />
+                            <div className="ai-msg-thumb-actions">
+                              <button
+                                type="button"
+                                className="ai-code-btn"
+                                onClick={() => {
+                                  setEditingImageUrl(att.dataUrl!)
+                                  setImageMode(true)
+                                  textareaRef.current?.focus()
+                                }}
+                              >
+                                <WandSparkIcon size={11} />
+                                <span>{en ? 'AI Edit' : 'تعديل AI'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="ai-code-btn"
+                                onClick={() => setStudioEditModalUrl(att.dataUrl!)}
+                              >
+                                <EditIcon size={11} />
+                                <span>{en ? 'Studio' : 'فلاتر/نص'}</span>
+                              </button>
+                            </div>
+                          </div>
                         ) : att.kind === 'pdf' ? (
                           <button
                             key={att.id}
@@ -1300,9 +1462,75 @@ export function AiAgentDrawer({
                           <span key={`${act.tool}-${idx}`} className={`ai-action-chip ${act.ok ? '' : 'ai-action-chip--error'}`}>
                             {act.ok ? <CheckIcon size={12} /> : <CloseIcon size={12} />}
                             <span>{act.summary}</span>
+                            {act.undoId && !undoneIds[act.undoId] && (
+                              <button
+                                type="button"
+                                className="ai-undo-btn"
+                                onClick={() => { void handleUndoTool(act.undoId!) }}
+                              >
+                                <UndoIcon size={11} />
+                                <span>{en ? 'Undo' : 'تراجع'}</span>
+                              </button>
+                            )}
+                            {act.undoId && undoneIds[act.undoId] && (
+                              <span className="ai-undo-done">✓ {en ? 'Restored' : 'تم الاسترجاع'}</span>
+                            )}
                           </span>
                         ))}
                       </div>
+
+                      {/* Generated / Edited Inline High-Res Images */}
+                      {msg.actions.filter((a) => a.imageDataUrl).map((act, idx) => (
+                        <div key={`genimg-${idx}`} className="ai-gen-image-card">
+                          <button
+                            type="button"
+                            className="ai-gen-image-card__preview"
+                            onClick={() => setLightboxImageUrl(act.imageDataUrl!)}
+                            aria-label={en ? 'View full image' : 'تكبير الصورة'}
+                          >
+                            <img src={act.imageDataUrl} alt={act.imagePrompt || act.summary} />
+                          </button>
+                          <div className="ai-gen-image-card__bar">
+                            <button
+                              type="button"
+                              className="ai-code-btn ai-code-btn--run"
+                              onClick={() => downloadDataUrlImage(act.imageDataUrl!, `4ulife-ai-${Date.now()}.png`)}
+                            >
+                              <DownloadIcon size={12} />
+                              <span>{en ? 'Download' : 'تحميل'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="ai-code-btn"
+                              onClick={() => {
+                                setEditingImageUrl(act.imageDataUrl!)
+                                setImageMode(true)
+                                textareaRef.current?.focus()
+                              }}
+                            >
+                              <WandSparkIcon size={12} />
+                              <span>{en ? 'Edit with AI' : 'عدّل بالـ AI'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="ai-code-btn"
+                              onClick={() => setStudioEditModalUrl(act.imageDataUrl!)}
+                            >
+                              <EditIcon size={12} />
+                              <span>{en ? 'Filters / Text' : 'فلاتر وقص ونص'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="ai-code-btn"
+                              onClick={() => handleSendImageToWhiteboard(act.imageDataUrl!, act.imagePrompt?.slice(0, 40))}
+                            >
+                              <StickyNoteIcon size={12} />
+                              <span>{en ? 'To Whiteboard' : 'للسبورة'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+
                       {msg.actions.filter((a) => a.codeOutput).map((act, idx) => (
                         <div key={`py-${idx}`} className={`ai-code-terminal ${act.codeOutput!.ok ? '' : 'ai-code-terminal--err'}`} dir="ltr" style={{ marginTop: 8 }}>
                           <div className="ai-code-terminal__head">
@@ -1360,6 +1588,10 @@ export function AiAgentDrawer({
                         <FileDocIcon size={13} />
                         <span>{en ? 'Open PDF' : 'فتح PDF'}</span>
                       </button>
+                      <button type="button" className="ai-teach-btn" disabled={busy} onClick={() => handleSendTextToWhiteboard(msg)}>
+                        <StickyNoteIcon size={13} />
+                        <span>{en ? 'To Board' : 'للسبورة'}</span>
+                      </button>
                       <button type="button" className="ai-teach-btn" onClick={() => speakText(msg.content)}>
                         <VolumeIcon size={13} />
                         <span>{en ? 'Listen' : 'استماع'}</span>
@@ -1395,6 +1627,23 @@ export function AiAgentDrawer({
                     </div>
                   )}
 
+                  {/* Context-Aware 1-Tap Follow-Up Suggestions on the Latest Assistant Reply */}
+                  {msg.role === 'assistant' && msgIdx === messages.length - 1 && !busy && msg.followUps && msg.followUps.length > 0 && (
+                    <div className="ai-followups-row" aria-label={en ? 'Suggested follow-ups' : 'اقتراحات متابعة'}>
+                      {msg.followUps.map((q) => (
+                        <button
+                          key={q}
+                          type="button"
+                          className="ai-followup-chip"
+                          onClick={() => { void send(q) }}
+                        >
+                          <WandSparkIcon size={12} />
+                          <span>{q}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   {msg.role === 'assistant' && teachingMsgId === msg.id && findPrecedingUserPrompt(msgIdx) && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%', marginTop: 8 }}>
                       <textarea
@@ -1427,16 +1676,91 @@ export function AiAgentDrawer({
                 </div>
               ))}
 
-              {/* Live Activity Timeline while Searching / Running Tools / Thinking */}
-              {busy && (
+              {/* Live Multi-Minute Deep Research Console OR Standard Activity Timeline */}
+              {busy && deepResearchLive?.active ? (
+                <div className="ai-deep-console" role="status" aria-live="polite">
+                  <div className="ai-deep-console__top">
+                    <div className="row" style={{ gap: 8, minWidth: 0 }}>
+                      <span className="ai-live-spinner" aria-hidden="true" />
+                      <div style={{ minWidth: 0 }}>
+                        <strong className="ai-deep-console__title">
+                          {en ? 'Deep Research Agent Active' : 'وكيل البحث العميق يعمل الآن'}
+                        </strong>
+                        <p className="ai-deep-console__phase">{deepResearchLive.phaseLabel}</p>
+                      </div>
+                    </div>
+                    <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+                      <span className="ai-deep-timer">
+                        {String(Math.floor(researchElapsed / 60)).padStart(2, '0')}:{String(researchElapsed % 60).padStart(2, '0')}
+                      </span>
+                      <button
+                        type="button"
+                        className="ai-code-btn ai-code-btn--run"
+                        onClick={() => abortControllerRef.current?.abort()}
+                      >
+                        {en ? 'Stop & Write Report' : 'إيقاف وكتابة التقرير الآن'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <ProgressBar
+                    value={Math.min(96, Math.round((deepResearchLive.phaseIndex / Math.max(1, deepResearchLive.totalPhases)) * 100))}
+                    height={6}
+                  />
+
+                  <div className="ai-deep-stats">
+                    <span>🔍 {deepResearchLive.queriesRun} {en ? 'queries' : 'بحث'}</span>
+                    <span>🌐 {deepResearchLive.sourcesFound} {en ? 'sources' : 'مصدر'}</span>
+                    <span>📄 {deepResearchLive.pagesRead} {en ? 'pages read' : 'صفحة مقروءة'}</span>
+                    {deepResearchLive.coverageScore !== undefined && (
+                      <span>✓ {deepResearchLive.coverageScore}% {en ? 'coverage' : 'تغطية'}</span>
+                    )}
+                  </div>
+
+                  {deepResearchLive.objective && (
+                    <p className="t-xs t-muted" style={{ margin: '4px 0' }}>{deepResearchLive.objective}</p>
+                  )}
+
+                  {deepResearchLive.log.length > 0 && (
+                    <ul className="ai-live-steps ai-deep-log">
+                      {deepResearchLive.log.slice(-8).map((step) => (
+                        <li key={step.id} className={`ai-live-step ai-live-step--${step.status}`}>
+                          <span className="ai-live-step__icon" aria-hidden="true">
+                            {step.status === 'running' ? <span className="ai-mini-pulse" /> : step.status === 'done' ? <CheckIcon size={12} /> : <CloseIcon size={12} />}
+                          </span>
+                          <span className="ai-live-step__label">{step.text}</span>
+                          {step.detail && <span className="ai-live-step__detail">{step.detail}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {deepResearchLive.recentSources.length > 0 && (
+                    <div className="ai-deep-domains">
+                      {deepResearchLive.recentSources.slice(-6).map((s) => (
+                        <span key={s.url} className="ai-deep-domain-pill">{s.source || hostOfUrl(s.url)}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : busy && (
                 <div className="ai-live-timeline" role="status" aria-live="polite">
-                  <div className="ai-live-timeline__head">
-                    <span className="ai-live-spinner" aria-hidden="true" />
-                    <span>
-                      {liveSteps.length > 0
-                        ? liveSteps[liveSteps.length - 1].label
-                        : t('aiThinking')}
-                    </span>
+                  <div className="ai-live-timeline__head" style={{ justifyContent: 'space-between', width: '100%' }}>
+                    <div className="row" style={{ gap: 8 }}>
+                      <span className="ai-live-spinner" aria-hidden="true" />
+                      <span>
+                        {liveSteps.length > 0
+                          ? liveSteps[liveSteps.length - 1].label
+                          : t('aiThinking')}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="ai-code-btn"
+                      onClick={() => abortControllerRef.current?.abort()}
+                    >
+                      {en ? 'Stop' : 'إيقاف'}
+                    </button>
                   </div>
                   {liveSteps.length > 0 && (
                     <ul className="ai-live-steps">
@@ -1462,8 +1786,22 @@ export function AiAgentDrawer({
             </div>
           </div>
 
-          {(pendingAttachments.length > 0 || attaching) && (
+          {(pendingAttachments.length > 0 || attaching || editingImageUrl) && (
             <div className="ai-attach-bar">
+              {editingImageUrl && (
+                <span className="ai-attach-chip ai-attach-chip--edit">
+                  <img src={editingImageUrl} alt="Editing target" className="ai-attach-chip__img" />
+                  <span className="ai-attach-chip__name">{en ? 'Editing this image — describe changes' : 'تعديل هذه الصورة — اكتب التعديل'}</span>
+                  <button
+                    type="button"
+                    className="ai-attach-chip__rm"
+                    aria-label={en ? 'Cancel image edit' : 'إلغاء تعديل الصورة'}
+                    onClick={() => setEditingImageUrl(null)}
+                  >
+                    <CloseIcon size={12} />
+                  </button>
+                </span>
+              )}
               {attaching && <span className="t-xs t-muted">{en ? 'Reading file…' : 'جاري قراءة الملف…'}</span>}
               {pendingAttachments.map((att) => (
                 <span key={att.id} className="ai-attach-chip">
@@ -1515,14 +1853,45 @@ export function AiAgentDrawer({
             />
 
             <div className="ai-composer-pill">
+              {deepResearchMode && (
+                <div className="ai-depth-strip">
+                  <span className="t-xs" style={{ fontWeight: 800, color: 'var(--clay)' }}>
+                    🔬 {en ? 'Deep Research Depth:' : 'عمق البحث العميق:'}
+                  </span>
+                  {([
+                    { id: 'fast', label: en ? 'Fast (1m)' : 'سريع (1د)' },
+                    { id: 'deep', label: en ? 'Deep (2-3m)' : 'عميق (2-3د)' },
+                    { id: 'ultra', label: en ? 'Ultra (4m+)' : 'شامل (4د+)' },
+                  ] as Array<{ id: DeepResearchDepth; label: string }>).map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      className={`ai-depth-btn ${deepResearchDepth === d.id ? 'ai-depth-btn--active' : ''}`}
+                      onClick={() => {
+                        setDeepResearchDepth(d.id)
+                        saveAiConfig({ deepResearchDepth: d.id })
+                      }}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
+              )}
               <textarea
+                ref={textareaRef}
                 value={input}
                 rows={1}
                 placeholder={listening
                   ? t('aiVoiceListening')
-                  : webSearchMode
-                    ? (en ? 'Search the live web with sources & links…' : 'ابحث مباشرة على الإنترنت بالمصادر واللينكات…')
-                    : (en ? 'Message 4uLife AI — ask, search, run code, create PDFs, or control your phone…' : 'اكتب رسالتك لـ 4uLife AI — اسأل، ابحث، شغّل كود، اعمل PDF، أو تحكم في موبايلك…')}
+                  : editingImageUrl
+                    ? (en ? 'Describe how to edit this image (change background, restyle, add text…)…' : 'اكتب التعديل اللي عايزه على الصورة (غيّر الخلفية، حوّلها لأنمي، أضف نص…)…')
+                    : deepResearchMode
+                      ? (en ? 'Enter a topic for multi-minute Deep Research with full sources & tables…' : 'اكتب موضوع البحث العميق (بحث متعدد الموجات بالمصادر والجداول)…')
+                      : imageMode
+                        ? (en ? 'Describe any image to generate, or attach a photo to edit…' : 'اوصف أي صورة عايزني أرسمها، أو ارفع صورة وعدّلها…')
+                        : webSearchMode
+                          ? (en ? 'Search the live web with sources & links…' : 'ابحث مباشرة على الإنترنت بالمصادر واللينكات…')
+                          : (en ? 'Message 4uLife AI — unrestricted app control, Deep Research, create/edit images, code, PDFs…' : 'اكتب أي أمر لـ 4uLife AI — تحكم حر كامل، ديب سيرش، توليد/تعديل صور، كود، PDF، موبايل…')}
                 aria-label={t('aiPlaceholder')}
                 onChange={(e) => setInput(e.target.value)}
                 onPaste={handlePaste}
@@ -1537,13 +1906,51 @@ export function AiAgentDrawer({
                 <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
                   <button
                     type="button"
+                    className={`ai-search-toggle ${deepResearchMode ? 'ai-search-toggle--deep' : ''}`}
+                    aria-pressed={deepResearchMode}
+                    title={en ? 'Multi-Minute Deep Research Agent' : 'البحث العميق متعدد الدقائق بالمصادر'}
+                    onClick={() => {
+                      setDeepResearchMode((v) => {
+                        const next = !v
+                        if (next) { setImageMode(false); setWebSearchMode(false) }
+                        return next
+                      })
+                    }}
+                  >
+                    <BrainIcon size={14} />
+                    <span>{en ? 'Deep Research' : 'ديب سيرش'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`ai-search-toggle ${imageMode ? 'ai-search-toggle--img' : ''}`}
+                    aria-pressed={imageMode}
+                    title={en ? 'Generate or Edit Images' : 'توليد وتعديل الصور بالذكاء'}
+                    onClick={() => {
+                      setImageMode((v) => {
+                        const next = !v
+                        if (next) { setDeepResearchMode(false); setWebSearchMode(false) }
+                        return next
+                      })
+                    }}
+                  >
+                    <WandSparkIcon size={14} />
+                    <span>{en ? 'Images' : 'صور'}</span>
+                  </button>
+                  <button
+                    type="button"
                     className={`ai-search-toggle ${webSearchMode ? 'ai-search-toggle--on' : ''}`}
                     aria-pressed={webSearchMode}
                     title={en ? 'Toggle Live Web Search' : 'تفعيل البحث الحي على الإنترنت'}
-                    onClick={() => setWebSearchMode((v) => !v)}
+                    onClick={() => {
+                      setWebSearchMode((v) => {
+                        const next = !v
+                        if (next) { setDeepResearchMode(false); setImageMode(false) }
+                        return next
+                      })
+                    }}
                   >
                     <GlobeIcon size={14} />
-                    <span>{en ? 'Search' : 'بحث ويب'}</span>
+                    <span>{en ? 'Search' : 'بحث'}</span>
                   </button>
                   <button
                     type="button"
@@ -1596,6 +2003,36 @@ export function AiAgentDrawer({
       </aside>
 
       <PdfViewerModal doc={viewerDoc} en={en} onClose={() => setViewerDoc(null)} />
+      <ImageEditModal
+        sourceDataUrl={studioEditModalUrl}
+        en={en}
+        onClose={() => setStudioEditModalUrl(null)}
+        onApply={handleApplyStudioImageEdit}
+      />
+      {lightboxImageUrl && (
+        <div
+          className="ai-lightbox-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={en ? 'Image preview' : 'معاينة الصورة'}
+          onClick={() => setLightboxImageUrl(null)}
+        >
+          <div className="ai-lightbox" onClick={(e) => e.stopPropagation()}>
+            <img src={lightboxImageUrl} alt="Preview" />
+            <div className="ai-lightbox__bar">
+              <Button size="sm" variant="primary" leadingIcon={<DownloadIcon size={14} />} onClick={() => downloadDataUrlImage(lightboxImageUrl, '4ulife-ai-image.png')}>
+                {en ? 'Download PNG' : 'تحميل PNG'}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => { setStudioEditModalUrl(lightboxImageUrl); setLightboxImageUrl(null) }}>
+                {en ? 'Edit Studio' : 'استوديو التعديل'}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setLightboxImageUrl(null)}>
+                {en ? 'Close' : 'إغلاق'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

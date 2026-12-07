@@ -53,12 +53,30 @@ interface GatewayBody {
   hasImages?: boolean
   preferredProvider?: 'gemini' | 'groq'
   preferredModel?: string
-  action?: 'chat' | 'web_search' | 'read_url' | 'run_python'
+  action?:
+    | 'chat'
+    | 'web_search'
+    | 'read_url'
+    | 'run_python'
+    | 'generate_image'
+    | 'edit_image'
+    | 'deep_research_step'
   query?: string
   deep?: boolean
   url?: string
   question?: string
   code?: string
+  prompt?: string
+  style?: string
+  aspectRatio?: string
+  seed?: number
+  imageDataUrl?: string
+  instruction?: string
+  stage?: 'plan' | 'search_ground' | 'gap_check' | 'synthesize'
+  topic?: string
+  language?: string
+  context?: string
+  depth?: 'fast' | 'deep' | 'ultra'
 }
 
 const GEMINI_FAILOVER_MODELS = [
@@ -213,7 +231,7 @@ async function callGeminiWithFailover(
 
   let lastStatus = 500
   let lastData: unknown = {}
-  const deadline = Date.now() + 42_000
+  const deadline = Date.now() + 50_000
 
   for (const model of orderedModels) {
     if (Date.now() > deadline) break
@@ -234,7 +252,7 @@ async function callGeminiWithFailover(
             'x-goog-api-key': apiKey,
           },
           body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(16_000),
+          signal: AbortSignal.timeout(22_000),
         })
         const raw = await res.json().catch(() => ({})) as {
           candidates?: Array<{
@@ -453,8 +471,89 @@ interface SearchResult {
   source: string
 }
 
-const UA = '4uLife-AI/2.2 (+https://mohamedtarek100.github.io/al-helm-app/)'
-const LITE_TOOL_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash']
+const UA = '4uLife-AI/2.4 (+https://mohamedtarek100.github.io/al-helm-app/)'
+const LITE_TOOL_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-4-hydrogen']
+const RESEARCH_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']
+const NANO_BANANA_IMAGE_MODELS = ['gemini-nano-banana-2.1', 'gemini-3.1-flash-lite-image', 'gemini-3-pro-image']
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length))
+    binary += String.fromCharCode(...slice)
+  }
+  return btoa(binary)
+}
+
+function resolveAspectDimensions(aspectRatio?: string): { width: number; height: number; ratio: string } {
+  switch (aspectRatio) {
+    case '16:9':
+      return { width: 1024, height: 576, ratio: '16:9' }
+    case '9:16':
+      return { width: 576, height: 1024, ratio: '9:16' }
+    case '4:3':
+      return { width: 1024, height: 768, ratio: '4:3' }
+    case '3:4':
+      return { width: 768, height: 1024, ratio: '3:4' }
+    default:
+      return { width: 896, height: 896, ratio: '1:1' }
+  }
+}
+
+async function searchArxiv(query: string): Promise<SearchResult[]> {
+  try {
+    const res = await fetch(
+      `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(query)}&start=0&max_results=3`,
+      { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(7000) },
+    )
+    if (!res.ok) return []
+    const xml = await res.text()
+    const entries = xml.split('<entry>').slice(1, 4)
+    const out: SearchResult[] = []
+    for (const entry of entries) {
+      const idM = /<id>([^<]+)<\/id>/i.exec(entry)
+      const titleM = /<title>([\s\S]*?)<\/title>/i.exec(entry)
+      const sumM = /<summary>([\s\S]*?)<\/summary>/i.exec(entry)
+      if (idM && titleM) {
+        out.push({
+          title: stripHtml(titleM[1]),
+          url: idM[1].trim(),
+          snippet: sumM ? stripHtml(sumM[1]).slice(0, 260) : 'arXiv research paper',
+          source: 'arXiv',
+        })
+      }
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+async function searchGeminiGoogleGrounding(
+  apiKey: string,
+  query: string,
+  isArabic: boolean,
+): Promise<{ results: SearchResult[]; summary: string; model: string }> {
+  const out = await callGeminiParts(apiKey, LITE_TOOL_MODELS, {
+    contents: [{
+      role: 'user',
+      parts: [{
+        text: `Use Google Search to gather up-to-date, verifiable facts, dates, and concrete figures about: "${query}".\nWrite a dense factual brief (6-10 concise bullet points) in ${isArabic ? 'Arabic' : 'English'} with exact facts and statistics.`,
+      }],
+    }],
+    tools: [{ google_search: {} }],
+  })
+  if (!out.ok) return { results: [], summary: '', model: '' }
+  const summary = out.parts.map((p) => String(p.text ?? '')).join('\n').trim()
+  const results: SearchResult[] = (out.grounding ?? []).map((g) => ({
+    title: g.title || g.url,
+    url: g.url,
+    snippet: summary.slice(0, 200),
+    source: 'Google Search',
+  }))
+  return { results, summary, model: out.model ?? '' }
+}
 
 function decodeEntities(s: string): string {
   return s
@@ -588,19 +687,33 @@ async function callGeminiParts(
 }
 
 async function handleWebSearch(query: string, deep: boolean): Promise<Response> {
-  const q = query.trim().slice(0, 300)
+  const q = query.trim().slice(0, 320)
   if (!q) return jsonRes({ ok: false, error: 'query is required' }, 400)
   const isArabic = /[\u0600-\u06FF]/.test(q)
+  const geminiKey = Deno.env.get('GEMINI_API_KEY')?.trim()
+
+  const groundingPromise = geminiKey
+    ? searchGeminiGoogleGrounding(geminiKey, q, isArabic)
+    : Promise.resolve({ results: [] as SearchResult[], summary: '', model: '' })
+
   const settled = await Promise.allSettled([
     searchWikipedia(q, isArabic ? 'ar' : 'en'),
     ...(isArabic ? [searchWikipedia(q, 'en')] : []),
     searchStackOverflow(q),
     searchGitHub(q),
     searchHackerNews(q),
+    searchArxiv(q),
     searchDuckInstant(q),
   ])
+  const grounding = await groundingPromise
+
   const seen = new Set<string>()
   const results: SearchResult[] = []
+  for (const r of grounding.results) {
+    if (!r.url || seen.has(r.url)) continue
+    seen.add(r.url)
+    results.push(r)
+  }
   for (const s of settled) {
     if (s.status !== 'fulfilled') continue
     for (const r of s.value) {
@@ -610,16 +723,15 @@ async function handleWebSearch(query: string, deep: boolean): Promise<Response> 
     }
   }
 
-  let summary = ''
-  let summaryModel = ''
-  const geminiKey = Deno.env.get('GEMINI_API_KEY')?.trim()
-  if (deep && geminiKey && results.length > 0) {
-    const topUrls = results.slice(0, 3).map((r) => r.url)
+  let summary = grounding.summary
+  let summaryModel = grounding.model
+  if (deep && geminiKey && results.length > 0 && !summary) {
+    const topUrls = results.slice(0, 4).map((r) => r.url)
     const out = await callGeminiParts(geminiKey, LITE_TOOL_MODELS, {
       contents: [{
         role: 'user',
         parts: [{
-          text: `Research question: ${q}\n\nRead these sources and write a concise, factual answer (max 8 bullet points) in ${isArabic ? 'Arabic' : 'English'}, citing source numbers like [1]:\n${topUrls.map((u, i) => `[${i + 1}] ${u}`).join('\n')}`,
+          text: `Research question: ${q}\n\nRead these sources and write a dense, factual synthesis (max 10 bullet points with numbers/dates) in ${isArabic ? 'Arabic' : 'English'}, citing source numbers like [1]:\n${topUrls.map((u, i) => `[${i + 1}] ${u}`).join('\n')}`,
         }],
       }],
       tools: [{ url_context: {} }],
@@ -634,9 +746,17 @@ async function handleWebSearch(query: string, deep: boolean): Promise<Response> 
     ok: true,
     query: q,
     count: results.length,
-    results: results.slice(0, 14),
+    results: results.slice(0, 18),
     ...(summary ? { summary, summaryModel } : {}),
-    engines: ['Wikipedia', 'Stack Overflow', 'GitHub', 'Hacker News', 'DuckDuckGo'],
+    engines: [
+      ...(grounding.results.length > 0 ? ['Google Search'] : []),
+      'Wikipedia',
+      'arXiv',
+      'Stack Overflow',
+      'GitHub',
+      'Hacker News',
+      'DuckDuckGo',
+    ],
   })
 }
 
@@ -737,6 +857,355 @@ async function handleRunPython(code: string): Promise<Response> {
   })
 }
 
+/* ------------------------------------------------------------------ */
+/* Native + Multi-Engine AI Image Generation & Multimodal Image Edit   */
+/* ------------------------------------------------------------------ */
+
+async function tryGeminiNanoBananaImage(
+  apiKey: string,
+  inputBlocks: Array<Record<string, unknown>>,
+  aspectRatio: string,
+): Promise<{ ok: boolean; imageDataUrl?: string; model?: string; text?: string }> {
+  for (const model of NANO_BANANA_IMAGE_MODELS) {
+    try {
+      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-goog-api-key': apiKey,
+          'Api-Revision': '2026-05-20',
+        },
+        body: JSON.stringify({
+          model,
+          input: inputBlocks,
+          response_format: {
+            type: 'image',
+            aspect_ratio: aspectRatio,
+          },
+        }),
+        signal: AbortSignal.timeout(30_000),
+      })
+      if (!res.ok) continue
+      const json = await res.json().catch(() => ({})) as {
+        steps?: Array<{ content?: Array<{ type?: string; data?: string; mime_type?: string; text?: string }> }>
+        output_image?: { data?: string; mime_type?: string }
+      }
+      if (json.output_image?.data) {
+        const mime = json.output_image.mime_type || 'image/png'
+        return { ok: true, imageDataUrl: `data:${mime};base64,${json.output_image.data}`, model }
+      }
+      let imgData = ''
+      let imgMime = 'image/png'
+      const texts: string[] = []
+      for (const step of json.steps ?? []) {
+        for (const item of step.content ?? []) {
+          if (item.type === 'image' && item.data) {
+            imgData = item.data
+            imgMime = item.mime_type || 'image/png'
+          } else if (item.type === 'text' && item.text) {
+            texts.push(item.text)
+          }
+        }
+      }
+      if (imgData) {
+        return { ok: true, imageDataUrl: `data:${imgMime};base64,${imgData}`, model, text: texts.join('\n').trim() }
+      }
+    } catch {
+      /* fall through to next model */
+    }
+  }
+  return { ok: false }
+}
+
+async function fetchPollinationsFluxImage(
+  englishPrompt: string,
+  width: number,
+  height: number,
+  seed: number,
+): Promise<{ ok: boolean; imageDataUrl?: string; model?: string; error?: string }> {
+  const cleaned = englishPrompt.replace(/\s+/g, ' ').trim().slice(0, 720)
+  const models = ['flux', 'turbo']
+  for (const model of models) {
+    try {
+      const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(cleaned)}?width=${width}&height=${height}&model=${model}&nologo=true&enhance=true&seed=${seed}`
+      const res = await fetch(url, {
+        headers: { 'user-agent': 'Mozilla/5.0 (compatible; 4uLife-AI/2.4)' },
+        signal: AbortSignal.timeout(38_000),
+      })
+      const ctype = (res.headers.get('content-type') || '').toLowerCase()
+      if (!res.ok || !ctype.startsWith('image/')) continue
+      const buf = new Uint8Array(await res.arrayBuffer())
+      if (buf.byteLength < 3500) continue
+      const mime = ctype.split(';')[0] || 'image/jpeg'
+      return {
+        ok: true,
+        imageDataUrl: `data:${mime};base64,${bytesToBase64(buf)}`,
+        model: `pollinations-${model}`,
+      }
+    } catch {
+      /* try next image engine */
+    }
+  }
+  return { ok: false, error: 'Image generation engine is temporarily busy. Please try again in a moment.' }
+}
+
+async function handleGenerateImage(
+  rawPrompt: string,
+  style: string,
+  aspectRatio: string,
+  seedInput?: number,
+): Promise<Response> {
+  const prompt = rawPrompt.trim().slice(0, 900)
+  if (!prompt) return jsonRes({ ok: false, error: 'prompt is required' }, 400)
+  const dims = resolveAspectDimensions(aspectRatio)
+  const seed = Number.isFinite(seedInput) && Number(seedInput) > 0
+    ? Math.floor(Number(seedInput))
+    : Math.floor(Math.random() * 9_000_000) + 1000
+  const geminiKey = Deno.env.get('GEMINI_API_KEY')?.trim()
+  const styleHint = style && style !== 'auto' ? `Visual style: ${style}.` : ''
+
+  // Step 1: Craft a vivid English art-direction prompt when Arabic or concise prompt is given
+  let revisedPrompt = styleHint ? `${prompt}. ${styleHint}` : prompt
+  if (geminiKey) {
+    const enhanceOut = await callGeminiParts(geminiKey, LITE_TOOL_MODELS, {
+      contents: [{
+        role: 'user',
+        parts: [{
+          text: [
+            'Rewrite the following image request into ONE crisp, vivid, studio-grade English image generation prompt (max 90 words).',
+            'Preserve exact subject, mood, composition, lighting, color palette, and any quoted text/logo letters. Do NOT add preamble, quotes, or markdown — return ONLY the final English prompt.',
+            styleHint,
+            `User request: ${prompt}`,
+          ].filter(Boolean).join('\n'),
+        }],
+      }],
+    })
+    if (enhanceOut.ok) {
+      const candidate = enhanceOut.parts.map((p) => String(p.text ?? '')).join(' ').replace(/\s+/g, ' ').trim()
+      if (candidate.length >= 12) revisedPrompt = candidate.slice(0, 680)
+    }
+  }
+
+  // Step 2: Try native Gemini Nano Banana 2.1 / 3.1 Flash Image if enabled on the key
+  if (geminiKey) {
+    const nano = await tryGeminiNanoBananaImage(
+      geminiKey,
+      [{ type: 'text', text: revisedPrompt }],
+      dims.ratio,
+    )
+    if (nano.ok && nano.imageDataUrl) {
+      return jsonRes({
+        ok: true,
+        imageDataUrl: nano.imageDataUrl,
+        revisedPrompt,
+        model: nano.model,
+        width: dims.width,
+        height: dims.height,
+        strategy: 'gemini-nano-banana',
+      })
+    }
+  }
+
+  // Step 3: Free zero-quota Pollinations Flux high-res image generation
+  const flux = await fetchPollinationsFluxImage(revisedPrompt, dims.width, dims.height, seed)
+  if (!flux.ok || !flux.imageDataUrl) {
+    return jsonRes({ ok: false, error: flux.error || 'Image generation failed' }, 502)
+  }
+  return jsonRes({
+    ok: true,
+    imageDataUrl: flux.imageDataUrl,
+    revisedPrompt,
+    model: flux.model,
+    width: dims.width,
+    height: dims.height,
+    strategy: 'pollinations-flux',
+  })
+}
+
+async function handleEditImage(
+  imageDataUrl: string,
+  instruction: string,
+  aspectRatio: string,
+  seedInput?: number,
+): Promise<Response> {
+  const editAsk = instruction.trim().slice(0, 700)
+  if (!editAsk) return jsonRes({ ok: false, error: 'instruction is required' }, 400)
+  const match = /^data:([^;]+);base64,(.+)$/.exec(imageDataUrl.trim())
+  if (!match) return jsonRes({ ok: false, error: 'Valid base64 imageDataUrl is required' }, 400)
+  const [, mimeType, base64Data] = match
+  const dims = resolveAspectDimensions(aspectRatio)
+  const seed = Number.isFinite(seedInput) && Number(seedInput) > 0
+    ? Math.floor(Number(seedInput))
+    : Math.floor(Math.random() * 9_000_000) + 1000
+  const geminiKey = Deno.env.get('GEMINI_API_KEY')?.trim()
+
+  // Step 1: Try native Gemini Nano Banana multimodal image-to-image editing first
+  if (geminiKey) {
+    const nano = await tryGeminiNanoBananaImage(
+      geminiKey,
+      [
+        { type: 'text', text: editAsk },
+        { type: 'image', mime_type: mimeType, data: base64Data },
+      ],
+      dims.ratio,
+    )
+    if (nano.ok && nano.imageDataUrl) {
+      return jsonRes({
+        ok: true,
+        imageDataUrl: nano.imageDataUrl,
+        revisedPrompt: editAsk,
+        model: nano.model,
+        width: dims.width,
+        height: dims.height,
+        strategy: 'gemini-nano-banana-edit',
+      })
+    }
+  }
+
+  // Step 2: Gemini Vision ultra-faithful visual reconstruction + requested edit -> Flux render
+  let revisedPrompt = `${editAsk}, photorealistic studio quality, crisp details`
+  let visionAnalysis = ''
+  if (geminiKey) {
+    const visionOut = await callGeminiParts(geminiKey, RESEARCH_MODELS, {
+      contents: [{
+        role: 'user',
+        parts: [
+          { inline_data: { mime_type: mimeType, data: base64Data } },
+          {
+            text: [
+              'You are an expert image-editing art director.',
+              'Inspect the attached reference image carefully (exact subject identity, pose, facial/object details, clothing, framing, camera angle, colors, lighting, text, and composition).',
+              `Now apply the user's exact edit request: "${editAsk}"`,
+              'Write ONE cohesive, ultra-detailed English image generation prompt (max 110 words) that faithfully preserves everything from the original image EXCEPT what the user asked to modify, while applying the requested edit cleanly and realistically.',
+              'Return ONLY the final English prompt (no markdown, no explanation).',
+            ].join('\n'),
+          },
+        ],
+      }],
+    })
+    if (visionOut.ok) {
+      const candidate = visionOut.parts.map((p) => String(p.text ?? '')).join(' ').replace(/\s+/g, ' ').trim()
+      if (candidate.length >= 16) {
+        revisedPrompt = candidate.slice(0, 700)
+        visionAnalysis = candidate.slice(0, 260)
+      }
+    }
+  }
+
+  const flux = await fetchPollinationsFluxImage(revisedPrompt, dims.width, dims.height, seed)
+  if (!flux.ok || !flux.imageDataUrl) {
+    return jsonRes({ ok: false, error: flux.error || 'AI image edit failed' }, 502)
+  }
+  return jsonRes({
+    ok: true,
+    imageDataUrl: flux.imageDataUrl,
+    revisedPrompt,
+    visionAnalysis,
+    model: flux.model,
+    width: dims.width,
+    height: dims.height,
+    strategy: 'vision-reconstruct-flux',
+  })
+}
+
+/* ------------------------------------------------------------------ */
+/* Multi-Minute Deep Research Orchestration Endpoints                   */
+/* ------------------------------------------------------------------ */
+
+async function handleDeepResearchStep(body: GatewayBody): Promise<Response> {
+  const stage = body.stage || 'plan'
+  const topic = String(body.topic ?? body.query ?? '').trim().slice(0, 600)
+  const lang = body.language === 'en' ? 'English' : 'Arabic'
+  const depth = body.depth || 'deep'
+  const context = String(body.context ?? '').slice(0, 28_000)
+  if (!topic) return jsonRes({ ok: false, error: 'topic is required' }, 400)
+
+  const geminiKey = Deno.env.get('GEMINI_API_KEY')?.trim()
+  const groqKey = Deno.env.get('GROQ_API_KEY')?.trim()
+
+  if (stage === 'search_ground') {
+    return handleWebSearch(topic, true)
+  }
+
+  let prompt = ''
+  if (stage === 'plan') {
+    const targetQueries = depth === 'ultra' ? 7 : depth === 'deep' ? 5 : 3
+    prompt = [
+      'You are a Principal Deep Research Strategist.',
+      `Topic: "${topic}"`,
+      `Target Report Language: ${lang}. Research Depth: ${depth.toUpperCase()}.`,
+      `Design a rigorous multi-angle research plan with EXACTLY ${targetQueries} distinct, high-signal search queries (mix of English technical/academic queries and Arabic queries if relevant to Egypt/Arab world so we find the best primary sources).`,
+      'Return STRICTLY valid JSON (no markdown fences, no commentary):',
+      '{',
+      '  "objective": "1-sentence sharp research thesis/goal in target language",',
+      '  "subQuestions": ["Key question 1", "Key question 2", "Key question 3", "Key question 4"],',
+      '  "queries": ["targeted search query 1", "targeted search query 2", "..."],',
+      '  "sections": ["Executive Summary", "Core Analysis", "Comparisons & Data", "Risks & Counterpoints", "Action Plan"]',
+      '}',
+    ].join('\n')
+  } else if (stage === 'gap_check') {
+    prompt = [
+      'You are a Senior Research Fact-Checker & Gap Analyst.',
+      `Research Topic: "${topic}"`,
+      `Target Language: ${lang}.`,
+      'Review the gathered evidence below. Identify missing statistics, unverified claims, contradictions across sources, and 3-4 sharp follow-up search queries to close every remaining gap.',
+      'Return STRICTLY valid JSON (no markdown fences):',
+      '{',
+      '  "coverageScore": 72,',
+      '  "gaps": ["Missing metric or viewpoint 1", "Gap 2"],',
+      '  "contradictions": ["Any conflict noticed between sources, or empty array"],',
+      '  "followUpQueries": ["specific verification query 1", "specific verification query 2", "specific verification query 3"]',
+      '}',
+      '',
+      'GATHERED EVIDENCE SO FAR:',
+      context,
+    ].join('\n')
+  } else {
+    // stage === 'synthesize'
+    prompt = [
+      'You are an Executive Research Analyst writing a flagship Deep Research Report (Gemini Deep Research / McKinsey / Perplexity Pro caliber).',
+      `Research Topic: "${topic}"`,
+      `Write the ENTIRE report in fluent, authoritative, crystal-clear ${lang} (keep proper technical terms in English when helpful).`,
+      'Formatting & Rigor Rules:',
+      '1. Start with a bold Executive Summary + 4-6 Key Findings bullets backed by real numbers/dates from the sources.',
+      '2. Organize into rich Markdown sections (`##` and `###`) with clear analysis, concrete examples, and at least one Markdown comparison/data table when comparing options, timelines, or metrics.',
+      '3. If the evidence contains clean numeric metrics (4-8 comparable data points), include ONE fenced ```chart JSON block like `{"type":"bar","title":"...","unit":"%","data":[{"label":"A","value":42}]}`.',
+      '4. Include a dedicated "Contradictions, Limitations & Confidence" section noting any source disagreements or gaps transparently.',
+      '5. Cite verified sources inline using clickable Markdown links `[Source Title](https://...)` from the evidence below. NEVER invent fake URLs or fabricated statistics.',
+      '6. End with concrete, prioritized Actionable Takeaways.',
+      '',
+      'VERIFIED MULTI-WAVE RESEARCH EVIDENCE & SOURCES:',
+      context,
+    ].join('\n')
+  }
+
+  if (geminiKey) {
+    const models = stage === 'synthesize' ? RESEARCH_MODELS : LITE_TOOL_MODELS
+    const out = await callGeminiParts(geminiKey, models, {
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    })
+    if (out.ok) {
+      const text = out.parts.map((p) => String(p.text ?? '')).join('\n').trim()
+      if (text) return jsonRes({ ok: true, stage, model: out.model, provider: 'gemini', text })
+    }
+  }
+
+  if (groqKey) {
+    const out = await callGroqWithFailover(
+      groqKey,
+      [{ role: 'user', content: prompt.slice(0, 14_000) }],
+      undefined,
+    )
+    if (out.ok) {
+      const rec = out.data as { choices?: Array<{ message?: { content?: string } }> }
+      const text = String(rec.choices?.[0]?.message?.content ?? '').trim()
+      if (text) return jsonRes({ ok: true, stage, model: out.model, provider: 'groq', text })
+    }
+  }
+
+  return jsonRes({ ok: false, error: 'Research synthesis engine unavailable' }, 502)
+}
+
 Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS })
@@ -758,7 +1227,17 @@ Deno.serve(async (req: Request): Promise<Response> => {
         ...(providers.includes('gemini') ? GEMINI_FAILOVER_MODELS : []),
         ...(providers.includes('groq') ? GROQ_FAILOVER_MODELS : []),
       ],
-      capabilities: ['chat', 'tools', 'vision', 'web_search', 'read_url', 'run_python'],
+      capabilities: [
+        'chat',
+        'tools',
+        'vision',
+        'web_search',
+        'read_url',
+        'run_python',
+        'generate_image',
+        'edit_image',
+        'deep_research',
+      ],
     })
   }
 
@@ -771,6 +1250,25 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (body.action === 'web_search') return handleWebSearch(String(body.query ?? ''), Boolean(body.deep))
   if (body.action === 'read_url') return handleReadUrl(String(body.url ?? ''), String(body.question ?? ''))
   if (body.action === 'run_python') return handleRunPython(String(body.code ?? ''))
+  if (body.action === 'generate_image') {
+    return handleGenerateImage(
+      String(body.prompt ?? ''),
+      String(body.style ?? 'auto'),
+      String(body.aspectRatio ?? '1:1'),
+      body.seed,
+    )
+  }
+  if (body.action === 'edit_image') {
+    return handleEditImage(
+      String(body.imageDataUrl ?? ''),
+      String(body.instruction ?? ''),
+      String(body.aspectRatio ?? '1:1'),
+      body.seed,
+    )
+  }
+  if (body.action === 'deep_research_step') {
+    return handleDeepResearchStep(body)
+  }
 
   if (providers.length === 0) {
     return jsonRes(

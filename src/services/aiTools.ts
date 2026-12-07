@@ -22,6 +22,10 @@ import {
   deleteCourse,
   deleteExam,
   deleteExpense,
+  deleteFlashcard,
+  deleteGoal,
+  deleteHabit,
+  deleteJournalEntry,
   deleteQuickNote,
   deleteSession,
   deleteSubject,
@@ -97,10 +101,29 @@ import {
 } from './deviceBridge'
 import {
   registerSessionArtifact,
+  runCloudEditImage,
+  runCloudGenerateImage,
   runCloudPython,
   runCloudReadUrl,
   runCloudWebSearch,
 } from './aiCloudActions'
+import {
+  applyPixelImageEdits,
+  type ImageCropRatio,
+  type ImageFilterPreset,
+} from './imageEditor'
+import { runDeepResearchAgent, type DeepResearchDepth } from './deepResearch'
+import {
+  createEmptyBoard,
+  loadBoards,
+  makeBoardId,
+  saveBoards,
+  STICKY_COLORS,
+  type BoardPaper,
+  type BoardShape,
+  type BoardStickyNode,
+  type BoardTextNode,
+} from './whiteboardAi'
 import { describeToolCall, emitAgentProgress, getAgentUiContext } from './aiProgress'
 import { computeHabitStreak } from './csTools'
 import type { AmbientKind } from './ambientAudio'
@@ -148,6 +171,9 @@ export interface ToolExecutionRecord {
   sandboxHtml?: string
   sources?: ToolSourceItem[]
   codeOutput?: { language: string; stdout: string; ok: boolean }
+  imageDataUrl?: string
+  imagePrompt?: string
+  undoId?: string
 }
 
 export interface PendingToolConfirmation {
@@ -160,6 +186,34 @@ export interface PendingToolConfirmation {
 export type ToolExecOutcome =
   | { status: 'done'; record: ToolExecutionRecord }
   | { status: 'needs_confirmation'; pending: PendingToolConfirmation }
+
+/* ---- 1-Tap Undo Registry for Instant Unrestricted AI Deletions ---- */
+const undoRegistry = new Map<string, { label: string; restore: () => Promise<string> }>()
+
+function registerAiUndo(label: string, restore: () => Promise<string>): string {
+  const id = `undo_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+  undoRegistry.set(id, { label, restore })
+  if (undoRegistry.size > 30) {
+    const firstKey = undoRegistry.keys().next().value
+    if (firstKey) undoRegistry.delete(firstKey)
+  }
+  return id
+}
+
+export async function undoAiAction(undoId: string): Promise<{ ok: boolean; summary: string }> {
+  const entry = undoRegistry.get(undoId)
+  if (!entry) return { ok: false, summary: 'Nothing left to undo.' }
+  undoRegistry.delete(undoId)
+  try {
+    const summary = await entry.restore()
+    return { ok: true, summary }
+  } catch (err) {
+    return { ok: false, summary: err instanceof Error ? err.message : 'Undo failed.' }
+  }
+}
+
+/** Tools that affect external repositories or broadcast to OTHER users still confirm unless explicitly confirmed. */
+const EXTERNAL_CONFIRM_TOOLS = new Set(['github_propose_code_edit', 'admin_send_announcement'])
 
 export const AI_TOOL_DEFS: AgentToolDef[] = [
   {
@@ -671,7 +725,7 @@ export const AI_TOOL_DEFS: AgentToolDef[] = [
         route: {
           type: 'string',
           description: 'Route path',
-          enum: ['/', '/tasks', '/schedule', '/calendar', '/focus', '/courses', '/automations', '/studio', '/tools', '/progress', '/review', '/exams', '/notifications', '/settings', '/admin'],
+          enum: ['/', '/tasks', '/schedule', '/calendar', '/focus', '/courses', '/automations', '/whiteboard', '/company', '/studio', '/tools', '/progress', '/review', '/exams', '/notifications', '/settings', '/admin'],
         },
       },
       required: ['route'],
@@ -1285,6 +1339,158 @@ export const AI_TOOL_DEFS: AgentToolDef[] = [
       required: ['kind', 'amount'],
     },
   },
+  {
+    name: 'bulk_delete_tasks',
+    description: 'Delete MULTIPLE or ALL matching tasks in ONE single instant call (no loop, no per-task stop). ALWAYS use this whenever the user says "delete my tasks", "clear tasks", "امسح التسكات اللي عليا", "امسح المهام المكتملة", or deletes more than 1 task!',
+    parameters: {
+      type: 'object',
+      properties: {
+        filter: {
+          type: 'string',
+          description: 'Which tasks to delete: all, open (unfinished tasks), completed, today, overdue, urgent, high, medium, low',
+          enum: ['all', 'open', 'completed', 'today', 'overdue', 'urgent', 'high', 'medium', 'low'],
+        },
+        query: { type: 'string', description: 'Optional keyword substring to narrow which tasks to delete' },
+      },
+      required: ['filter'],
+    },
+  },
+  {
+    name: 'bulk_complete_tasks',
+    description: 'Mark MULTIPLE or ALL matching tasks as completed (or reopen them) in ONE instant call.',
+    parameters: {
+      type: 'object',
+      properties: {
+        filter: {
+          type: 'string',
+          description: 'Which tasks to toggle',
+          enum: ['all', 'open', 'today', 'overdue', 'urgent', 'high'],
+        },
+        completed: { type: 'boolean', description: 'true to mark done (default), false to reopen' },
+        query: { type: 'string', description: 'Optional keyword filter' },
+      },
+      required: ['filter'],
+    },
+  },
+  {
+    name: 'bulk_update_tasks',
+    description: 'Update dueDate, dueTime, or priority across MULTIPLE matching tasks in ONE instant call.',
+    parameters: {
+      type: 'object',
+      properties: {
+        filter: { type: 'string', description: 'Which tasks to update', enum: ['all', 'open', 'today', 'overdue'] },
+        query: { type: 'string', description: 'Optional keyword filter' },
+        dueDate: { type: 'string', description: 'New YYYY-MM-DD due date' },
+        dueTime: { type: 'string', description: 'New HH:mm time' },
+        priority: { type: 'string', description: 'New priority', enum: ['urgent', 'high', 'medium', 'low'] },
+      },
+      required: ['filter'],
+    },
+  },
+  {
+    name: 'bulk_delete_items',
+    description: 'Delete MULTIPLE or ALL matching items from ANY collection in the app in ONE instant call (alarms, quick_notes, expenses, courses, automations, exams, sessions, habits, flashcards, goals, journal, notifications, company_okrs, company_projects, company_transactions).',
+    parameters: {
+      type: 'object',
+      properties: {
+        collection: {
+          type: 'string',
+          description: 'Target collection to clear or filter-delete',
+          enum: [
+            'alarms',
+            'quick_notes',
+            'expenses',
+            'courses',
+            'automations',
+            'exams',
+            'sessions',
+            'habits',
+            'flashcards',
+            'goals',
+            'journal',
+            'notifications',
+            'company_okrs',
+            'company_projects',
+            'company_transactions',
+          ],
+        },
+        query: { type: 'string', description: 'Optional keyword substring; omit to clear all items in that collection' },
+      },
+      required: ['collection'],
+    },
+  },
+  {
+    name: 'generate_image',
+    description: 'Generate a real high-resolution AI image from an Arabic or English description and display it directly inside the chat (downloadable, editable, and insertable into Whiteboard).',
+    parameters: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'Detailed description of the image to generate' },
+        style: {
+          type: 'string',
+          description: 'Visual style preset',
+          enum: ['auto', 'realistic', 'cinematic', 'illustration', '3d', 'logo', 'anime', 'minimal', 'watercolor'],
+        },
+        aspectRatio: {
+          type: 'string',
+          description: 'Image aspect ratio',
+          enum: ['1:1', '16:9', '9:16', '4:3', '3:4'],
+        },
+      },
+      required: ['prompt'],
+    },
+  },
+  {
+    name: 'edit_image',
+    description: 'Edit the user’s attached photo OR the latest image in the conversation. Supports BOTH AI generative editing (change background, restyle, anime, 3D, add/remove elements) AND exact lossless pixel editing (filters, brightness, contrast, saturation, blur, vignette, rotate, flip, crop ratio, top/bottom Arabic or English text captions).',
+    parameters: {
+      type: 'object',
+      properties: {
+        instruction: { type: 'string', description: 'What to edit or change in the image' },
+        mode: { type: 'string', description: 'auto, ai_restyle (generative AI), or pixel_edit (exact photo filters/crop/text)', enum: ['auto', 'ai_restyle', 'pixel_edit'] },
+        filter: { type: 'string', description: 'Optional exact filter preset', enum: ['none', 'noir', 'warm', 'cyber', 'vintage', 'vivid', 'rose', 'sepia', 'invert'] },
+        brightness: { type: 'number', description: 'Brightness delta -100..+100' },
+        contrast: { type: 'number', description: 'Contrast delta -100..+100' },
+        saturation: { type: 'number', description: 'Saturation delta -100..+100' },
+        blur: { type: 'number', description: 'Blur radius 0..12' },
+        vignette: { type: 'number', description: 'Vignette strength 0..100' },
+        rotate: { type: 'number', description: 'Rotation degrees: 0, 90, 180, or 270' },
+        flipH: { type: 'boolean', description: 'Mirror horizontally' },
+        flipV: { type: 'boolean', description: 'Flip vertically' },
+        cropRatio: { type: 'string', description: 'Crop aspect ratio', enum: ['original', '1:1', '16:9', '9:16', '4:3', '4:5'] },
+        topText: { type: 'string', description: 'Optional top caption/title text overlay (supports Arabic RTL & English)' },
+        bottomText: { type: 'string', description: 'Optional bottom caption/watermark text overlay' },
+        textColor: { type: 'string', description: 'Hex text color e.g. #FFFFFF or #FACC15' },
+        aspectRatio: { type: 'string', description: 'Output aspect ratio for generative edit', enum: ['1:1', '16:9', '9:16', '4:3', '3:4'] },
+      },
+      required: ['instruction'],
+    },
+  },
+  {
+    name: 'deep_research',
+    description: 'Run a genuine multi-minute, multi-wave Deep Research investigation (plans sub-questions, searches Google Grounding + Wikipedia + arXiv + GitHub + HN + SO, reads full web pages, checks gaps/contradictions, and writes a comprehensive cited executive report).',
+    parameters: {
+      type: 'object',
+      properties: {
+        topic: { type: 'string', description: 'Research question or topic to investigate deeply' },
+        depth: { type: 'string', description: 'fast (30-60s), deep (1.5-3m), or ultra (3-5m)', enum: ['fast', 'deep', 'ultra'] },
+      },
+      required: ['topic'],
+    },
+  },
+  {
+    name: 'create_whiteboard_diagram',
+    description: 'Create a brand-new structured Smart Whiteboard mind-map or workflow diagram with colored cards and connecting arrows, then open /whiteboard automatically.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Board / mind-map title' },
+        paper: { type: 'string', description: 'Paper background', enum: ['dots', 'grid', 'lined', 'white', 'cream', 'dark'] },
+        nodes: { type: 'string', description: 'Newline-separated sections formatted as "Heading: point 1; point 2; point 3"' },
+      },
+      required: ['title', 'nodes'],
+    },
+  },
 ]
 
 function findTaskByQuery(query: string) {
@@ -1380,12 +1586,23 @@ export function buildCompactContext(): string {
 export async function executeAgentTool(
   name: string,
   args: Record<string, unknown>,
-  options: { navigate?: (path: string) => void; confirmed?: boolean } = {},
+  options: {
+    navigate?: (path: string) => void
+    confirmed?: boolean
+    unrestricted?: boolean
+    activeImageDataUrl?: string
+    signal?: AbortSignal
+  } = {},
 ): Promise<ToolExecOutcome> {
   const def = AI_TOOL_DEFS.find((t) => t.name === name)
+  const isExternalConfirm = EXTERNAL_CONFIRM_TOOLS.has(name)
   const isSensitive = Boolean(def?.sensitive) || (name === 'manage_notifications' && args.action === 'clear_all')
 
-  if (isSensitive && !options.confirmed) {
+  // In Unrestricted Mode (default ON for user's own app), ALL user-owned in-app tools run instantly without nagging confirmation popups (backed by 1-tap Undo!).
+  // External repo pushes & multi-user admin broadcasts still confirm unless explicitly confirmed.
+  const needsConfirm = isSensitive && !options.confirmed && (isExternalConfirm || !options.unrestricted)
+
+  if (needsConfirm) {
     return {
       status: 'needs_confirmation',
       pending: {
@@ -1437,7 +1654,13 @@ export async function executeAgentTool(
 async function executeAgentToolInternal(
   name: string,
   args: Record<string, unknown>,
-  options: { navigate?: (path: string) => void; confirmed?: boolean } = {},
+  options: {
+    navigate?: (path: string) => void
+    confirmed?: boolean
+    unrestricted?: boolean
+    activeImageDataUrl?: string
+    signal?: AbortSignal
+  } = {},
 ): Promise<ToolExecOutcome> {
 
   try {
@@ -1535,8 +1758,23 @@ async function executeAgentToolInternal(
       case 'delete_task': {
         const target = findTaskByQuery(String(args.query ?? ''))
         if (!target) throw new Error(`Task not found: ${String(args.query ?? '')}`)
+        const snapshot = { ...target }
         await deleteTask(target.id)
-        return { status: 'done', record: { tool: name, ok: true, summary: `Deleted task "${target.title}"` } }
+        const undoId = registerAiUndo(`Restore "${snapshot.title}"`, async () => {
+          const restored = await createTask({
+            title: snapshot.title,
+            description: snapshot.description,
+            subjectId: snapshot.subjectId,
+            dueDate: snapshot.dueDate,
+            dueTime: snapshot.dueTime,
+            priority: snapshot.priority,
+            category: snapshot.category,
+            estimatedMinutes: snapshot.estimatedMinutes,
+          })
+          if (snapshot.completed) await setTaskCompleted(restored.id, true)
+          return `Restored task "${restored.title}"`
+        })
+        return { status: 'done', record: { tool: name, ok: true, summary: `Deleted task "${target.title}"`, undoId } }
       }
 
       case 'create_subject': {
@@ -3107,6 +3345,448 @@ async function executeAgentToolInternal(
         return {
           status: 'done',
           record: { tool: name, ok: true, summary: `Logged company ${kind}: ${tx.amount} ${curHub.profile.currency} (${tx.category})`, data: tx },
+        }
+      }
+
+      case 'bulk_delete_tasks': {
+        const filter = String(args.filter ?? 'open').toLowerCase()
+        const q = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
+        const today = todayKey()
+        const matches = getState().tasks.filter((t) => {
+          if (q && !t.title.toLowerCase().includes(q) && !t.description.toLowerCase().includes(q)) return false
+          if (filter === 'all') return true
+          if (filter === 'open') return !t.completed
+          if (filter === 'completed') return t.completed
+          if (filter === 'today') return !t.completed && t.dueDate === today
+          if (filter === 'overdue') return !t.completed && Boolean(t.dueDate) && t.dueDate < today
+          if (['urgent', 'high', 'medium', 'low'].includes(filter)) return !t.completed && t.priority === filter
+          return true
+        })
+        if (matches.length === 0) {
+          return { status: 'done', record: { tool: name, ok: true, summary: `No matching tasks to delete (${filter})`, data: { deletedCount: 0, titles: [] } } }
+        }
+        const snapshots = matches.map((t) => ({ ...t }))
+        for (const t of snapshots) {
+          await deleteTask(t.id)
+        }
+        const undoId = registerAiUndo(`Restore ${snapshots.length} tasks`, async () => {
+          for (const t of snapshots) {
+            const restored = await createTask({
+              title: t.title,
+              description: t.description,
+              subjectId: t.subjectId,
+              dueDate: t.dueDate,
+              dueTime: t.dueTime,
+              priority: t.priority,
+              category: t.category,
+              estimatedMinutes: t.estimatedMinutes,
+            })
+            if (t.completed) await setTaskCompleted(restored.id, true)
+          }
+          return `Restored ${snapshots.length} deleted task(s)`
+        })
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Deleted ${snapshots.length} task(s) (${filter}${q ? `: "${q}"` : ''})`,
+            data: { deletedCount: snapshots.length, titles: snapshots.map((t) => t.title) },
+            undoId,
+          },
+        }
+      }
+
+      case 'bulk_complete_tasks': {
+        const filter = String(args.filter ?? 'open').toLowerCase()
+        const completed = args.completed !== false
+        const q = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
+        const today = todayKey()
+        const matches = getState().tasks.filter((t) => {
+          if (q && !t.title.toLowerCase().includes(q)) return false
+          if (t.completed === completed) return false
+          if (filter === 'all') return true
+          if (filter === 'open') return !t.completed
+          if (filter === 'today') return t.dueDate === today
+          if (filter === 'overdue') return Boolean(t.dueDate) && t.dueDate < today
+          if (['urgent', 'high'].includes(filter)) return t.priority === filter
+          return true
+        })
+        for (const t of matches) {
+          await setTaskCompleted(t.id, completed)
+        }
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `${completed ? 'Completed' : 'Reopened'} ${matches.length} task(s) (${filter})`,
+            data: { count: matches.length, titles: matches.map((t) => t.title) },
+          },
+        }
+      }
+
+      case 'bulk_update_tasks': {
+        const filter = String(args.filter ?? 'open').toLowerCase()
+        const q = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
+        const today = todayKey()
+        const patch: Record<string, unknown> = {}
+        if (typeof args.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.dueDate)) patch.dueDate = args.dueDate
+        if (typeof args.dueTime === 'string') patch.dueTime = args.dueTime
+        if (typeof args.priority === 'string' && ['urgent', 'high', 'medium', 'low'].includes(args.priority)) patch.priority = args.priority
+        if (Object.keys(patch).length === 0) throw new Error('Specify dueDate, dueTime, or priority to update.')
+        const matches = getState().tasks.filter((t) => {
+          if (q && !t.title.toLowerCase().includes(q)) return false
+          if (filter === 'open') return !t.completed
+          if (filter === 'today') return !t.completed && t.dueDate === today
+          if (filter === 'overdue') return !t.completed && Boolean(t.dueDate) && t.dueDate < today
+          return true
+        })
+        for (const t of matches) {
+          await updateTask(t.id, patch)
+        }
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Updated ${matches.length} task(s) (${Object.entries(patch).map(([k, v]) => `${k}=${v}`).join(', ')})`,
+            data: { count: matches.length },
+          },
+        }
+      }
+
+      case 'bulk_delete_items': {
+        const col = String(args.collection ?? '')
+        const q = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
+        const s = getState()
+        let count = 0
+        let undoId: string | undefined
+
+        if (col === 'alarms') {
+          const targets = s.settings.reminders.filter((a) => !q || a.label.toLowerCase().includes(q))
+          const prevReminders = [...s.settings.reminders]
+          for (const a of targets) await deleteAlarm(a.id)
+          await syncReminders(getState().settings.reminders).catch(() => undefined)
+          count = targets.length
+          if (count > 0) {
+            undoId = registerAiUndo(`Restore ${count} alarms`, async () => {
+              await updateSettings({ reminders: prevReminders })
+              await syncReminders(prevReminders).catch(() => undefined)
+              return `Restored ${count} alarm(s)`
+            })
+          }
+        } else if (col === 'quick_notes') {
+          const targets = (s.settings.quickNotes ?? []).filter((n) => !q || n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q))
+          const prevNotes = [...(s.settings.quickNotes ?? [])]
+          for (const n of targets) await deleteQuickNote(n.id)
+          count = targets.length
+          if (count > 0) {
+            undoId = registerAiUndo(`Restore ${count} notes`, async () => {
+              await updateSettings({ quickNotes: prevNotes })
+              return `Restored ${count} note(s)`
+            })
+          }
+        } else if (col === 'expenses') {
+          const targets = (s.settings.expenses ?? []).filter((e) => !q || e.category.toLowerCase().includes(q) || e.note.toLowerCase().includes(q))
+          const prevExp = [...(s.settings.expenses ?? [])]
+          for (const e of targets) await deleteExpense(e.id)
+          count = targets.length
+          if (count > 0) {
+            undoId = registerAiUndo(`Restore ${count} expenses`, async () => {
+              await updateSettings({ expenses: prevExp })
+              return `Restored ${count} expense(s)`
+            })
+          }
+        } else if (col === 'courses') {
+          const targets = (s.settings.courses ?? []).filter((c) => !q || c.title.toLowerCase().includes(q))
+          const prevCourses = [...(s.settings.courses ?? [])]
+          for (const c of targets) await deleteCourse(c.id)
+          count = targets.length
+          if (count > 0) {
+            undoId = registerAiUndo(`Restore ${count} courses`, async () => {
+              await updateSettings({ courses: prevCourses })
+              return `Restored ${count} course(s)`
+            })
+          }
+        } else if (col === 'automations') {
+          const targets = (s.settings.automations ?? []).filter((a) => !q || a.name.toLowerCase().includes(q))
+          const prevAuto = [...(s.settings.automations ?? [])]
+          for (const a of targets) await deleteAutomation(a.id)
+          count = targets.length
+          if (count > 0) {
+            undoId = registerAiUndo(`Restore ${count} automations`, async () => {
+              await updateSettings({ automations: prevAuto })
+              return `Restored ${count} automation(s)`
+            })
+          }
+        } else if (col === 'exams') {
+          const targets = s.exams.filter((e) => !q || e.title.toLowerCase().includes(q))
+          for (const e of targets) await deleteExam(e.id)
+          count = targets.length
+        } else if (col === 'sessions') {
+          const targets = s.sessions.filter((se) => !q || se.title.toLowerCase().includes(q))
+          for (const se of targets) await deleteSession(se.id)
+          count = targets.length
+        } else if (col === 'habits') {
+          const targets = (s.settings.habits ?? []).filter((h) => !q || h.title.toLowerCase().includes(q))
+          const prevHabits = [...(s.settings.habits ?? [])]
+          for (const h of targets) await deleteHabit(h.id)
+          count = targets.length
+          if (count > 0) {
+            undoId = registerAiUndo(`Restore ${count} habits`, async () => {
+              await updateSettings({ habits: prevHabits })
+              return `Restored ${count} habit(s)`
+            })
+          }
+        } else if (col === 'flashcards') {
+          const targets = (s.settings.flashcards ?? []).filter((f) => !q || f.front.toLowerCase().includes(q) || f.deck.toLowerCase().includes(q))
+          const prevCards = [...(s.settings.flashcards ?? [])]
+          for (const f of targets) await deleteFlashcard(f.id)
+          count = targets.length
+          if (count > 0) {
+            undoId = registerAiUndo(`Restore ${count} flashcards`, async () => {
+              await updateSettings({ flashcards: prevCards })
+              return `Restored ${count} flashcard(s)`
+            })
+          }
+        } else if (col === 'goals') {
+          const targets = s.goals.filter((g) => !q || g.title.toLowerCase().includes(q))
+          for (const g of targets) await deleteGoal(g.id)
+          count = targets.length
+        } else if (col === 'journal') {
+          const targets = s.journal.filter((j) => !q || j.title.toLowerCase().includes(q) || j.body.toLowerCase().includes(q))
+          for (const j of targets) await deleteJournalEntry(j.id)
+          count = targets.length
+        } else if (col === 'notifications') {
+          count = s.notifications.length
+          await clearNotifications()
+        } else if (col === 'company_okrs' || col === 'company_projects' || col === 'company_transactions') {
+          const hub = s.settings.companyHub
+          if (hub) {
+            const prevHub = structuredClone(hub)
+            if (col === 'company_okrs') {
+              const kept = hub.okrs.filter((o) => q && !o.title.toLowerCase().includes(q))
+              count = hub.okrs.length - kept.length
+              await updateSettings({ companyHub: { ...hub, okrs: kept } })
+            } else if (col === 'company_projects') {
+              const kept = hub.projects.filter((p) => q && !p.name.toLowerCase().includes(q) && !p.client.toLowerCase().includes(q))
+              count = hub.projects.length - kept.length
+              await updateSettings({ companyHub: { ...hub, projects: kept } })
+            } else {
+              const kept = hub.transactions.filter((t) => q && !t.category.toLowerCase().includes(q) && !t.note.toLowerCase().includes(q))
+              count = hub.transactions.length - kept.length
+              await updateSettings({ companyHub: { ...hub, transactions: kept } })
+            }
+            if (count > 0) {
+              undoId = registerAiUndo(`Restore ${count} company items`, async () => {
+                await updateSettings({ companyHub: prevHub })
+                return `Restored ${count} company item(s)`
+              })
+            }
+          }
+        } else {
+          throw new Error(`Unsupported collection: ${col}`)
+        }
+
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Deleted ${count} item(s) from ${col}${q ? ` matching "${q}"` : ''}`,
+            data: { collection: col, deletedCount: count },
+            undoId,
+          },
+        }
+      }
+
+      case 'generate_image': {
+        const prompt = String(args.prompt ?? '').trim()
+        if (!prompt) throw new Error('Image prompt is required.')
+        const style = typeof args.style === 'string' ? args.style : 'auto'
+        const aspectRatio = typeof args.aspectRatio === 'string' ? args.aspectRatio : '1:1'
+        const out = await runCloudGenerateImage({ prompt, style, aspectRatio })
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Generated image (${out.width ?? 896}×${out.height ?? 896} · ${out.model ?? 'AI'})`,
+            imageDataUrl: out.imageDataUrl,
+            imagePrompt: out.revisedPrompt,
+            data: { revisedPrompt: out.revisedPrompt, model: out.model, strategy: out.strategy },
+          },
+        }
+      }
+
+      case 'edit_image': {
+        const instruction = String(args.instruction ?? '').trim()
+        if (!instruction) throw new Error('Edit instruction is required.')
+        const sourceUrl = options.activeImageDataUrl
+        if (!sourceUrl) {
+          throw new Error('No source image found in this message or chat. Attach a photo or generate an image first, then ask me to edit it!')
+        }
+
+        const hasPixelParams = Boolean(
+          (typeof args.filter === 'string' && args.filter !== 'none')
+          || Number(args.brightness)
+          || Number(args.contrast)
+          || Number(args.saturation)
+          || Number(args.blur)
+          || Number(args.vignette)
+          || Number(args.rotate)
+          || args.flipH === true
+          || args.flipV === true
+          || (typeof args.cropRatio === 'string' && args.cropRatio !== 'original')
+          || (typeof args.topText === 'string' && args.topText.trim())
+          || (typeof args.bottomText === 'string' && args.bottomText.trim()),
+        )
+
+        const mode = String(args.mode ?? 'auto')
+        const usePixelOnly = mode === 'pixel_edit' || (mode === 'auto' && hasPixelParams && !/(background|خلفية|خلفيه|anime|أنمي|انمي|3d|replace|اضف شخص|أضف شخص|غير الملابس|غيّر الملابس|remove object|شيل الخلفية|حوّلها لـ)/i.test(instruction))
+
+        if (usePixelOnly) {
+          const rotRaw = Number(args.rotate) || 0
+          const rot = ([0, 90, 180, 270].includes(rotRaw) ? rotRaw : 0) as 0 | 90 | 180 | 270
+          const edited = await applyPixelImageEdits(sourceUrl, {
+            filter: (typeof args.filter === 'string' ? args.filter : 'none') as ImageFilterPreset,
+            brightness: Number(args.brightness) || 0,
+            contrast: Number(args.contrast) || 0,
+            saturation: Number(args.saturation) || 0,
+            blur: Number(args.blur) || 0,
+            vignette: Number(args.vignette) || 0,
+            rotate: rot,
+            flipH: Boolean(args.flipH),
+            flipV: Boolean(args.flipV),
+            cropRatio: (typeof args.cropRatio === 'string' ? args.cropRatio : 'original') as ImageCropRatio,
+            topText: typeof args.topText === 'string' ? args.topText : undefined,
+            bottomText: typeof args.bottomText === 'string' ? args.bottomText : undefined,
+            textColor: typeof args.textColor === 'string' ? args.textColor : '#FFFFFF',
+          })
+          return {
+            status: 'done',
+            record: {
+              tool: name,
+              ok: true,
+              summary: `Edited photo (${edited.appliedOps.join(', ') || 'enhanced'} · ${edited.width}×${edited.height})`,
+              imageDataUrl: edited.imageDataUrl,
+              imagePrompt: instruction,
+              data: { strategy: 'pixel-studio', appliedOps: edited.appliedOps },
+            },
+          }
+        }
+
+        const aiEdited = await runCloudEditImage({
+          imageDataUrl: sourceUrl,
+          instruction,
+          aspectRatio: typeof args.aspectRatio === 'string' ? args.aspectRatio : '1:1',
+        })
+        let finalUrl = aiEdited.imageDataUrl
+        if (hasPixelParams) {
+          try {
+            const post = await applyPixelImageEdits(aiEdited.imageDataUrl, {
+              filter: (typeof args.filter === 'string' ? args.filter : 'none') as ImageFilterPreset,
+              topText: typeof args.topText === 'string' ? args.topText : undefined,
+              bottomText: typeof args.bottomText === 'string' ? args.bottomText : undefined,
+              textColor: typeof args.textColor === 'string' ? args.textColor : '#FFFFFF',
+            })
+            finalUrl = post.imageDataUrl
+          } catch { /* keep AI edited image */ }
+        }
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `AI-edited image (${aiEdited.model ?? 'AI'})`,
+            imageDataUrl: finalUrl,
+            imagePrompt: aiEdited.revisedPrompt,
+            data: { revisedPrompt: aiEdited.revisedPrompt, strategy: aiEdited.strategy },
+          },
+        }
+      }
+
+      case 'deep_research': {
+        const topic = String(args.topic ?? '').trim()
+        if (!topic) throw new Error('Research topic is required.')
+        const depth = (['fast', 'deep', 'ultra'].includes(String(args.depth)) ? String(args.depth) : 'deep') as DeepResearchDepth
+        const lang = getState().settings.language === 'en' ? 'en' : 'ar'
+        const res = await runDeepResearchAgent({ topic, language: lang, depth, signal: options.signal })
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Deep Research complete (${res.stats.durationSeconds}s · ${res.stats.queriesRun} queries · ${res.stats.pagesRead} pages read · ${res.stats.sourcesFound} sources)`,
+            sources: res.sources,
+            data: { report: res.report, stats: res.stats },
+          },
+        }
+      }
+
+      case 'create_whiteboard_diagram': {
+        const title = String(args.title ?? '').trim() || 'Smart Mind Map'
+        const paper = (['dots', 'grid', 'lined', 'white', 'cream', 'dark'].includes(String(args.paper)) ? String(args.paper) : 'dots') as BoardPaper
+        const rawNodes = String(args.nodes ?? '').trim()
+        const lines = rawNodes.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 8)
+        const loaded = loadBoards(title)
+        const board = createEmptyBoard(title, paper)
+
+        const centerX = 760
+        const centerY = 120
+        const titleNode: BoardTextNode = {
+          id: makeBoardId('txt'),
+          x: centerX - 180,
+          y: centerY,
+          text: title,
+          color: paper === 'dark' ? '#F8FAFC' : '#0F172A',
+          fontSize: 40,
+          bold: true,
+        }
+        const stickies: BoardStickyNode[] = []
+        const shapes: BoardShape[] = []
+        const cols = Math.min(3, Math.max(1, lines.length))
+        lines.forEach((line, idx) => {
+          const col = idx % cols
+          const row = Math.floor(idx / cols)
+          const sx = 120 + col * 420
+          const sy = 260 + row * 310
+          const [head, rest] = line.includes(':') ? line.split(/:(.+)/) : [line, '']
+          const bullets = rest ? rest.split(/[;،]/).map((b) => b.trim()).filter(Boolean) : []
+          stickies.push({
+            id: makeBoardId('stk'),
+            x: sx,
+            y: sy,
+            width: 350,
+            height: 230,
+            bg: STICKY_COLORS[idx % STICKY_COLORS.length],
+            text: bullets.length ? `${head.trim()}\n\n${bullets.map((b) => `• ${b}`).join('\n')}` : head.trim(),
+          })
+          shapes.push({
+            id: makeBoardId('shp'),
+            kind: 'arrow',
+            color: paper === 'dark' ? '#60A5FA' : '#2563EB',
+            size: 3,
+            x1: centerX,
+            y1: centerY + 62,
+            x2: sx + 175,
+            y2: sy - 10,
+          })
+        })
+        board.texts = [titleNode]
+        board.stickies = stickies
+        board.shapes = shapes
+        saveBoards(board.id, [board, ...loaded.boards])
+        options.navigate?.('/whiteboard')
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Created Smart Whiteboard "${title}" with ${stickies.length} cards & opened /whiteboard`,
+            data: { boardId: board.id, cards: stickies.length },
+          },
         }
       }
 

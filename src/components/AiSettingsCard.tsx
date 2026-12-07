@@ -31,6 +31,8 @@ export function AiSettingsCard({ compact = false, onSaved }: { compact?: boolean
   const [customBaseUrl, setCustomBaseUrl] = useState(config.customBaseUrl)
   const [persona, setPersona] = useState<AiPersona>(config.persona)
   const [voiceReply, setVoiceReply] = useState(config.voiceReply)
+  const [unrestrictedMode, setUnrestrictedMode] = useState(config.unrestrictedMode)
+  const [deepResearchDepth, setDeepResearchDepth] = useState(config.deepResearchDepth)
   const [saved, setSaved] = useState(false)
   const [webLlmProg, setWebLlmProg] = useState(getWebLlmProgress)
   const [wllamaProg, setWllamaProg] = useState(getWllamaProgress)
@@ -47,6 +49,8 @@ export function AiSettingsCard({ compact = false, onSaved }: { compact?: boolean
     setCustomBaseUrl(next.customBaseUrl)
     setPersona(next.persona)
     setVoiceReply(next.voiceReply)
+    setUnrestrictedMode(next.unrestrictedMode)
+    setDeepResearchDepth(next.deepResearchDepth)
   }), [])
 
   useEffect(() => subscribeWebLlmProgress(() => setWebLlmProg(getWebLlmProgress())), [])
@@ -64,7 +68,7 @@ export function AiSettingsCard({ compact = false, onSaved }: { compact?: boolean
   }
 
   const save = () => {
-    saveAiConfig({ provider, apiKey, model, customBaseUrl, persona, voiceReply })
+    saveAiConfig({ provider, apiKey, model, customBaseUrl, persona, voiceReply, unrestrictedMode, deepResearchDepth })
     setSaved(true)
     window.setTimeout(() => setSaved(false), 1800)
     onSaved?.()
@@ -300,6 +304,35 @@ export function AiSettingsCard({ compact = false, onSaved }: { compact?: boolean
             <a className="ai-code-btn" href="https://github.com/settings/tokens" target="_blank" rel="noreferrer">🐙 GitHub Models (Free)</a>
           </div>
         </div>
+
+        <div className="form-grid__full">
+          <Toggle
+            label={en ? 'Unrestricted Full-App Control (Zero Confirmations)' : 'تحكم كامل بدون قيود داخل تطبيقي (بدون تأكيدات متكررة)'}
+            description={en
+              ? 'Execute bulk deletes, edits, and app changes instantly with 1-tap Undo instead of stopping for confirmation prompts'
+              : 'تنفيذ مسح وتعديل المهام والمنبهات والبيانات دفعة واحدة فوراً مع زر تراجع بضغطة بدون توقف أو رسائل تأكيد طويلة'}
+            checked={unrestrictedMode}
+            onChange={(val) => {
+              setUnrestrictedMode(val)
+              saveAiConfig({ unrestrictedMode: val })
+            }}
+          />
+        </div>
+
+        <Field label={en ? 'Deep Research Default Depth' : 'عمق البحث العميق الافتراضي (Deep Research)'} className="form-grid__full">
+          <Select
+            value={deepResearchDepth}
+            onChange={(e) => {
+              const v = e.target.value as 'fast' | 'deep' | 'ultra'
+              setDeepResearchDepth(v)
+              saveAiConfig({ deepResearchDepth: v })
+            }}
+          >
+            <option value="fast">{en ? 'Fast Deep (30–60s · 2 waves · 6–10 sources)' : 'عميق سريع (30–60 ثانية · موجتين · 6–10 مصادر)'}</option>
+            <option value="deep">{en ? 'Deep Research (1.5–3 min · 3 waves · 12–18 sources)' : 'بحث عميق قياسي (1.5–3 دقائق · 3 موجات · 12–18 مصدر)'}</option>
+            <option value="ultra">{en ? 'Ultra Exhaustive (3–5 min · 4 waves · 20+ sources)' : 'بحث شامل فائق (3–5 دقائق · 4 موجات · 20+ مصدر)'}</option>
+          </Select>
+        </Field>
 
         <div className="form-grid__full">
           <Toggle

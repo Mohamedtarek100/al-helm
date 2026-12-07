@@ -46,6 +46,27 @@ export interface RunPythonResponse {
   error?: string
 }
 
+export interface GeneratedImageResponse {
+  ok: boolean
+  imageDataUrl: string
+  revisedPrompt: string
+  visionAnalysis?: string
+  model?: string
+  width?: number
+  height?: number
+  strategy?: string
+  error?: string
+}
+
+export interface DeepResearchStepResponse {
+  ok: boolean
+  stage: 'plan' | 'search_ground' | 'gap_check' | 'synthesize'
+  model?: string
+  provider?: string
+  text: string
+  error?: string
+}
+
 export interface LibrarySourceEntry {
   url: string
   title: string
@@ -191,5 +212,102 @@ export async function runCloudPython(code: string): Promise<RunPythonResponse> {
     executedCode: json.executedCode || code,
     stdout: json.stdout ?? '',
     error: json.error,
+  }
+}
+
+export async function runCloudGenerateImage(options: {
+  prompt: string
+  style?: string
+  aspectRatio?: string
+  seed?: number
+}): Promise<GeneratedImageResponse> {
+  const res = await fetch(CLOUD_AI_ENDPOINT, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      action: 'generate_image',
+      prompt: options.prompt,
+      style: options.style ?? 'auto',
+      aspectRatio: options.aspectRatio ?? '1:1',
+      ...(options.seed ? { seed: options.seed } : {}),
+    }),
+  })
+  const json = await res.json().catch(() => ({})) as Partial<GeneratedImageResponse>
+  if (!res.ok || !json.ok || !json.imageDataUrl) {
+    throw new Error(json.error || `Image generation failed (${res.status})`)
+  }
+  return {
+    ok: true,
+    imageDataUrl: json.imageDataUrl,
+    revisedPrompt: json.revisedPrompt || options.prompt,
+    model: json.model,
+    width: json.width,
+    height: json.height,
+    strategy: json.strategy,
+  }
+}
+
+export async function runCloudEditImage(options: {
+  imageDataUrl: string
+  instruction: string
+  aspectRatio?: string
+  seed?: number
+}): Promise<GeneratedImageResponse> {
+  const res = await fetch(CLOUD_AI_ENDPOINT, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      action: 'edit_image',
+      imageDataUrl: options.imageDataUrl,
+      instruction: options.instruction,
+      aspectRatio: options.aspectRatio ?? '1:1',
+      ...(options.seed ? { seed: options.seed } : {}),
+    }),
+  })
+  const json = await res.json().catch(() => ({})) as Partial<GeneratedImageResponse>
+  if (!res.ok || !json.ok || !json.imageDataUrl) {
+    throw new Error(json.error || `Image edit failed (${res.status})`)
+  }
+  return {
+    ok: true,
+    imageDataUrl: json.imageDataUrl,
+    revisedPrompt: json.revisedPrompt || options.instruction,
+    visionAnalysis: json.visionAnalysis,
+    model: json.model,
+    width: json.width,
+    height: json.height,
+    strategy: json.strategy,
+  }
+}
+
+export async function runCloudDeepResearchStep(options: {
+  stage: 'plan' | 'search_ground' | 'gap_check' | 'synthesize'
+  topic: string
+  language: 'ar' | 'en'
+  depth?: 'fast' | 'deep' | 'ultra'
+  context?: string
+}): Promise<DeepResearchStepResponse> {
+  const res = await fetch(CLOUD_AI_ENDPOINT, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      action: 'deep_research_step',
+      stage: options.stage,
+      topic: options.topic,
+      language: options.language,
+      depth: options.depth ?? 'deep',
+      ...(options.context ? { context: options.context } : {}),
+    }),
+  })
+  const json = await res.json().catch(() => ({})) as Partial<DeepResearchStepResponse>
+  if (!res.ok || !json.ok || !json.text) {
+    throw new Error(json.error || `Deep research step failed (${res.status})`)
+  }
+  return {
+    ok: true,
+    stage: options.stage,
+    model: json.model,
+    provider: json.provider,
+    text: json.text,
   }
 }

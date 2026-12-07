@@ -5,6 +5,17 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
+## 2.4.0 — versionCode 29
+
+### Unrestricted Full-App AI Control (102 Tools + Bulk CRUD & 1-Tap Undo), Multi-Minute Deep Research Agent, AI Image Generation & Editing Studio, and Infinite Mobile-First Smart Whiteboard
+- **Unrestricted Full-App Autonomy & Instant Bulk Operations (`aiTools.ts`, `aiAgent.ts`, `aiConfig.ts`, `AiAgentDrawer.tsx`):** Fixed the task-deletion loop where AI deleted 1 task and paused for a long confirmation dialog. Added **`unrestrictedMode` (ON by default)** with a 1-tap header toggle, **1-tap Undo** on deletions (`undoAiAction`), **18-step autonomous execution**, and atomic bulk tools (`bulk_delete_tasks`, `bulk_complete_tasks`, `bulk_update_tasks`, `bulk_delete_items` across all 15 collections!).
+- **Real AI Image Generation & Dual-Engine Image Editing (`supabase/functions/ai-chat`, `imageEditor.ts`, `ImageEditModal.tsx`, `AiAgentDrawer.tsx`):** AI can now generate high-resolution images inline in chat (`generate_image` via Gemini Nano Banana / Gemini-enhanced Pollinations Flux), edit attached or previously generated images via **AI generative restyling** (`edit_image`) OR **lossless client-side pixel editing** (9 filters, brightness/contrast/saturation/blur/vignette, rotate/flip, crop ratios, Arabic RTL & English text overlays), view in Lightbox, download PNG, or send straight onto the Smart Whiteboard.
+- **True Multi-Minute Deep Research Engine (`deepResearch.ts`, `supabase/functions/ai-chat`):** Added dedicated **Deep Research** mode (`Fast 1m` / `Deep 2–3m` / `Ultra 4m+`) with Google Search Grounding + Wikipedia + arXiv + GitHub + Stack Overflow + Hacker News + DuckDuckGo, multi-wave full-page reading, gap/contradiction verification, live elapsed timer (`mm:ss`), live source pills, **Stop & Write Report Now**, and executive cited reports with tables & charts.
+- **Upgraded AI Studio Professionalism & Response Craft (`aiAgent.ts`, `AiAgentDrawer.tsx`, `AiChatMarkdown.tsx`):** Executive bilingual prompting, context-aware 1-tap Follow-Up suggestion chips, inline Markdown image rendering, Send-to-Whiteboard action, and refined composer mode bar (`Deep Research` · `Images` · `Search`).
+- **Mobile-First Infinite Smart Whiteboard Overhaul (`SmartWhiteboard.tsx`, `whiteboardAi.ts`, `workspace-cs.css`):** Eliminated the cramped landscape `3:2` box and multi-row mobile headers. Rebuilt on a **true infinite world-space high-DPI canvas** filling 100% of the mobile viewport, with **native 2-finger pinch-to-zoom (20%–400%) & pan**, **true `createPortal` edge-to-edge Fullscreen**, draggable/resizable **Image Nodes**, **auto-cropped high-contrast Gemini 4 Vision snapshots**, and **6 High-IQ AI Brain modes** (Vision OCR & Organize, Auto Mind Map & Arrows, Solve Math/Code Step-by-Step, Brainstorm Expand, Extract Tasks/Company OKRs, and Generate AI Visual on Board).
+
+---
+
 ## 2.3.1 — versionCode 28
 
 ### Biometric App Lock Exit & Re-Prompt Fix

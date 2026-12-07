@@ -45,6 +45,9 @@ export interface AiConfig {
   customBaseUrl: string
   persona: AiPersona
   voiceReply: boolean
+  /** Unrestricted full-app agency: execute user-owned app modifications & bulk deletes immediately without confirmation popups (with 1-tap Undo!). */
+  unrestrictedMode: boolean
+  deepResearchDepth: 'fast' | 'deep' | 'ultra'
 }
 
 const STORAGE_KEY = 'alhelm.device.aiConfig.v1'
@@ -171,6 +174,8 @@ export function loadAiConfig(): AiConfig {
     customBaseUrl: PROVIDER_BASE_URLS[fallbackProvider] ?? 'https://api.openai.com/v1',
     persona: 'copilot',
     voiceReply: false,
+    unrestrictedMode: true,
+    deepResearchDepth: 'deep',
   }
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
@@ -191,6 +196,7 @@ export function loadAiConfig(): AiConfig {
     const persona: AiPersona = parsed.persona && VALID_PERSONAS.has(parsed.persona)
       ? parsed.persona
       : 'copilot'
+    const validDepths = new Set(['fast', 'deep', 'ultra'])
     return {
       provider,
       apiKey,
@@ -200,6 +206,10 @@ export function loadAiConfig(): AiConfig {
         : (PROVIDER_BASE_URLS[provider] ?? 'https://api.openai.com/v1'),
       persona,
       voiceReply: parsed.voiceReply === true,
+      unrestrictedMode: parsed.unrestrictedMode !== false,
+      deepResearchDepth: parsed.deepResearchDepth && validDepths.has(parsed.deepResearchDepth)
+        ? parsed.deepResearchDepth
+        : 'deep',
     }
   } catch {
     return fallback
@@ -226,6 +236,8 @@ export function saveAiConfig(next: Partial<AiConfig>): AiConfig {
     customBaseUrl,
     persona: next.persona ?? current.persona,
     voiceReply: next.voiceReply !== undefined ? Boolean(next.voiceReply) : current.voiceReply,
+    unrestrictedMode: next.unrestrictedMode !== undefined ? Boolean(next.unrestrictedMode) : current.unrestrictedMode,
+    deepResearchDepth: next.deepResearchDepth ?? current.deepResearchDepth,
   }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(merged))
