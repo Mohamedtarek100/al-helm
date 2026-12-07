@@ -4270,12 +4270,35 @@
     border-inline: 0;
   }
   .swb-select {
-    max-width: 118px;
+    max-width: 102px;
+    padding: 0 6px;
+    font-size: 11.5px;
+  }
+  .swb-smart-pill {
+    padding: 0 9px;
+    font-size: 11.5px;
   }
   .swb-dock {
     bottom: 8px;
     padding: 5px 8px;
     max-width: calc(100% - 12px);
+  }
+}
+
+@media (max-width: 540px) {
+  .swb-zoom-pill {
+    display: none;
+  }
+  .swb-topbar {
+    padding: 5px 6px;
+    gap: 4px;
+  }
+  .swb-topbar__left,
+  .swb-topbar__right {
+    gap: 3px;
+  }
+  .swb-select {
+    max-width: 88px;
   }
 }
 
