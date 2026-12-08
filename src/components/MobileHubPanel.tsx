@@ -39,6 +39,7 @@ import {
   type DeviceStatusSnapshot,
 } from '../services/deviceBridge'
 import { requestContactsAndPhonePermissions } from '../services/permissions'
+import { ConnectedAppsModal } from './ConnectedAppsModal'
 
 export function MobileHubPanel() {
   const { language } = useI18n()
@@ -55,6 +56,7 @@ export function MobileHubPanel() {
   const [emailSubj, setEmailSubj] = useState('')
   const [mapsQuery, setMapsQuery] = useState('')
   const [alarmTime, setAlarmTime] = useState('07:30')
+  const [connectedOpen, setConnectedOpen] = useState(false)
 
   const refresh = useCallback(async () => {
     const snap = await getDeviceStatusSnapshot()
@@ -232,6 +234,9 @@ export function MobileHubPanel() {
           <Button size="sm" variant="secondary" onClick={() => { void openDeviceSettingsScreen('storage').then((r) => { if (!r.native) notify(en ? 'Opens Android Storage Cleaner on APK.' : 'يفتح مدير التخزين مباشرة على تطبيق الأندرويد APK.', 'info') }) }}>
             {en ? 'System Storage' : 'مدير التخزين'}
           </Button>
+          <Button size="sm" variant="primary" leadingIcon={<MailIcon size={14} />} onClick={() => setConnectedOpen(true)}>
+            {en ? 'Connect Gmail · Outlook · WhatsApp · FB' : 'ربط Gmail · Outlook · WhatsApp · FB'}
+          </Button>
           <Button size="sm" variant="secondary" leadingIcon={<MailIcon size={14} />} onClick={() => { void openEmailInbox() }}>
             {en ? 'Open Gmail' : 'فتح الإيميل'}
           </Button>
@@ -305,6 +310,12 @@ export function MobileHubPanel() {
           </div>
         </Card>
       </div>
+      <ConnectedAppsModal
+        open={connectedOpen}
+        en={en}
+        onClose={() => setConnectedOpen(false)}
+        onRunPrompt={(prompt) => openAiWith(prompt)}
+      />
     </div>
   )
 }

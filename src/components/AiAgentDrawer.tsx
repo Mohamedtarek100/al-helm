@@ -42,6 +42,8 @@ import {
 import { AiSettingsCard } from './AiSettingsCard'
 import { AiChatMarkdown } from './AiChatMarkdown'
 import { AiTrainingPanel } from './AiTrainingPanel'
+import { CodeControlModal } from './CodeControlModal'
+import { ConnectedAppsModal } from './ConnectedAppsModal'
 import { ImageEditModal } from './ImageEditModal'
 import { PdfViewerModal, type PdfViewerDocument } from './PdfViewerModal'
 import { ProgressBar } from './Display'
@@ -49,7 +51,6 @@ import { useI18n } from '../i18n/useI18n'
 import { useSettings } from '../services/store'
 import {
   CLOUD_MODEL_OPTIONS,
-  hasRemoteAiKey,
   loadAiConfig,
   saveAiConfig,
   subscribeAiConfig,
@@ -58,7 +59,9 @@ import {
 import { getWebLlmProgress, subscribeWebLlmProgress } from '../services/webLlmEngine'
 import { getWllamaProgress, subscribeWllamaProgress } from '../services/wllamaEngine'
 import { signInPuterInteractive } from '../services/puterEngine'
-import { addBrainQa, getBrainStats, subscribeAiBrain } from '../services/aiMemory'
+import { addBrainQa, deleteBrainItem, getBrainStats, subscribeAiBrain } from '../services/aiMemory'
+import { getConnectedAppsSummary, subscribeConnectedApps } from '../services/connectedApps'
+import { loadGitHubBridgeConfig, subscribeGitHubBridge } from '../services/githubCodeBridge'
 import { processUploadedFile, type AiAttachment } from '../services/aiAttachments'
 import { buildSandboxedHtmlDoc } from '../services/appLivePatch'
 import {
@@ -390,6 +393,13 @@ export function AiAgentDrawer({
 
   const [showConfig, setShowConfig] = useState(false)
   const [showTrain, setShowTrain] = useState(false)
+  const [codeControlOpen, setCodeControlOpen] = useState(false)
+  const [connectedAppsOpen, setConnectedAppsOpen] = useState(false)
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false)
+  const [expandedResearchIds, setExpandedResearchIds] = useState<Record<string, boolean>>({})
+  const [forgottenMemoryIds, setForgottenMemoryIds] = useState<Record<string, boolean>>({})
+  const [connectedSummary, setConnectedSummary] = useState(getConnectedAppsSummary)
+  const [ghConnected, setGhConnected] = useState(() => Boolean(loadGitHubBridgeConfig().token))
   const [teachingMsgId, setTeachingMsgId] = useState<string | null>(null)
   const [teachAnswer, setTeachAnswer] = useState('')
   const [taughtIds, setTaughtIds] = useState<Record<string, boolean>>({})
@@ -464,6 +474,8 @@ export function AiAgentDrawer({
   useEffect(() => subscribeWebLlmProgress(() => setWebLlmProg(getWebLlmProgress())), [])
   useEffect(() => subscribeWllamaProgress(() => setWllamaProg(getWllamaProgress())), [])
   useEffect(() => subscribeAiBrain(() => setBrainStats(getBrainStats())), [])
+  useEffect(() => subscribeConnectedApps(() => setConnectedSummary(getConnectedAppsSummary())), [])
+  useEffect(() => subscribeGitHubBridge(() => setGhConnected(Boolean(loadGitHubBridgeConfig().token))), [])
   useEffect(() => subscribeAiVault(() => {
     setVaultDocs(listSessionArtifacts())
     setVaultSources(listSavedSources())
@@ -565,6 +577,7 @@ export function AiAgentDrawer({
     setInput('')
     setLibraryOpen(false)
     setModelMenuOpen(false)
+    setPlusMenuOpen(false)
     setLiveSteps([])
     if (!textOverride) {
       setPendingAttachments([])
@@ -603,6 +616,7 @@ export function AiAgentDrawer({
           sources: result.sources,
           followUps: result.followUps,
           researchStats: result.researchStats,
+          learnedItems: result.learnedItems,
           pending: result.pending,
           puterAuthNeeded: result.puterAuthNeeded,
           usedModel: result.usedModel,
@@ -673,56 +687,65 @@ export function AiAgentDrawer({
   const activeCloudOption = mergedCloudOptions.find((m) => m.id === config.model) ?? mergedCloudOptions[0]
   const currentModelPill = config.provider === 'cloud'
     ? (config.model === 'auto-cloud'
-        ? (en ? `Auto · ${totalLiveCloudCount} Models` : `تلقائي · ${totalLiveCloudCount} موديل`)
-        : activeCloudOption.labelEn.replace('Groq ', ''))
+        ? (en ? '4uLife AI' : '4uLife AI')
+        : activeCloudOption.labelEn.replace('Groq ', '').replace(' (14.4K/d)', ''))
     : config.provider === 'wllama'
-      ? `CPU · ${config.model}`
+      ? 'Qwen Offline'
       : config.provider === 'webllm'
-        ? `GPU · ${config.model.split('-')[0]}`
+        ? 'GPU Offline'
         : config.provider === 'local'
-          ? (en ? 'Instant Local' : 'فوري محلي')
-          : `${config.provider.toUpperCase()} · ${config.model}`
+          ? (en ? 'Local AI' : 'محلي فوري')
+          : config.model
 
-  const welcomeCards = [
+  const connectedCount = [
+    connectedSummary.gmail,
+    connectedSummary.outlook,
+    connectedSummary.whatsappCloud,
+    connectedSummary.facebook,
+  ].filter(Boolean).length
+
+  const welcomePills = [
     {
-      icon: <GlobeIcon size={18} />,
-      title: en ? 'Deep Research (Multi-Min)' : 'بحث عميق شامل (Deep Research)',
-      prompt: en
-        ? 'Deep research the strongest AI & software engineering career trends for 2026–2027 with comparison tables and verified citations'
-        : 'ديب سيرش عن أقوى اتجاهات البرمجة والذكاء الاصطناعي وريادة الأعمال في 2026 مع جدول مقارنة ومصادر موثقة',
-      search: false,
-      deep: true,
-      img: false,
+      id: 'deep',
+      icon: <GlobeIcon size={15} />,
+      label: en ? 'Deep Research' : 'بحث عميق',
+      action: () => {
+        setDeepResearchMode(true)
+        setImageMode(false)
+        setWebSearchMode(false)
+        textareaRef.current?.focus()
+      },
     },
     {
-      icon: <ImageIcon size={18} />,
-      title: en ? 'Generate & Edit AI Images' : 'توليد وتعديل الصور بالذكاء',
-      prompt: en
-        ? 'Generate a futuristic glowing emerald & dark obsidian workspace logo banner in 16:9 cinematic lighting'
-        : 'صمملي صورة احترافية لمكتب مبرمج مستقبلي بإضاءة نيون زمردية هادئة وجودة سينمائية',
-      search: false,
-      deep: false,
-      img: true,
+      id: 'img',
+      icon: <ImageIcon size={15} />,
+      label: en ? 'Create / Edit Image' : 'إنشاء وتعديل صور',
+      action: () => {
+        setImageMode(true)
+        setDeepResearchMode(false)
+        setWebSearchMode(false)
+        textareaRef.current?.focus()
+      },
     },
     {
-      icon: <BarChartIcon size={18} />,
-      title: en ? 'Full App Control & Reports' : 'تحكم كامل وتقارير التطبيق',
-      prompt: en
-        ? 'Generate a full weekly analytics report of my tasks, focus hours, courses, and company metrics with a visual chart'
-        : 'اعملي تقرير وإحصائيات شاملة عن مهامي وساعات تركيزي وعاداتي في التطبيق مع رسم بياني وتوصيات عملية',
-      search: false,
-      deep: false,
-      img: false,
+      id: 'code',
+      icon: <TerminalIcon size={15} />,
+      label: en ? 'App Code Control' : 'التحكم في كود التطبيق',
+      action: () => setCodeControlOpen(true),
     },
     {
-      icon: <SmartphoneIcon size={18} />,
-      title: en ? 'Code Runner, Whiteboard & Phone' : 'تشغيل كود، السبورة والموبايل',
-      prompt: en
-        ? 'Check my phone status & storage, or write and run a Python benchmark right now'
-        : 'اكتب وشغّل كود Python يحسب أول 20 عدد أولي ويطبع النتيجة، وبعدها افحص حالة الموبايل',
-      search: false,
-      deep: false,
-      img: false,
+      id: 'apps',
+      icon: <SmartphoneIcon size={15} />,
+      label: en ? 'Gmail · Outlook · WA · FB' : 'ربط جيميل وواتس وفيس',
+      action: () => setConnectedAppsOpen(true),
+    },
+    {
+      id: 'report',
+      icon: <BarChartIcon size={15} />,
+      label: en ? 'My Analytics Report' : 'تقرير أدائي الشامل',
+      action: () => {
+        void send(en ? 'Generate a full weekly analytics report of my app data with a visual chart' : 'اعملي تقرير وإحصائيات شاملة عن مهامي وأدائي في التطبيق مع رسم بياني')
+      },
     },
   ]
 
@@ -986,116 +1009,161 @@ export function AiAgentDrawer({
                 )
               })}
             </div>
+            <div className="ai-chats-sidebar__footer">
+              <button
+                type="button"
+                className="ai-sidebar-nav-btn"
+                onClick={() => { setConnectedAppsOpen(true); if (!expanded) setSidebarOpen(false) }}
+              >
+                <SmartphoneIcon size={15} />
+                <span>{en ? 'Connected Apps (Gmail·WA·FB)' : 'الحسابات المربوطة (جيميل·واتس·فيس)'}</span>
+                {connectedCount > 0 && <span className="ai-sidebar-badge">{connectedCount}</span>}
+              </button>
+              <button
+                type="button"
+                className="ai-sidebar-nav-btn"
+                onClick={() => { setCodeControlOpen(true); if (!expanded) setSidebarOpen(false) }}
+              >
+                <TerminalIcon size={15} />
+                <span>{en ? 'App Code Control Studio' : 'التحكم في كود التطبيق'}</span>
+                {ghConnected && <span className="ai-status-dot ai-status-dot--on" />}
+              </button>
+              <button
+                type="button"
+                className="ai-sidebar-nav-btn"
+                onClick={() => { setShowTrain(true); setShowConfig(false); setLibraryOpen(false); if (!expanded) setSidebarOpen(false) }}
+              >
+                <BrainIcon size={15} />
+                <span>{en ? `AI Brain & Auto-Learn (${brainStats.total})` : `الذاكرة والتعلم التلقائي (${brainStats.total})`}</span>
+              </button>
+              <button
+                type="button"
+                className="ai-sidebar-nav-btn"
+                onClick={() => { setLibraryOpen(true); setShowTrain(false); setShowConfig(false); if (!expanded) setSidebarOpen(false) }}
+              >
+                <LibraryIcon size={15} />
+                <span>{en ? 'Libraries, PDFs & Links' : 'المكتبات والملفات والمصادر'}</span>
+              </button>
+              <div className="ai-sidebar-nav-row">
+                <button
+                  type="button"
+                  className="ai-sidebar-nav-btn"
+                  style={{ flex: 1 }}
+                  onClick={() => { setShowConfig(true); setShowTrain(false); setLibraryOpen(false); if (!expanded) setSidebarOpen(false) }}
+                >
+                  <CogIcon size={15} />
+                  <span>{en ? 'AI Settings' : 'الإعدادات'}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`ai-autonomy-pill ${config.unrestrictedMode ? 'ai-autonomy-pill--on' : ''}`}
+                  aria-pressed={config.unrestrictedMode}
+                  onClick={() => saveAiConfig({ unrestrictedMode: !config.unrestrictedMode })}
+                >
+                  <ZapBoltIcon size={11} />
+                  <span>{config.unrestrictedMode ? (en ? 'Auto' : 'حر') : (en ? 'Ask' : 'تأكيد')}</span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
         {/* Main Studio Column */}
         <div className="ai-studio__main">
-          {/* Top Studio Header — 100% Crisp SVG Icons */}
-          <header className="ai-drawer__head ai-studio__head">
-            <div className="row" style={{ gap: 6, minWidth: 0, flex: 1 }}>
+          {/* Authentic ChatGPT Mobile 3-Part Header */}
+          <header className="ai-drawer__head ai-studio__head ai-cgpt-head">
+            <button
+              type="button"
+              className={`ai-hdr-btn ${sidebarOpen ? 'ai-hdr-btn--active' : ''}`}
+              aria-label={en ? 'Menu & conversations' : 'القائمة والمحادثات'}
+              title={en ? 'Menu & conversations' : 'القائمة والمحادثات'}
+              onClick={() => setSidebarOpen((v) => !v)}
+            >
+              <SidebarPanelIcon size={18} />
+            </button>
+
+            <div className="ai-model-picker-wrap ai-cgpt-head__center">
               <button
                 type="button"
-                className={`ai-hdr-btn ${sidebarOpen ? 'ai-hdr-btn--active' : ''}`}
-                aria-label={en ? 'Conversations history' : 'سجل المحادثات'}
-                title={en ? `Chats (${convState.conversations.length})` : `المحادثات (${convState.conversations.length})`}
-                onClick={() => setSidebarOpen((v) => !v)}
+                className="ai-model-selector ai-cgpt-model-pill"
+                aria-expanded={modelMenuOpen}
+                onClick={() => {
+                  setModelMenuOpen((v) => !v)
+                  setShowConfig(false)
+                  setShowTrain(false)
+                  setLibraryOpen(false)
+                  setPlusMenuOpen(false)
+                }}
               >
-                <SidebarPanelIcon size={17} />
+                <span className="ai-drawer__mode-dot" aria-hidden="true" />
+                <span className="ai-model-selector__label">{currentModelPill}</span>
+                <ChevronDownIcon size={14} className="ai-model-selector__caret" />
               </button>
 
-              <div className="ai-model-picker-wrap">
-                <button
-                  type="button"
-                  className="ai-model-selector"
-                  aria-expanded={modelMenuOpen}
-                  onClick={() => {
-                    setModelMenuOpen((v) => !v)
-                    setShowConfig(false)
-                    setShowTrain(false)
-                    setLibraryOpen(false)
-                  }}
-                >
-                  <span className="ai-drawer__mode-dot" aria-hidden="true" />
-                  <span className="ai-model-selector__label">{currentModelPill}</span>
-                  <ChevronDownIcon size={14} className="ai-model-selector__caret" />
-                </button>
-
-                {modelMenuOpen && (
-                  <div className="ai-model-menu" role="menu" aria-label={en ? 'Select AI model' : 'اختر الموديل'}>
-                    <div className="ai-model-menu__group">
-                      <ZapBoltIcon size={12} />
-                      <span>{en ? `Cloud AI (${totalLiveCloudCount} Models · Auto Failover)` : `الذكاء السحابي (${totalLiveCloudCount} موديل · تحويل تلقائي)`}</span>
-                    </div>
-                    {mergedCloudOptions.map((opt) => {
-                      const active = config.provider === 'cloud' && config.model === opt.id
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={active}
-                          className={`ai-model-option ${active ? 'ai-model-option--active' : ''}`}
-                          onClick={() => {
-                            saveAiConfig({ provider: 'cloud', model: opt.id })
-                            setModelMenuOpen(false)
-                          }}
-                        >
-                          <span className="ai-model-option__name">
-                            {active && <CheckIcon size={13} style={{ color: 'var(--clay)', flexShrink: 0 }} />}
-                            <span>{en ? opt.labelEn : opt.labelAr}</span>
-                          </span>
-                          <span className="ai-model-option__badge">{opt.badge}</span>
-                        </button>
-                      )
-                    })}
-
-                    <div className="ai-model-menu__group">
-                      <CpuChipIcon size={12} />
-                      <span>{en ? 'Offline & Local Engines' : 'محركات أوفلاين ومحلية'}</span>
-                    </div>
-                    {([
-                      { id: 'wllama', label: en ? 'Local CPU LLM (Qwen2.5 Offline)' : 'موديل CPU أوفلاين (Qwen2.5)', badge: 'OFFLINE' },
-                      { id: 'webllm', label: en ? 'Local WebGPU LLM' : 'موديل GPU محلي', badge: 'GPU' },
-                      { id: 'local', label: en ? `Instant Local (${AI_TOOL_DEFS.length} Tools)` : `فوري محلي (${AI_TOOL_DEFS.length} أداة)`, badge: '0ms' },
-                    ] as Array<{ id: AiProvider; label: string; badge: string }>).map((eng) => {
-                      const active = config.provider === eng.id
-                      return (
-                        <button
-                          key={eng.id}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={active}
-                          className={`ai-model-option ${active ? 'ai-model-option--active' : ''}`}
-                          onClick={() => {
-                            saveAiConfig({ provider: eng.id })
-                            setModelMenuOpen(false)
-                          }}
-                        >
-                          <span className="ai-model-option__name">
-                            {active && <CheckIcon size={13} style={{ color: 'var(--clay)', flexShrink: 0 }} />}
-                            <span>{eng.label}</span>
-                          </span>
-                          <span className="ai-model-option__badge">{eng.badge}</span>
-                        </button>
-                      )
-                    })}
+              {modelMenuOpen && (
+                <div className="ai-model-menu ai-cgpt-model-menu" role="menu" aria-label={en ? 'Select AI model' : 'اختر الموديل'}>
+                  <div className="ai-model-menu__group">
+                    <ZapBoltIcon size={12} />
+                    <span>{en ? `Cloud AI (${totalLiveCloudCount} Models · Auto Failover)` : `الذكاء السحابي (${totalLiveCloudCount} موديل · تحويل تلقائي)`}</span>
                   </div>
-                )}
-              </div>
+                  {mergedCloudOptions.map((opt) => {
+                    const active = config.provider === 'cloud' && config.model === opt.id
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        className={`ai-model-option ${active ? 'ai-model-option--active' : ''}`}
+                        onClick={() => {
+                          saveAiConfig({ provider: 'cloud', model: opt.id })
+                          setModelMenuOpen(false)
+                        }}
+                      >
+                        <span className="ai-model-option__name">
+                          {active && <CheckIcon size={13} style={{ color: 'var(--clay)', flexShrink: 0 }} />}
+                          <span>{en ? opt.labelEn : opt.labelAr}</span>
+                        </span>
+                        <span className="ai-model-option__badge">{opt.badge}</span>
+                      </button>
+                    )
+                  })}
+
+                  <div className="ai-model-menu__group">
+                    <CpuChipIcon size={12} />
+                    <span>{en ? 'Offline & Local Engines' : 'محركات أوفلاين ومحلية'}</span>
+                  </div>
+                  {([
+                    { id: 'wllama', label: en ? 'Local CPU LLM (Qwen2.5 Offline)' : 'موديل CPU أوفلاين (Qwen2.5)', badge: 'OFFLINE' },
+                    { id: 'webllm', label: en ? 'Local WebGPU LLM' : 'موديل GPU محلي', badge: 'GPU' },
+                    { id: 'local', label: en ? `Instant Local (${AI_TOOL_DEFS.length} Tools)` : `فوري محلي (${AI_TOOL_DEFS.length} أداة)`, badge: '0ms' },
+                  ] as Array<{ id: AiProvider; label: string; badge: string }>).map((eng) => {
+                    const active = config.provider === eng.id
+                    return (
+                      <button
+                        key={eng.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        className={`ai-model-option ${active ? 'ai-model-option--active' : ''}`}
+                        onClick={() => {
+                          saveAiConfig({ provider: eng.id })
+                          setModelMenuOpen(false)
+                        }}
+                      >
+                        <span className="ai-model-option__name">
+                          {active && <CheckIcon size={13} style={{ color: 'var(--clay)', flexShrink: 0 }} />}
+                          <span>{eng.label}</span>
+                        </span>
+                        <span className="ai-model-option__badge">{eng.badge}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
             </div>
 
-            <div className="row" style={{ gap: 3, flexShrink: 0 }}>
-              <button
-                type="button"
-                className={`ai-autonomy-pill ${config.unrestrictedMode ? 'ai-autonomy-pill--on' : ''}`}
-                aria-pressed={config.unrestrictedMode}
-                title={en ? 'Toggle Unrestricted Full-App Control (no confirmation pauses)' : 'تحكم حر بدون قيود أو تأكيدات متكررة داخل تطبيقي'}
-                onClick={() => saveAiConfig({ unrestrictedMode: !config.unrestrictedMode })}
-              >
-                <ZapBoltIcon size={12} />
-                <span>{config.unrestrictedMode ? (en ? 'Full Auto' : 'تحكم حر') : (en ? 'Confirm' : 'بتأكيد')}</span>
-              </button>
+            <div className="row" style={{ gap: 2, flexShrink: 0 }}>
               <button
                 type="button"
                 className="ai-hdr-btn"
@@ -1103,35 +1171,7 @@ export function AiAgentDrawer({
                 title={en ? 'New Chat' : 'محادثة جديدة'}
                 onClick={() => setConvState((prev) => createNewConversation(prev.conversations, defaultChatTitle))}
               >
-                <PlusIcon size={17} />
-              </button>
-              <button
-                type="button"
-                className={`ai-hdr-btn ${libraryOpen ? 'ai-hdr-btn--active' : ''}`}
-                aria-label={en ? 'Libraries & Sources' : 'المكتبات والمصادر'}
-                title={en ? 'Libraries (Prompts, PDFs, Links)' : 'المكتبات (الأوامر، PDF، المصادر)'}
-                onClick={() => {
-                  setLibraryOpen((v) => !v)
-                  setShowTrain(false)
-                  setShowConfig(false)
-                  setModelMenuOpen(false)
-                }}
-              >
-                <LibraryIcon size={17} />
-              </button>
-              <button
-                type="button"
-                className={`ai-hdr-btn ${showTrain ? 'ai-hdr-btn--active' : ''}`}
-                aria-label={en ? 'Train Personal AI Brain' : 'درّب ذاكرة الـ AI'}
-                title={en ? `Memory & Training (${brainStats.total})` : `الذاكرة والتدريب (${brainStats.total})`}
-                onClick={() => {
-                  setShowTrain((v) => !v)
-                  setShowConfig(false)
-                  setLibraryOpen(false)
-                  setModelMenuOpen(false)
-                }}
-              >
-                <BrainIcon size={17} />
+                <EditIcon size={17} />
               </button>
               <button
                 type="button"
@@ -1142,22 +1182,8 @@ export function AiAgentDrawer({
               >
                 {expanded ? <MinimizeIcon size={16} /> : <MaximizeIcon size={16} />}
               </button>
-              <button
-                type="button"
-                className={`ai-hdr-btn ${showConfig ? 'ai-hdr-btn--active' : ''}`}
-                aria-label={t('aiSettingsTitle')}
-                title={t('aiSettingsTitle')}
-                onClick={() => {
-                  setShowConfig((v) => !v)
-                  setShowTrain(false)
-                  setLibraryOpen(false)
-                  setModelMenuOpen(false)
-                }}
-              >
-                <CogIcon size={17} />
-              </button>
               <button type="button" className="ai-hdr-btn" aria-label={t('close')} onClick={onClose}>
-                <CloseIcon size={17} />
+                <CloseIcon size={18} />
               </button>
             </div>
           </header>
@@ -1312,32 +1338,25 @@ export function AiAgentDrawer({
           <div className="ai-drawer__messages ai-studio__messages" ref={listRef}>
             <div className="ai-thread-container">
               {messages.length === 0 && (
-                <div className="ai-welcome-hub">
+                <div className="ai-welcome-hub ai-cgpt-welcome">
                   <div className="ai-welcome-hub__orb" aria-hidden="true">
-                    <BotSparkIcon size={28} />
+                    <BotSparkIcon size={26} />
                   </div>
                   <h3 className="ai-welcome-hub__title">
                     {en
-                      ? (isCs ? '4uLife AI Pro Studio' : '4uLife Smart Companion')
-                      : (isCs ? 'استوديو 4uLife الذكي' : 'مساعد 4uLife الذكي')}
+                      ? (isCs ? 'What can I help with?' : 'How can I help today?')
+                      : (isCs ? 'أقدر أساعدك في إيه النهاردة؟' : 'أهلاً! نبدأ بإيه النهاردة؟')}
                   </h3>
-                  <p className="ai-welcome-hub__sub">
-                    {en
-                      ? `Unrestricted Full-App Copilot (${AI_TOOL_DEFS.length} tools) · Multi-Minute Deep Research · AI Image Generation & Editing · Python & JS Runner · Smart Whiteboard & Mobile Control`
-                      : `تحكم كامل بدون قيود في تطبيقك (${AI_TOOL_DEFS.length} أداة) · بحث عميق Deep Research بالدقائق · توليد وتعديل الصور · تشغيل Python و JS · السبورة الذكية وتحكم الموبايل`}
-                  </p>
-
-                  <div className="ai-welcome-grid">
-                    {welcomeCards.map((card) => (
+                  <div className="ai-cgpt-welcome-pills">
+                    {welcomePills.map((pill) => (
                       <button
-                        key={card.title}
+                        key={pill.id}
                         type="button"
-                        className="ai-welcome-card"
-                        onClick={() => { void send(card.prompt, card.search, card.deep, card.img) }}
+                        className="ai-cgpt-pill-btn"
+                        onClick={pill.action}
                       >
-                        <span className="ai-welcome-card__icon" aria-hidden="true">{card.icon}</span>
-                        <span className="ai-welcome-card__title">{card.title}</span>
-                        <span className="ai-welcome-card__desc">{card.prompt}</span>
+                        <span className="ai-cgpt-pill-btn__icon" aria-hidden="true">{pill.icon}</span>
+                        <span>{pill.label}</span>
                       </button>
                     ))}
                   </div>
@@ -1345,32 +1364,67 @@ export function AiAgentDrawer({
               )}
 
               {messages.map((msg, msgIdx) => (
-                <div key={msg.id} className={`ai-msg ai-msg--${msg.role}`}>
-                  {msg.role === 'assistant' && (
-                    <div className="ai-msg__header">
-                      <span className="ai-msg__role-badge">
-                        <span className="ai-msg__avatar-dot" aria-hidden="true"><BotSparkIcon size={13} /></span>
-                        <span>4uLife AI</span>
-                      </span>
-                      {msg.usedModel && (
-                        <span className="ai-msg__model-tag">{formatModelBadge(msg.usedModel, msg.usedProvider)}</span>
+                <div key={msg.id} className={`ai-msg ai-msg--${msg.role} ai-cgpt-msg ai-cgpt-msg--${msg.role}`}>
+                  {/* Collapsible ChatGPT-Style Deep Research Report Pill */}
+                  {msg.role === 'assistant' && msg.researchStats && (
+                    <div className="ai-dr-summary-wrap">
+                      <button
+                        type="button"
+                        className="ai-dr-summary-pill"
+                        onClick={() => setExpandedResearchIds((p) => ({ ...p, [msg.id]: !p[msg.id] }))}
+                      >
+                        <GlobeIcon size={13} />
+                        <span>
+                          {en
+                            ? `Deep Research · ${msg.researchStats.sourcesFound} sources · ${Math.floor(msg.researchStats.durationSeconds / 60)}m ${msg.researchStats.durationSeconds % 60}s${msg.researchStats.usedChatContext ? ' · Chat-aware' : ''}`
+                            : `بحث عميق · ${msg.researchStats.sourcesFound} مصدر · ${Math.floor(msg.researchStats.durationSeconds / 60)}د ${msg.researchStats.durationSeconds % 60}ث${msg.researchStats.usedChatContext ? ' · راجع سياق الشات' : ''}`}
+                        </span>
+                        <ChevronDownIcon size={13} style={{ transform: expandedResearchIds[msg.id] ? 'rotate(180deg)' : undefined, transition: 'transform 0.15s' }} />
+                      </button>
+                      {expandedResearchIds[msg.id] && (
+                        <div className="ai-dr-summary-details">
+                          {msg.researchStats.resolvedTopic && (
+                            <p className="t-xs" style={{ margin: '0 0 6px', fontWeight: 700 }}>
+                              {en ? `Topic: ${msg.researchStats.resolvedTopic}` : `موضوع البحث: ${msg.researchStats.resolvedTopic}`}
+                            </p>
+                          )}
+                          <p className="t-xs t-muted" style={{ margin: 0 }}>
+                            {en
+                              ? `${msg.researchStats.queriesRun} searches · ${msg.researchStats.pagesRead} pages read · ${msg.researchStats.wavesCompleted} verification waves${msg.usedModel ? ` · ${formatModelBadge(msg.usedModel, msg.usedProvider)}` : ''}`
+                              : `${msg.researchStats.queriesRun} استعلامات · ${msg.researchStats.pagesRead} صفحة مقروءة · ${msg.researchStats.wavesCompleted} موجات تحقق${msg.usedModel ? ` · ${formatModelBadge(msg.usedModel, msg.usedProvider)}` : ''}`}
+                          </p>
+                        </div>
                       )}
                     </div>
                   )}
 
-                  {/* Context-Aware 1-Tap Follow-Up Suggestions on the Latest Assistant Reply */}
-                  {msg.role === 'assistant' && msgIdx === messages.length - 1 && !busy && msg.followUps && msg.followUps.length > 0 && (
-                    <div className="ai-followups-row" aria-label={en ? 'Suggested follow-ups' : 'اقتراحات متابعة'}>
-                      {msg.followUps.map((q) => (
-                        <button
-                          key={q}
-                          type="button"
-                          className="ai-followup-chip"
-                          onClick={() => { void send(q) }}
-                        >
-                          <WandSparkIcon size={12} />
-                          <span>{q}</span>
-                        </button>
+                  {/* ChatGPT-Style Silent Auto-Learned Memory Badge */}
+                  {msg.role === 'assistant' && msg.learnedItems && msg.learnedItems.length > 0 && (
+                    <div className="ai-learned-strip">
+                      {msg.learnedItems.filter((it) => !forgottenMemoryIds[it.id]).map((it) => (
+                        <div key={it.id} className="ai-learned-pill">
+                          <BrainIcon size={12} />
+                          <span>
+                            {en ? `Memory updated: ${it.title}` : `تم تحديث الذاكرة تلقائياً: ${it.content.slice(0, 52)}`}
+                          </span>
+                          <button
+                            type="button"
+                            className="ai-learned-pill__btn"
+                            onClick={() => setShowTrain(true)}
+                          >
+                            {en ? 'Manage' : 'عرض'}
+                          </button>
+                          <button
+                            type="button"
+                            className="ai-learned-pill__btn"
+                            onClick={() => {
+                              deleteBrainItem(it.id)
+                              setForgottenMemoryIds((p) => ({ ...p, [it.id]: true }))
+                            }}
+                          >
+                            {en ? 'Forget' : 'نسيان'}
+                          </button>
+                        </div>
                       ))}
                     </div>
                   )}
@@ -1563,12 +1617,41 @@ export function AiAgentDrawer({
                   )}
 
                   {msg.pending && (
-                    <div className="ai-confirm-card" style={{ marginTop: 8 }}>
-                      <strong className="t-xs">{t('aiConfirmAction')}</strong>
-                      <code className="t-xs">{msg.pending.description}</code>
-                      <div className="row" style={{ gap: 8 }}>
-                        <Button size="sm" variant="danger" loading={busy} onClick={() => { void handleConfirm(msg.id, msg.pending!) }}>
-                          {t('aiConfirmRun')}
+                    <div className="ai-confirm-card ai-cgpt-confirm" style={{ marginTop: 10 }}>
+                      <div className="row row--between" style={{ gap: 8 }}>
+                        <strong className="t-xs">
+                          {msg.pending.codeDiff
+                            ? (en ? `Code Edit Approval · ${msg.pending.codeDiff.path}` : `موافقة على تعديل الكود · ${msg.pending.codeDiff.path}`)
+                            : t('aiConfirmAction')}
+                        </strong>
+                        {msg.pending.codeDiff?.branch && (
+                          <span className="ai-diff-branch">{msg.pending.codeDiff.branch}</span>
+                        )}
+                      </div>
+
+                      {msg.pending.codeDiff ? (
+                        <div className="ai-code-diff-box" dir="ltr">
+                          <div className="ai-code-diff-msg">{msg.pending.codeDiff.message}</div>
+                          {msg.pending.codeDiff.removed && (
+                            <pre className="ai-code-diff-del">
+                              {msg.pending.codeDiff.removed.split('\n').slice(0, 14).map((l) => `- ${l}`).join('\n')}
+                            </pre>
+                          )}
+                          {msg.pending.codeDiff.added && (
+                            <pre className="ai-code-diff-add">
+                              {msg.pending.codeDiff.added.split('\n').slice(0, 14).map((l) => `+ ${l}`).join('\n')}
+                            </pre>
+                          )}
+                        </div>
+                      ) : (
+                        <code className="t-xs">{msg.pending.description}</code>
+                      )}
+
+                      <div className="row" style={{ gap: 8, marginTop: 6 }}>
+                        <Button size="sm" variant="primary" loading={busy} onClick={() => { void handleConfirm(msg.id, msg.pending!) }}>
+                          {msg.pending.codeDiff
+                            ? (en ? 'Approve & Apply Edit' : 'موافقة وتطبيق التعديل')
+                            : t('aiConfirmRun')}
                         </Button>
                         <Button size="sm" variant="ghost" disabled={busy} onClick={() => handleCancelConfirm(msg.id)}>
                           {t('aiConfirmCancel')}
@@ -1577,52 +1660,46 @@ export function AiAgentDrawer({
                     </div>
                   )}
 
-                  {/* Message Action Toolbar — Crisp SVG Icons */}
+                  {/* Minimal ChatGPT Icon-Only Action Row */}
                   {msg.role === 'assistant' && (
-                    <div className="ai-msg-toolbar">
-                      <button type="button" className="ai-teach-btn" onClick={() => { void handleCopyReply(msg) }}>
-                        {copiedId === msg.id ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-                        <span>{copiedId === msg.id ? (en ? 'Copied' : 'تم النسخ') : (en ? 'Copy' : 'نسخ')}</span>
+                    <div className="ai-msg-toolbar ai-cgpt-actions">
+                      <button type="button" className="ai-cgpt-act-btn" title={en ? 'Copy' : 'نسخ'} aria-label={en ? 'Copy' : 'نسخ'} onClick={() => { void handleCopyReply(msg) }}>
+                        {copiedId === msg.id ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
                       </button>
-                      <button type="button" className="ai-teach-btn" onClick={() => handleExportReplyAsPdf(msg)}>
-                        <FileDocIcon size={13} />
-                        <span>{en ? 'Open PDF' : 'فتح PDF'}</span>
+                      <button type="button" className="ai-cgpt-act-btn" title={en ? 'Listen' : 'استماع'} aria-label={en ? 'Listen' : 'استماع'} onClick={() => speakText(msg.content)}>
+                        <VolumeIcon size={14} />
                       </button>
-                      <button type="button" className="ai-teach-btn" disabled={busy} onClick={() => handleSendTextToWhiteboard(msg)}>
-                        <StickyNoteIcon size={13} />
-                        <span>{en ? 'To Board' : 'للسبورة'}</span>
+                      <button type="button" className="ai-cgpt-act-btn" title={en ? 'Open PDF' : 'فتح PDF'} aria-label={en ? 'Open PDF' : 'فتح PDF'} onClick={() => handleExportReplyAsPdf(msg)}>
+                        <FileDocIcon size={14} />
                       </button>
-                      <button type="button" className="ai-teach-btn" onClick={() => speakText(msg.content)}>
-                        <VolumeIcon size={13} />
-                        <span>{en ? 'Listen' : 'استماع'}</span>
+                      <button type="button" className="ai-cgpt-act-btn" title={en ? 'Send to Whiteboard' : 'إرسال للسبورة'} aria-label={en ? 'Send to Whiteboard' : 'إرسال للسبورة'} disabled={busy} onClick={() => handleSendTextToWhiteboard(msg)}>
+                        <StickyNoteIcon size={14} />
                       </button>
                       {findPrecedingUserPrompt(msgIdx) && (
                         <>
                           <button
                             type="button"
-                            className="ai-teach-btn"
+                            className="ai-cgpt-act-btn"
+                            title={en ? 'Regenerate' : 'إعادة التوليد'}
+                            aria-label={en ? 'Regenerate' : 'إعادة التوليد'}
                             disabled={busy}
                             onClick={() => { void send(findPrecedingUserPrompt(msgIdx)) }}
                           >
-                            <RefreshIcon size={13} />
-                            <span>{en ? 'Retry' : 'إعادة'}</span>
+                            <RefreshIcon size={14} />
                           </button>
-                          {taughtIds[msg.id] ? (
-                            <span className="ai-teach-saved">
-                              <BrainIcon size={13} />
-                              <span>{en ? 'Trained' : 'تم التدريب'}</span>
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="ai-teach-btn"
-                              onClick={() => { setTeachingMsgId(teachingMsgId === msg.id ? null : msg.id); setTeachAnswer('') }}
-                            >
-                              <EditIcon size={13} />
-                              <span>{en ? 'Teach' : 'درّب'}</span>
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            className={`ai-cgpt-act-btn ${taughtIds[msg.id] ? 'ai-cgpt-act-btn--done' : ''}`}
+                            title={en ? 'Teach ideal answer' : 'علّمني الرد الصح'}
+                            aria-label={en ? 'Teach ideal answer' : 'علّمني الرد الصح'}
+                            onClick={() => { setTeachingMsgId(teachingMsgId === msg.id ? null : msg.id); setTeachAnswer('') }}
+                          >
+                            <BrainIcon size={14} />
+                          </button>
                         </>
+                      )}
+                      {msg.usedModel && (
+                        <span className="ai-cgpt-model-foot">{formatModelBadge(msg.usedModel, msg.usedProvider)}</span>
                       )}
                     </div>
                   )}
@@ -1676,72 +1753,67 @@ export function AiAgentDrawer({
                 </div>
               ))}
 
-              {/* Live Multi-Minute Deep Research Console OR Standard Activity Timeline */}
+              {/* Sleek ChatGPT / Gemini Deep Research Live Progress Card */}
               {busy && deepResearchLive?.active ? (
-                <div className="ai-deep-console" role="status" aria-live="polite">
-                  <div className="ai-deep-console__top">
+                <div className="ai-cgpt-research-live" role="status" aria-live="polite">
+                  <div className="ai-cgpt-research-live__top">
                     <div className="row" style={{ gap: 8, minWidth: 0 }}>
                       <span className="ai-live-spinner" aria-hidden="true" />
                       <div style={{ minWidth: 0 }}>
-                        <strong className="ai-deep-console__title">
-                          {en ? 'Deep Research Agent Active' : 'وكيل البحث العميق يعمل الآن'}
+                        <strong className="t-xs" style={{ display: 'block', fontWeight: 800 }}>
+                          {en ? 'Researching…' : 'جاري البحث العميق…'}
                         </strong>
-                        <p className="ai-deep-console__phase">{deepResearchLive.phaseLabel}</p>
+                        <span className="t-xs t-muted" style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {deepResearchLive.resolvedTopic || deepResearchLive.phaseLabel}
+                        </span>
                       </div>
                     </div>
                     <div className="row" style={{ gap: 6, flexShrink: 0 }}>
-                      <span className="ai-deep-timer">
+                      <span className="ai-cgpt-timer">
                         {String(Math.floor(researchElapsed / 60)).padStart(2, '0')}:{String(researchElapsed % 60).padStart(2, '0')}
                       </span>
                       <button
                         type="button"
-                        className="ai-code-btn ai-code-btn--run"
+                        className="ai-code-btn"
                         onClick={() => abortControllerRef.current?.abort()}
                       >
-                        {en ? 'Stop & Write Report' : 'إيقاف وكتابة التقرير الآن'}
+                        {en ? 'Write now' : 'اكتب الآن'}
                       </button>
                     </div>
                   </div>
 
                   <ProgressBar
                     value={Math.min(96, Math.round((deepResearchLive.phaseIndex / Math.max(1, deepResearchLive.totalPhases)) * 100))}
-                    height={6}
+                    height={3}
                   />
 
-                  <div className="ai-deep-stats">
-                    <span>🔍 {deepResearchLive.queriesRun} {en ? 'queries' : 'بحث'}</span>
-                    <span>🌐 {deepResearchLive.sourcesFound} {en ? 'sources' : 'مصدر'}</span>
-                    <span>📄 {deepResearchLive.pagesRead} {en ? 'pages read' : 'صفحة مقروءة'}</span>
-                    {deepResearchLive.coverageScore !== undefined && (
-                      <span>✓ {deepResearchLive.coverageScore}% {en ? 'coverage' : 'تغطية'}</span>
+                  <details className="ai-cgpt-research-details">
+                    <summary className="t-xs t-muted">
+                      {en
+                        ? `${deepResearchLive.sourcesFound} sources · ${deepResearchLive.pagesRead} pages read · ${deepResearchLive.phaseLabel}`
+                        : `${deepResearchLive.sourcesFound} مصدر · ${deepResearchLive.pagesRead} صفحة مقروءة · ${deepResearchLive.phaseLabel}`}
+                    </summary>
+                    {deepResearchLive.log.length > 0 && (
+                      <ul className="ai-live-steps ai-deep-log" style={{ marginTop: 6 }}>
+                        {deepResearchLive.log.slice(-6).map((step) => (
+                          <li key={step.id} className={`ai-live-step ai-live-step--${step.status}`}>
+                            <span className="ai-live-step__icon" aria-hidden="true">
+                              {step.status === 'running' ? <span className="ai-mini-pulse" /> : step.status === 'done' ? <CheckIcon size={11} /> : <CloseIcon size={11} />}
+                            </span>
+                            <span className="ai-live-step__label">{step.text}</span>
+                            {step.detail && <span className="ai-live-step__detail">{step.detail}</span>}
+                          </li>
+                        ))}
+                      </ul>
                     )}
-                  </div>
-
-                  {deepResearchLive.objective && (
-                    <p className="t-xs t-muted" style={{ margin: '4px 0' }}>{deepResearchLive.objective}</p>
-                  )}
-
-                  {deepResearchLive.log.length > 0 && (
-                    <ul className="ai-live-steps ai-deep-log">
-                      {deepResearchLive.log.slice(-8).map((step) => (
-                        <li key={step.id} className={`ai-live-step ai-live-step--${step.status}`}>
-                          <span className="ai-live-step__icon" aria-hidden="true">
-                            {step.status === 'running' ? <span className="ai-mini-pulse" /> : step.status === 'done' ? <CheckIcon size={12} /> : <CloseIcon size={12} />}
-                          </span>
-                          <span className="ai-live-step__label">{step.text}</span>
-                          {step.detail && <span className="ai-live-step__detail">{step.detail}</span>}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-
-                  {deepResearchLive.recentSources.length > 0 && (
-                    <div className="ai-deep-domains">
-                      {deepResearchLive.recentSources.slice(-6).map((s) => (
-                        <span key={s.url} className="ai-deep-domain-pill">{s.source || hostOfUrl(s.url)}</span>
-                      ))}
-                    </div>
-                  )}
+                    {deepResearchLive.recentSources.length > 0 && (
+                      <div className="ai-deep-domains" style={{ marginTop: 6 }}>
+                        {deepResearchLive.recentSources.slice(-6).map((s) => (
+                          <span key={s.url} className="ai-deep-domain-pill">{s.source || hostOfUrl(s.url)}</span>
+                        ))}
+                      </div>
+                    )}
+                  </details>
                 </div>
               ) : busy && (
                 <div className="ai-live-timeline" role="status" aria-live="polite">
@@ -1852,149 +1924,197 @@ export function AiAgentDrawer({
               }}
             />
 
-            <div className="ai-composer-pill">
-              {deepResearchMode && (
-                <div className="ai-depth-strip">
-                  <span className="t-xs" style={{ fontWeight: 800, color: 'var(--clay)' }}>
-                    🔬 {en ? 'Deep Research Depth:' : 'عمق البحث العميق:'}
-                  </span>
-                  {([
-                    { id: 'fast', label: en ? 'Fast (1m)' : 'سريع (1د)' },
-                    { id: 'deep', label: en ? 'Deep (2-3m)' : 'عميق (2-3د)' },
-                    { id: 'ultra', label: en ? 'Ultra (4m+)' : 'شامل (4د+)' },
-                  ] as Array<{ id: DeepResearchDepth; label: string }>).map((d) => (
-                    <button
-                      key={d.id}
-                      type="button"
-                      className={`ai-depth-btn ${deepResearchDepth === d.id ? 'ai-depth-btn--active' : ''}`}
-                      onClick={() => {
-                        setDeepResearchDepth(d.id)
-                        saveAiConfig({ deepResearchDepth: d.id })
-                      }}
-                    >
-                      {d.label}
-                    </button>
-                  ))}
+            <div className="ai-cgpt-composer-wrap">
+              {plusMenuOpen && (
+                <div className="ai-plus-sheet" role="menu" aria-label={en ? 'Tools & actions' : 'الأدوات والإضافات'}>
+                  <button
+                    type="button"
+                    className={`ai-plus-item ${deepResearchMode ? 'ai-plus-item--active' : ''}`}
+                    onClick={() => {
+                      setDeepResearchMode((v) => !v)
+                      setImageMode(false)
+                      setWebSearchMode(false)
+                      setPlusMenuOpen(false)
+                      textareaRef.current?.focus()
+                    }}
+                  >
+                    <GlobeIcon size={16} />
+                    <span>{en ? 'Deep Research (Chat-Aware)' : 'بحث عميق (Deep Research)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`ai-plus-item ${imageMode ? 'ai-plus-item--active' : ''}`}
+                    onClick={() => {
+                      setImageMode((v) => !v)
+                      setDeepResearchMode(false)
+                      setWebSearchMode(false)
+                      setPlusMenuOpen(false)
+                      textareaRef.current?.focus()
+                    }}
+                  >
+                    <WandSparkIcon size={16} />
+                    <span>{en ? 'Create / Edit Image' : 'توليد أو تعديل صورة'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`ai-plus-item ${webSearchMode ? 'ai-plus-item--active' : ''}`}
+                    onClick={() => {
+                      setWebSearchMode((v) => !v)
+                      setDeepResearchMode(false)
+                      setImageMode(false)
+                      setPlusMenuOpen(false)
+                      textareaRef.current?.focus()
+                    }}
+                  >
+                    <SearchIcon size={16} />
+                    <span>{en ? 'Live Web Search' : 'بحث حي على الإنترنت'}</span>
+                  </button>
+                  <div className="ai-plus-divider" />
+                  <button type="button" className="ai-plus-item" onClick={() => { setPlusMenuOpen(false); imageInputRef.current?.click() }}>
+                    <ImageIcon size={16} />
+                    <span>{en ? 'Upload Photo / Screenshot' : 'إرسال صورة أو لقطة شاشة'}</span>
+                  </button>
+                  <button type="button" className="ai-plus-item" onClick={() => { setPlusMenuOpen(false); fileInputRef.current?.click() }}>
+                    <PaperclipIcon size={16} />
+                    <span>{en ? 'Attach File / PDF / Code' : 'إرفاق ملف أو PDF أو كود'}</span>
+                  </button>
+                  <div className="ai-plus-divider" />
+                  <button type="button" className="ai-plus-item" onClick={() => { setPlusMenuOpen(false); setCodeControlOpen(true) }}>
+                    <TerminalIcon size={16} />
+                    <span>{en ? 'App Code Control Studio' : 'التحكم في كود التطبيق'}</span>
+                  </button>
+                  <button type="button" className="ai-plus-item" onClick={() => { setPlusMenuOpen(false); setConnectedAppsOpen(true) }}>
+                    <SmartphoneIcon size={16} />
+                    <span>{en ? 'Gmail · Outlook · WhatsApp · FB' : 'ربط جيميل وأوت لوك وواتس وفيس'}</span>
+                  </button>
                 </div>
               )}
-              <textarea
-                ref={textareaRef}
-                value={input}
-                rows={1}
-                placeholder={listening
-                  ? t('aiVoiceListening')
-                  : editingImageUrl
-                    ? (en ? 'Describe how to edit this image (change background, restyle, add text…)…' : 'اكتب التعديل اللي عايزه على الصورة (غيّر الخلفية، حوّلها لأنمي، أضف نص…)…')
-                    : deepResearchMode
-                      ? (en ? 'Enter a topic for multi-minute Deep Research with full sources & tables…' : 'اكتب موضوع البحث العميق (بحث متعدد الموجات بالمصادر والجداول)…')
-                      : imageMode
-                        ? (en ? 'Describe any image to generate, or attach a photo to edit…' : 'اوصف أي صورة عايزني أرسمها، أو ارفع صورة وعدّلها…')
-                        : webSearchMode
-                          ? (en ? 'Search the live web with sources & links…' : 'ابحث مباشرة على الإنترنت بالمصادر واللينكات…')
-                          : (en ? 'Message 4uLife AI — unrestricted app control, Deep Research, create/edit images, code, PDFs…' : 'اكتب أي أمر لـ 4uLife AI — تحكم حر كامل، ديب سيرش، توليد/تعديل صور، كود، PDF، موبايل…')}
-                aria-label={t('aiPlaceholder')}
-                onChange={(e) => setInput(e.target.value)}
-                onPaste={handlePaste}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault()
-                    void send()
-                  }
-                }}
-              />
-              <div className="ai-composer-pill__bar">
-                <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className={`ai-search-toggle ${deepResearchMode ? 'ai-search-toggle--deep' : ''}`}
-                    aria-pressed={deepResearchMode}
-                    title={en ? 'Multi-Minute Deep Research Agent' : 'البحث العميق متعدد الدقائق بالمصادر'}
-                    onClick={() => {
-                      setDeepResearchMode((v) => {
-                        const next = !v
-                        if (next) { setImageMode(false); setWebSearchMode(false) }
-                        return next
-                      })
-                    }}
-                  >
-                    <BrainIcon size={14} />
-                    <span>{en ? 'Deep Research' : 'ديب سيرش'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`ai-search-toggle ${imageMode ? 'ai-search-toggle--img' : ''}`}
-                    aria-pressed={imageMode}
-                    title={en ? 'Generate or Edit Images' : 'توليد وتعديل الصور بالذكاء'}
-                    onClick={() => {
-                      setImageMode((v) => {
-                        const next = !v
-                        if (next) { setDeepResearchMode(false); setWebSearchMode(false) }
-                        return next
-                      })
-                    }}
-                  >
-                    <WandSparkIcon size={14} />
-                    <span>{en ? 'Images' : 'صور'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`ai-search-toggle ${webSearchMode ? 'ai-search-toggle--on' : ''}`}
-                    aria-pressed={webSearchMode}
-                    title={en ? 'Toggle Live Web Search' : 'تفعيل البحث الحي على الإنترنت'}
-                    onClick={() => {
-                      setWebSearchMode((v) => {
-                        const next = !v
-                        if (next) { setDeepResearchMode(false); setImageMode(false) }
-                        return next
-                      })
-                    }}
-                  >
-                    <GlobeIcon size={14} />
-                    <span>{en ? 'Search' : 'بحث'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="ai-tool-icon-btn"
-                    aria-label={en ? 'Attach file or PDF' : 'رفع ملف أو PDF أو كود'}
-                    title={en ? 'Attach file / PDF / code' : 'رفع ملف / PDF / كود'}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    <PaperclipIcon size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    className="ai-tool-icon-btn"
-                    aria-label={en ? 'Upload image or photo' : 'إرسال صورة أو لقطة شاشة'}
-                    title={en ? 'Upload image / camera' : 'إرسال صورة / كاميرا'}
-                    onClick={() => imageInputRef.current?.click()}
-                  >
-                    <ImageIcon size={16} />
-                  </button>
-                  {speechSupported && (
-                    <button
-                      type="button"
-                      className={`ai-tool-icon-btn ${listening ? 'ai-tool-icon-btn--active' : ''}`}
-                      aria-label={listening ? t('aiVoiceListening') : t('aiVoiceStart')}
-                      title={listening ? t('aiVoiceListening') : t('aiVoiceStart')}
-                      onClick={toggleVoice}
-                    >
-                      <MicIcon size={16} />
-                    </button>
-                  )}
-                </div>
 
-                <div className="row" style={{ gap: 8 }}>
-                  {!hasRemoteAiKey(config) && (
-                    <span className="t-xs t-muted">{en ? 'Local' : 'محلي'}</span>
-                  )}
+              <div className="ai-composer-pill ai-cgpt-capsule">
+                {(deepResearchMode || imageMode || webSearchMode) && (
+                  <div className="ai-active-mode-bar">
+                    {deepResearchMode && (
+                      <>
+                        <span className="ai-mode-chip ai-mode-chip--deep">
+                          <GlobeIcon size={12} />
+                          <span>{en ? 'Deep Research' : 'بحث عميق'}</span>
+                          <button type="button" aria-label={en ? 'Disable Deep Research' : 'إلغاء البحث العميق'} onClick={() => setDeepResearchMode(false)}>
+                            <CloseIcon size={11} />
+                          </button>
+                        </span>
+                        <div className="row" style={{ gap: 4 }}>
+                          {([
+                            { id: 'fast', label: en ? 'Fast' : 'سريع' },
+                            { id: 'deep', label: en ? 'Deep' : 'عميق' },
+                            { id: 'ultra', label: en ? 'Ultra' : 'شامل' },
+                          ] as Array<{ id: DeepResearchDepth; label: string }>).map((d) => (
+                            <button
+                              key={d.id}
+                              type="button"
+                              className={`ai-depth-btn ${deepResearchDepth === d.id ? 'ai-depth-btn--active' : ''}`}
+                              onClick={() => {
+                                setDeepResearchDepth(d.id)
+                                saveAiConfig({ deepResearchDepth: d.id })
+                              }}
+                            >
+                              {d.label}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                    {imageMode && (
+                      <span className="ai-mode-chip ai-mode-chip--img">
+                        <WandSparkIcon size={12} />
+                        <span>{en ? 'Image Mode' : 'وضع الصور'}</span>
+                        <button type="button" aria-label={en ? 'Disable Image Mode' : 'إلغاء وضع الصور'} onClick={() => setImageMode(false)}>
+                          <CloseIcon size={11} />
+                        </button>
+                      </span>
+                    )}
+                    {webSearchMode && (
+                      <span className="ai-mode-chip ai-mode-chip--web">
+                        <SearchIcon size={12} />
+                        <span>{en ? 'Web Search' : 'بحث الإنترنت'}</span>
+                        <button type="button" aria-label={en ? 'Disable Web Search' : 'إلغاء البحث'} onClick={() => setWebSearchMode(false)}>
+                          <CloseIcon size={11} />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="ai-cgpt-capsule__row">
                   <button
-                    type="submit"
-                    className="ai-send-circle"
-                    aria-label={t('aiSend')}
-                    disabled={(!input.trim() && pendingAttachments.length === 0) || busy}
+                    type="button"
+                    className={`ai-plus-circle ${plusMenuOpen ? 'ai-plus-circle--open' : ''}`}
+                    aria-label={en ? 'Tools, attachments & integrations' : 'أدوات ومرفقات وربط التطبيقات'}
+                    aria-expanded={plusMenuOpen}
+                    onClick={() => {
+                      setPlusMenuOpen((v) => !v)
+                      setModelMenuOpen(false)
+                    }}
                   >
-                    {busy ? <span className="ai-send-spinner" /> : <SendArrowIcon size={17} />}
+                    <PlusIcon size={18} />
                   </button>
+
+                  <textarea
+                    ref={textareaRef}
+                    value={input}
+                    rows={1}
+                    placeholder={listening
+                      ? t('aiVoiceListening')
+                      : editingImageUrl
+                        ? (en ? 'Describe how to edit this image…' : 'اكتب التعديل على الصورة…')
+                        : deepResearchMode
+                          ? (en ? 'Ask anything for Deep Research (understands this chat)…' : 'اطلب بحث عميق (بيفهم سياق كلامنا في الشات)…')
+                          : imageMode
+                            ? (en ? 'Describe an image to create or edit…' : 'اوصف صورة نعملها أو نعدّلها…')
+                            : webSearchMode
+                              ? (en ? 'Search the live web…' : 'ابحث على الإنترنت…')
+                              : (en ? 'Ask anything' : 'اسأل أي حاجة…')}
+                    aria-label={t('aiPlaceholder')}
+                    onChange={(e) => setInput(e.target.value)}
+                    onPaste={handlePaste}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault()
+                        void send()
+                      }
+                    }}
+                  />
+
+                  <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+                    {speechSupported && !busy && (
+                      <button
+                        type="button"
+                        className={`ai-tool-icon-btn ${listening ? 'ai-tool-icon-btn--active' : ''}`}
+                        aria-label={listening ? t('aiVoiceListening') : t('aiVoiceStart')}
+                        onClick={toggleVoice}
+                      >
+                        <MicIcon size={17} />
+                      </button>
+                    )}
+                    {busy ? (
+                      <button
+                        type="button"
+                        className="ai-send-circle ai-send-circle--stop"
+                        aria-label={en ? 'Stop' : 'إيقاف'}
+                        onClick={() => abortControllerRef.current?.abort()}
+                      >
+                        <span className="ai-stop-square" />
+                      </button>
+                    ) : (
+                      <button
+                        type="submit"
+                        className="ai-send-circle"
+                        aria-label={t('aiSend')}
+                        disabled={!input.trim() && pendingAttachments.length === 0}
+                      >
+                        <SendArrowIcon size={17} />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
@@ -2003,6 +2123,18 @@ export function AiAgentDrawer({
       </aside>
 
       <PdfViewerModal doc={viewerDoc} en={en} onClose={() => setViewerDoc(null)} />
+      <CodeControlModal
+        open={codeControlOpen}
+        en={en}
+        onClose={() => setCodeControlOpen(false)}
+        onRunPrompt={(prompt) => { void send(prompt) }}
+      />
+      <ConnectedAppsModal
+        open={connectedAppsOpen}
+        en={en}
+        onClose={() => setConnectedAppsOpen(false)}
+        onRunPrompt={(prompt) => { void send(prompt) }}
+      />
       <ImageEditModal
         sourceDataUrl={studioEditModalUrl}
         en={en}

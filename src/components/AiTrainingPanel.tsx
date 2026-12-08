@@ -17,6 +17,7 @@ import {
 } from '../services/aiMemory'
 import { processUploadedFile } from '../services/aiAttachments'
 import { downloadArtifact, generateFileArtifact } from '../services/pdfGenerator'
+import { loadAiConfig, saveAiConfig, subscribeAiConfig } from '../services/aiConfig'
 
 type TrainTab = 'fact' | 'qa' | 'skill' | 'docs'
 
@@ -26,6 +27,7 @@ export function AiTrainingPanel({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<TrainTab>('fact')
   const [items, setItems] = useState<AiBrainItem[]>(listBrainItems)
   const [stats, setStats] = useState(getBrainStats)
+  const [autoLearn, setAutoLearn] = useState(() => loadAiConfig().autoLearnEnabled)
 
   const [factText, setFactText] = useState('')
   const [qaQ, setQaQ] = useState('')
@@ -44,6 +46,7 @@ export function AiTrainingPanel({ onClose }: { onClose: () => void }) {
     setItems(listBrainItems())
     setStats(getBrainStats())
   }), [])
+  useEffect(() => subscribeAiConfig(() => setAutoLearn(loadAiConfig().autoLearnEnabled)), [])
 
   const flash = (msg: string) => {
     setNotice(msg)
@@ -93,15 +96,44 @@ export function AiTrainingPanel({ onClose }: { onClose: () => void }) {
     <div className="ai-train-panel">
       <div className="row row--between" style={{ gap: 8, marginBottom: 8 }}>
         <div>
-          <strong className="t-sm">🧠 {en ? 'Train Your Personal AI Brain' : 'درّب مساعدك الذكي الشخصي'}</strong>
+          <strong className="t-sm">🧠 {en ? 'Personal AI Brain & Continuous Auto-Learning' : 'الذاكرة الشخصية والتعلم التلقائي المستمر'}</strong>
           <p className="t-xs t-muted">
             {en
-              ? `${stats.facts} facts · ${stats.qa} Q&As · ${stats.skills} skills · ${stats.docs} doc chunks (RAG active on ALL engines!)`
-              : `${stats.facts} معلومة · ${stats.qa} سؤال/جواب · ${stats.skills} مهارة · ${stats.docs} فقرة ملفات (تعمل مع كل المحركات!)`}
+              ? `${stats.facts} facts (${stats.autoLearned} auto-learned) · ${stats.qa} Q&As · ${stats.skills} skills · ${stats.docs} docs`
+              : `${stats.facts} معلومة (${stats.autoLearned} تعلم تلقائي) · ${stats.qa} سؤال/جواب · ${stats.skills} مهارة · ${stats.docs} فقرة`}
           </p>
         </div>
         <Button size="sm" variant="ghost" onClick={onClose}>{en ? 'Back' : 'رجوع'}</Button>
       </div>
+
+      <label
+        className="row row--between"
+        style={{
+          gap: 10,
+          padding: '8px 10px',
+          borderRadius: 10,
+          border: '1px solid var(--line)',
+          background: 'var(--paper-sunk)',
+          marginBottom: 10,
+          cursor: 'pointer',
+        }}
+      >
+        <div>
+          <div className="t-xs" style={{ fontWeight: 700 }}>
+            {en ? 'Auto-Learn from Every Chat' : 'التعلم التلقائي من كلامي واحتياجاتي'}
+          </div>
+          <div className="t-xs t-muted">
+            {en
+              ? 'Silently remembers your style, projects, goals, and preferences across chats.'
+              : 'يتعرف تلقائياً على أسلوبك ومشاريعك وأهدافك واحتياجاتك من كل محادثة ويطبقها دايماً.'}
+          </div>
+        </div>
+        <input
+          type="checkbox"
+          checked={autoLearn}
+          onChange={(e) => saveAiConfig({ autoLearnEnabled: e.target.checked })}
+        />
+      </label>
 
       <div className="row row--wrap" style={{ gap: 6, marginBottom: 10 }}>
         {([

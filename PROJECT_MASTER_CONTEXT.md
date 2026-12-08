@@ -8,7 +8,7 @@
 > the whole document.** This is the single source of truth for every future
 > developer and coding agent.
 
-**Last updated:** 2026-12-06 (2.1.0 ChatGPT/Gemini AI Studio, 10-Model Gemini 4 + Groq 120B Switcher, In-App PDF Viewer, Strict Theme Isolation & Native Android DeviceBridge — 70 Tools)
+**Last updated:** 2026-12-09 (2.5.0 ChatGPT Mobile UI, Context-Aware Deep Research, Continuous Auto-Learning Brain, AI Code Control & Visual Diff Studio, Real Connected Accounts & Official Android Notification Bridge — 119 Tools)
 
 ---
 
@@ -21,7 +21,7 @@
 | Distribution repository | `Mohamedtarek100/al-helm-app` (public artifacts only — never source) |
 | Main development branch | `master` |
 | Android application ID | `com.alhelm.studyplanner` |
-| Current version | **2.1.0** (versionCode **24**) — see §7 for the release state |
+| Current version | **2.5.0** (versionCode **31**) — see §7 for the release state |
 | Production Supabase project ref | `warepmhybetvjzgvpuqf` |
 | Production Supabase URL | `https://warepmhybetvjzgvpuqf.supabase.co` |
 | Firebase project | `ulife-e4b04` — **Android FCM only** (see §3.8) |
@@ -411,3 +411,6 @@ Baseline established by the previous agent. Known defects: silent alarms, unreli
 
 ## 7.15 — v2.4.1 (versionCode 30): Smart Whiteboard Add-Task Fix & Edge-to-Edge Mobile HUD
 - **2026-12-07** — 2.4.1 (versionCode 30). Fixed adding tasks from Smart Whiteboard (dedicated `+ Task` HUD modal, touch-safe sticky/text `+ Task` buttons immune to drag capture, normalized priorities/dates + error handling + guaranteed AI fallback tasks), viewport-locked `/whiteboard` above mobile bottom nav in `app-shell.css`, hid duplicate AI FAB on `/whiteboard`, replaced topbar with floating glass HUD + non-clipped bottom dock with Ink/Color/Size popover, and added `SmartWhiteboard.test.tsx`.
+
+## 7.16 — v2.5.0 (versionCode 31): Authentic ChatGPT Mobile UI, Context-Aware Deep Research, Auto-Learn Brain, AI App Code Control & Visual Diff Studio, Connected Accounts Hub & Official Android Notification Bridge (119 AI Tools)
+- **2026-12-09** — 2.5.0 (versionCode 31). Upgraded Deep Research (`supabase/functions/ai-chat`, `deepResearch.ts`, `aiAgent.ts`) to read full recent conversation history + learned profile + app state (`conversationContext`), route search engines by domain (Google Grounding + Wikipedia + DuckDuckGo for general/business/Arabic queries; SO/GitHub/HN/arXiv only for technical/academic topics), and present sleek collapsible report headers. Redesigned `AiAgentDrawer.tsx` & `workspace-cs.css` into an authentic full-bleed ChatGPT Mobile layout (minimal 3-part header, clean welcome pills, borderless assistant prose, icon-only message actions, floating bottom capsule with circular `+` action sheet, fixed duplicate follow-ups). Added continuous `autoLearnEnabled` memory extraction (`aiMemory.ts` + Edge `extract_memories` + inline Manage/Forget pill), targeted GitHub diff patching + PR creation + `CodeControlModal.tsx` (visual red/green Diff approval card), and real **Connected Accounts Hub** (`connectedApps.ts`, `ConnectedAppsModal.tsx`) + official Android `NotificationBridgeService.java` (`NotificationListenerService` + `RemoteInput` direct reply for WhatsApp/Messenger/Gmail/Outlook) + media controls in `DeviceBridgePlugin.java` (119 total AI tools, 1,022 tests green).

@@ -47,6 +47,8 @@ export interface AiConfig {
   voiceReply: boolean
   /** Unrestricted full-app agency: execute user-owned app modifications & bulk deletes immediately without confirmation popups (with 1-tap Undo!). */
   unrestrictedMode: boolean
+  /** Automatically learn durable user preferences, projects, style & recurring needs from conversations. */
+  autoLearnEnabled: boolean
   deepResearchDepth: 'fast' | 'deep' | 'ultra'
 }
 
@@ -175,6 +177,7 @@ export function loadAiConfig(): AiConfig {
     persona: 'copilot',
     voiceReply: false,
     unrestrictedMode: true,
+    autoLearnEnabled: true,
     deepResearchDepth: 'deep',
   }
   try {
@@ -207,6 +210,7 @@ export function loadAiConfig(): AiConfig {
       persona,
       voiceReply: parsed.voiceReply === true,
       unrestrictedMode: parsed.unrestrictedMode !== false,
+      autoLearnEnabled: parsed.autoLearnEnabled !== false,
       deepResearchDepth: parsed.deepResearchDepth && validDepths.has(parsed.deepResearchDepth)
         ? parsed.deepResearchDepth
         : 'deep',
@@ -237,6 +241,7 @@ export function saveAiConfig(next: Partial<AiConfig>): AiConfig {
     persona: next.persona ?? current.persona,
     voiceReply: next.voiceReply !== undefined ? Boolean(next.voiceReply) : current.voiceReply,
     unrestrictedMode: next.unrestrictedMode !== undefined ? Boolean(next.unrestrictedMode) : current.unrestrictedMode,
+    autoLearnEnabled: next.autoLearnEnabled !== undefined ? Boolean(next.autoLearnEnabled) : current.autoLearnEnabled,
     deepResearchDepth: next.deepResearchDepth ?? current.deepResearchDepth,
   }
   try {

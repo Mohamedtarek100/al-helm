@@ -8,11 +8,23 @@ import {
   type ToolSourceItem,
 } from './aiTools'
 import { emitAgentProgress } from './aiProgress'
-import { runDeepResearchAgent, type DeepResearchDepth, type DeepResearchResult } from './deepResearch'
+import {
+  buildDeepResearchConversationContext,
+  runDeepResearchAgent,
+  type DeepResearchDepth,
+  type DeepResearchResult,
+} from './deepResearch'
 import { lookupCsKnowledge } from './aiKnowledge'
 import { normalizeArabic, parseNaturalDate, parseNaturalTime, splitCompoundCommands } from './aiNlu'
 import { formatAttachmentsForPrompt, type AiAttachment } from './aiAttachments'
-import { buildTrainedMemoryContext, matchTrainedSkill, searchAiBrain } from './aiMemory'
+import {
+  autoLearnFromUserMessage,
+  buildTrainedMemoryContext,
+  matchTrainedSkill,
+  maybeRunBackgroundCloudAutoLearn,
+  searchAiBrain,
+  type AiBrainItem,
+} from './aiMemory'
 import { PuterAuthRequiredError, runPuterTextChat, runPuterVisionPrompt } from './puterEngine'
 import { ensureWebLlmEngine, parseInlineToolCalls } from './webLlmEngine'
 import { runWllamaChat } from './wllamaEngine'
@@ -29,6 +41,7 @@ export interface AiChatMessage {
   sources?: ToolSourceItem[]
   followUps?: string[]
   researchStats?: DeepResearchResult['stats']
+  learnedItems?: AiBrainItem[]
   pending?: PendingToolConfirmation | null
   puterAuthNeeded?: boolean
   usedModel?: string
@@ -42,6 +55,7 @@ export interface AgentTurnResult {
   sources?: ToolSourceItem[]
   followUps?: string[]
   researchStats?: DeepResearchResult['stats']
+  learnedItems?: AiBrainItem[]
   pending: PendingToolConfirmation | null
   puterAuthNeeded?: boolean
   usedModel?: string
@@ -170,8 +184,8 @@ function buildSystemPrompt(config: AiConfig, userQuery = '', webSearchMode = fal
     '• Real AI Image Generation & Editing Studio: `generate_image` (create high-res photos, logos, posters, 3D, illustrations, anime in any aspect ratio directly inside chat!) and `edit_image` (edit attached photos OR previously generated images — supports BOTH AI generative restyling/background/object edits AND exact lossless pixel filters, brightness/contrast/saturation, rotate, flip, crop, and Arabic/English text captions!).',
     '• Multi-Minute Deep Research & Live Web Search: `deep_research` (multi-wave research agent that plans sub-questions, searches Google Grounding + Wikipedia + arXiv + GitHub + SO + HN, reads full pages, verifies gaps, and synthesizes a cited executive report), `web_search` (live grounded search), and `read_url` (articles, docs, YouTube videos). Always cite clickable links as `[Title](https://...)`.',
     '• Real Code Execution, Visual Charts & PDF: `run_code` (real cloud Python + live JS/HTML sandbox), `generate_pdf` (Arabic RTL + English viewable in-app), `generate_file`, `run_code_sandbox`. Emit ```chart JSON blocks like `{"type":"bar","title":"...","data":[{"label":"Mon","value":45}]}` whenever presenting statistics.',
-    '• Real Native Android Mobile Control & My Company Hub: `toggle_flashlight`, `set_volume`, `vibrate_device`, `set_timer`, `add_calendar_event`, `list_installed_apps`, `launch_app`, `open_url`, `share_text`, `copy_to_clipboard`, `search_contacts`, `call_phone`, `send_sms`, `send_whatsapp`, `compose_email`, `open_email_inbox`, `set_native_alarm`, `open_mobile_app`, `open_maps`, `get_device_status`, `clear_app_cache`, `open_device_settings`, `get_company_overview`, `update_company_profile`, `add_company_okr`, `update_company_okr_progress`, `add_company_project`, `add_company_transaction`.',
-    '• Live App Self-Modification, GitHub & Personal AI Brain: `apply_live_css_patch`, `create_custom_widget`, `list_live_patches`, `rollback_live_patch`, `get_app_architecture`, `github_list_files`, `github_read_file`, `github_propose_code_edit`, `train_ai_memory`, `train_ai_qa`, `train_ai_skill`, `search_ai_memory`.',
+    '• Real Native Android Mobile Control, Connected Accounts & My Company Hub: `get_connected_apps_status`, `gmail_list_emails`, `gmail_read_email`, `gmail_send_email`, `gmail_manage_email`, `outlook_list_emails`, `outlook_send_email`, `outlook_list_calendar`, `whatsapp_send_direct`, `facebook_list_posts`, `facebook_publish_post`, `read_mobile_notifications`, `reply_mobile_notification`, `control_media_playback`, plus `toggle_flashlight`, `set_volume`, `vibrate_device`, `set_timer`, `add_calendar_event`, `list_installed_apps`, `launch_app`, `open_url`, `share_text`, `copy_to_clipboard`, `search_contacts`, `call_phone`, `send_sms`, `send_whatsapp`, `compose_email`, `open_email_inbox`, `set_native_alarm`, `open_mobile_app`, `open_maps`, `get_device_status`, `clear_app_cache`, `open_device_settings`, `get_company_overview`, `update_company_profile`, `add_company_okr`, `update_company_okr_progress`, `add_company_project`, `add_company_transaction`.',
+    '• Real App Code Self-Control & Continuous Learning Brain: `github_search_code`, `github_list_files`, `github_read_file`, `github_patch_file` (preferred targeted diff edit — ALWAYS shows a visual Diff Preview and waits for explicit user approval!), `github_propose_code_edit`, `github_create_pr`, `apply_live_css_patch`, `create_custom_widget`, `list_live_patches`, `rollback_live_patch`, `get_app_architecture`, `train_ai_memory`, `train_ai_qa`, `train_ai_skill`, `search_ai_memory`.',
     '',
     'CRITICAL EXECUTION & PROFESSIONALISM RULES:',
     config.unrestrictedMode
@@ -180,7 +194,7 @@ function buildSystemPrompt(config: AiConfig, userQuery = '', webSearchMode = fal
     '2. BULK ACTIONS FIRST: Whenever the user asks to delete, clear, complete, or reschedule MULTIPLE or ALL tasks/items (e.g. "امسح التسكات اللي عليا", "امسح كل المهام", "شيل الملاحظات", "delete my tasks"), NEVER delete them one-by-one! Call `bulk_delete_tasks` / `bulk_complete_tasks` / `bulk_update_tasks` / `bulk_delete_items` ONCE to complete the ENTIRE request in a single instant call, then report the exact count and titles.',
     '3. IMAGES: Whenever the user asks you to create/draw/design/generate/send an image, ALWAYS call `generate_image` directly — never say you cannot generate images! Whenever the user asks to edit/modify/restyle/filter/crop/add text to an attached or recent image, ALWAYS call `edit_image` directly.',
     '4. DEEP RESEARCH: Whenever the user explicitly asks for deep research ("ديب سيرش", "بحث عميق", "تقرير بحثي شامل بالمصادر"), call `deep_research` (or `web_search` with `deep: true` for fast lookups).',
-    '5. REAL DATA ONLY: For app reports/stats, ALWAYS call `generate_report`, `get_full_snapshot`, `get_company_overview`, or `analyze_productivity` first — never invent numbers.',
+    '5. REAL DATA & CONNECTED APPS: For app reports/stats, call `generate_report`/`get_full_snapshot`/`get_company_overview` first. When the user asks to check/send Gmail, Outlook, WhatsApp, Facebook, or mobile notifications, use the real connected-account tools (`gmail_list_emails`, `outlook_list_emails`, `read_mobile_notifications`, `reply_mobile_notification`, `whatsapp_send_direct`, `facebook_list_posts`, `facebook_publish_post`) — and if an account is not connected yet, tell the user honestly and guide them to tap Connected Apps in the menu. For app code edits, ALWAYS read the target file first with `github_search_code` + `github_read_file`, then propose a clean targeted edit using `github_patch_file` so the user sees the exact visual diff before approving!',
     '6. RESPONSE CRAFT: Lead immediately with the direct answer or executed result — zero filler, zero repeating the prompt, zero robotic disclaimers. Use clean headings, bold metrics, compact tables, runnable code blocks, and crisp bullet points. At the very end of helpful conversational replies, optionally append 2–3 short smart next-step follow-up prompts inside an HTML comment like `<!--followups:["اقتراح 1","اقتراح 2","اقتراح 3"]-->` matching the user’s language.',
     ...(hasActiveImage ? ['ACTIVE IMAGE CONTEXT: There is a live image available in this conversation! If the user asks to edit, enhance, restyle, crop, filter, change background, or add text to it, call `edit_image` immediately.'] : []),
     ...(webSearchMode ? ['IMPORTANT: Live Web Search mode is ON! You MUST call `web_search` (with `deep: true`) or `read_url` FIRST before answering, and cite clickable `[Title](https://...)` links.'] : []),
@@ -298,12 +312,13 @@ async function runGeminiTurn(
     contents.push({ role: 'model', parts })
     const responseParts: GeminiPart[] = []
     for (const call of calls) {
-      const outcome = await executeAgentTool(call.functionCall.name, call.functionCall.args ?? {}, {
-        navigate,
-        unrestricted: config.unrestrictedMode,
-        activeImageDataUrl,
-        signal: options.signal,
-      })
+    const outcome = await executeAgentTool(call.functionCall.name, call.functionCall.args ?? {}, {
+      navigate,
+      unrestricted: config.unrestrictedMode,
+      activeImageDataUrl,
+      conversationContext: buildDeepResearchConversationContext(history, buildTrainedMemoryContext(userText, 1100)),
+      signal: options.signal,
+    })
       if (outcome.status === 'needs_confirmation') {
         pending = outcome.pending
         responseParts.push({
@@ -426,6 +441,7 @@ async function runOpenAiTurn(
         navigate,
         unrestricted: config.unrestrictedMode,
         activeImageDataUrl,
+        conversationContext: buildDeepResearchConversationContext(history, buildTrainedMemoryContext(userText, 1100)),
         signal: options.signal,
       })
       if (outcome.status === 'needs_confirmation') {
@@ -963,6 +979,7 @@ async function runCloudGatewayTurn(
             navigate,
             unrestricted: config.unrestrictedMode,
             activeImageDataUrl,
+            conversationContext: buildDeepResearchConversationContext(history, buildTrainedMemoryContext(userText, 1100)),
             signal: options.signal,
           })
           if (outcome.status === 'needs_confirmation') {
@@ -1923,18 +1940,37 @@ export async function runAiAgentTurn(
   const config = loadAiConfig()
   const ar = /[\u0600-\u06FF]/.test(trimmed) || getState().settings.language === 'ar'
 
-  // 1. Direct Deep Research Mode (either toggle ON or explicit trigger phrase)
+  // 0. Continuous Auto-Learning: learn durable preferences, goals, projects & needs automatically from user turns!
+  const learnedNow: AiBrainItem[] = config.autoLearnEnabled && trimmed
+    ? autoLearnFromUserMessage(trimmed)
+    : []
+  if (config.autoLearnEnabled && trimmed && config.provider === 'cloud') {
+    const recentUserTexts = [...history.filter((m) => m.role === 'user').map((m) => m.content), trimmed]
+    void maybeRunBackgroundCloudAutoLearn(recentUserTexts)
+  }
+
+  const attachLearned = (res: AgentTurnResult): AgentTurnResult => (
+    learnedNow.length > 0 ? { ...res, learnedItems: learnedNow } : res
+  )
+
+  // 1. Direct Deep Research Mode (either toggle ON or explicit trigger phrase) — 100% CONVERSATION-AWARE!
   const explicitDeepResearch = /^(?:ديب\s*سيرش|بحث\s*عميق|ابحث\s*بعمق|deep\s*research)\b/i.test(trimmed)
   if ((options.deepResearchMode || explicitDeepResearch) && trimmed && hasRemoteAiKey(config)) {
     const cleanTopic = trimmed.replace(/^(?:ديب\s*سيرش|بحث\s*عميق|ابحث\s*بعمق|deep\s*research)\s*(?:عن|في|حول|on|about|:|-)?\s*/i, '').trim() || trimmed
     const depth = options.deepResearchDepth ?? config.deepResearchDepth ?? 'deep'
+    const profileAndAppCtx = [
+      buildTrainedMemoryContext(cleanTopic, 1100),
+      `App Context: ${buildCompactContext().slice(0, 700)}`,
+    ].filter(Boolean).join('\n')
+    const conversationContext = buildDeepResearchConversationContext(history, profileAndAppCtx)
     const dr = await runDeepResearchAgent({
       topic: cleanTopic,
       language: ar ? 'ar' : 'en',
       depth,
+      conversationContext,
       signal: options.signal,
     })
-    return {
+    return attachLearned({
       reply: dr.report,
       actions: [{
         tool: 'deep_research',
@@ -1952,7 +1988,7 @@ export async function runAiAgentTurn(
       pending: null,
       usedModel: dr.stats.model ?? 'deep-research',
       usedProvider: 'gemini',
-    }
+    })
   }
 
   // 2. Direct Image Create / Edit Mode toggle
@@ -1966,7 +2002,7 @@ export async function runAiAgentTurn(
       { navigate, unrestricted: config.unrestrictedMode, activeImageDataUrl: activeImage, signal: options.signal },
     )
     if (outcome.status === 'done') {
-      return {
+      return attachLearned({
         reply: outcome.record.ok
           ? (shouldEdit
               ? (ar ? 'تم تعديل الصورة بنجاح! 🎨 تقدر تحملها أو تعدلها تاني بالذكاء أو الفلاتر أو تضيفها للسبورة.' : 'Edited your image! 🎨 Download it, refine further, or send straight to Whiteboard.')
@@ -1979,37 +2015,37 @@ export async function runAiAgentTurn(
         pending: null,
         usedModel: 'image-studio',
         usedProvider: 'cloud',
-      }
+      })
     }
   }
 
   // 3. Custom user-taught skills ("لما أقولك X اعمل Y") & explicit inline training execute immediately!
   const isExplicitTrain = /^(?:لما\s+(?:اقولك|أقولك|اكتبلك|أكتبلك)|when\s+i\s+say|اتعلم|تعلّم|تعلم|افتكر|تذكر|احفظ المعلومة|احفظ المعلومه|احفظ عني|سجل في ذاكرتك|سجل عندك|remember\s+that|memorize\s+that)/i.test(trimmed)
   if (matchTrainedSkill(trimmed) || isExplicitTrain) {
-    return runLocalCommandTurn(userText, navigate, attachments)
+    return attachLearned(await runLocalCommandTurn(userText, navigate, attachments))
   }
   if (!hasRemoteAiKey(config)) {
-    return runLocalCommandTurn(userText, navigate, attachments)
+    return attachLearned(await runLocalCommandTurn(userText, navigate, attachments))
   }
   if (config.provider === 'cloud') {
-    return runCloudGatewayTurn(config, history, userText, navigate, attachments, options)
+    return attachLearned(await runCloudGatewayTurn(config, history, userText, navigate, attachments, options))
   }
   if (config.provider === 'wllama') {
-    return runWllamaTurn(config, history, userText, navigate, attachments)
+    return attachLearned(await runWllamaTurn(config, history, userText, navigate, attachments))
   }
   if (config.provider === 'pollinations') {
-    return runPollinationsTurn(config, history, userText, navigate, attachments)
+    return attachLearned(await runPollinationsTurn(config, history, userText, navigate, attachments))
   }
   if (config.provider === 'puter') {
-    return runPuterTurn(config, history, userText, navigate, attachments)
+    return attachLearned(await runPuterTurn(config, history, userText, navigate, attachments))
   }
   if (config.provider === 'webllm') {
-    return runWebLlmTurn(config, history, userText, navigate, attachments)
+    return attachLearned(await runWebLlmTurn(config, history, userText, navigate, attachments))
   }
   if (config.provider === 'gemini') {
-    return runGeminiTurn(config, history, userText, navigate, attachments, options)
+    return attachLearned(await runGeminiTurn(config, history, userText, navigate, attachments, options))
   }
-  return runOpenAiTurn(config, history, userText, navigate, attachments, options)
+  return attachLearned(await runOpenAiTurn(config, history, userText, navigate, attachments, options))
 }
 
 export async function confirmPendingAiAction(

@@ -26,6 +26,7 @@ import type { ToolSourceItem } from './aiTools'
 export type DeepResearchDepth = 'fast' | 'deep' | 'ultra'
 
 export interface DeepResearchPlan {
+  resolvedTopic: string
   objective: string
   subQuestions: string[]
   queries: string[]
@@ -35,6 +36,7 @@ export interface DeepResearchPlan {
 export interface DeepResearchLiveState {
   active: boolean
   topic: string
+  resolvedTopic?: string
   depth: DeepResearchDepth
   startedAt: number
   phaseIndex: number
@@ -59,6 +61,8 @@ export interface DeepResearchResult {
     pagesRead: number
     wavesCompleted: number
     depth: DeepResearchDepth
+    resolvedTopic?: string
+    usedChatContext?: boolean
     model?: string
     stoppedEarly?: boolean
   }
@@ -112,24 +116,44 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+export function buildDeepResearchConversationContext(
+  history: Array<{ role: 'user' | 'assistant'; content: string }>,
+  userProfileContext = '',
+): string {
+  const recent = history
+    .filter((m) => m.content && m.content.trim().length > 0)
+    .slice(-10)
+    .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content.replace(/\s+/g, ' ').trim().slice(0, 480)}`)
+  const blocks: string[] = []
+  if (userProfileContext.trim()) {
+    blocks.push(`USER PROFILE & LEARNED NEEDS:\n${userProfileContext.trim().slice(0, 1200)}`)
+  }
+  if (recent.length > 0) {
+    blocks.push(`RECENT CONVERSATION HISTORY:\n${recent.join('\n')}`)
+  }
+  return blocks.join('\n\n').slice(0, 5600)
+}
+
 export async function runDeepResearchAgent(options: {
   topic: string
   language: 'ar' | 'en'
   depth?: DeepResearchDepth
+  conversationContext?: string
   signal?: AbortSignal
 }): Promise<DeepResearchResult> {
   const { topic, language, signal } = options
+  const conversationContext = (options.conversationContext ?? '').trim()
   const depth: DeepResearchDepth = options.depth ?? 'deep'
   const ar = language === 'ar' || /[\u0600-\u06FF]/.test(topic)
   const startedAt = Date.now()
   const totalPhases = depth === 'ultra' ? 6 : 5
 
-  // Depth tuning: genuine multi-wave reading & gap-checking!
+  // Depth tuning: focused, high-signal multi-wave reading & gap-checking!
   const cfg = depth === 'ultra'
-    ? { maxWave1Queries: 7, maxWave1Pages: 8, gapWaves: 2, maxFollowUpPages: 6, paceMs: 1200 }
+    ? { maxWave1Queries: 6, maxWave1Pages: 7, gapWaves: 2, maxFollowUpPages: 5, paceMs: 900 }
     : depth === 'deep'
-      ? { maxWave1Queries: 5, maxWave1Pages: 6, gapWaves: 1, maxFollowUpPages: 4, paceMs: 900 }
-      : { maxWave1Queries: 3, maxWave1Pages: 3, gapWaves: 1, maxFollowUpPages: 2, paceMs: 450 }
+      ? { maxWave1Queries: 4, maxWave1Pages: 5, gapWaves: 1, maxFollowUpPages: 3, paceMs: 650 }
+      : { maxWave1Queries: 3, maxWave1Pages: 3, gapWaves: 1, maxFollowUpPages: 2, paceMs: 350 }
 
   const sourcesByUrl = new Map<string, ToolSourceItem>()
   const evidenceNotes: string[] = []
@@ -146,7 +170,9 @@ export async function runDeepResearchAgent(options: {
     startedAt,
     phaseIndex: 1,
     totalPhases,
-    phaseLabel: ar ? 'المرحلة 1: تحليل الموضوع وتصميم خطة البحث العميق…' : 'Phase 1: Designing multi-angle research plan…',
+    phaseLabel: ar
+      ? (conversationContext ? 'مراجعة سياق المحادثة وتحديد محاور البحث…' : 'تحليل السؤال وتصميم خطة البحث…')
+      : (conversationContext ? 'Reviewing chat context & planning research…' : 'Analyzing question & planning research…'),
     queriesRun: 0,
     sourcesFound: 0,
     pagesRead: 0,
@@ -193,16 +219,19 @@ export async function runDeepResearchAgent(options: {
 
   publishResearchState({ ...live })
 
-  // ---------------- PHASE 1: RESEARCH PLAN ----------------
+  // ---------------- PHASE 1: CONTEXT-AWARE RESEARCH PLAN ----------------
   let plan: DeepResearchPlan = {
+    resolvedTopic: topic,
     objective: topic,
     subQuestions: [topic],
-    queries: [topic, `${topic} overview analysis`, `${topic} latest statistics benchmarks`],
+    queries: [topic, `${topic} analysis`, `${topic} statistics comparison`],
     sections: ['Executive Summary', 'Detailed Analysis', 'Comparisons', 'Recommendations'],
   }
 
   const planLogId = pushLog(
-    ar ? 'تخطيط محاور البحث العميق والأسئلة الفرعية…' : 'Planning deep research angles & sub-questions…',
+    ar
+      ? (conversationContext ? 'مراجعة محادثتنا السابقة وتحديد خطة البحث…' : 'تخطيط محاور البحث والأسئلة الفرعية…')
+      : (conversationContext ? 'Reading conversation context & building plan…' : 'Planning research angles & sub-questions…'),
   )
   try {
     const planRes = await runCloudDeepResearchStep({
@@ -210,24 +239,30 @@ export async function runDeepResearchAgent(options: {
       topic,
       language: ar ? 'ar' : 'en',
       depth,
+      conversationContext: conversationContext || undefined,
     })
     const parsed = extractJsonObject(planRes.text)
     if (parsed) {
       const qs = Array.isArray(parsed.queries) ? parsed.queries.map(String).filter(Boolean) : []
       const sqs = Array.isArray(parsed.subQuestions) ? parsed.subQuestions.map(String).filter(Boolean) : []
       const secs = Array.isArray(parsed.sections) ? parsed.sections.map(String).filter(Boolean) : []
+      const resolvedTopic = String(parsed.resolvedTopic || parsed.objective || topic).trim()
       plan = {
-        objective: String(parsed.objective || topic),
-        subQuestions: sqs.length ? sqs : [topic],
-        queries: qs.length ? qs.slice(0, cfg.maxWave1Queries) : plan.queries,
+        resolvedTopic: resolvedTopic || topic,
+        objective: String(parsed.objective || resolvedTopic || topic),
+        subQuestions: sqs.length ? sqs : [resolvedTopic || topic],
+        queries: qs.length ? qs.slice(0, cfg.maxWave1Queries) : [resolvedTopic, `${resolvedTopic} latest data`],
         sections: secs.length ? secs : plan.sections,
       }
     }
+    live.resolvedTopic = plan.resolvedTopic
     live.objective = plan.objective
-    updateLog(planLogId, 'done', `${plan.queries.length} ${ar ? 'محاور بحث' : 'queries'}`)
+    updateLog(planLogId, 'done', `${plan.queries.length} ${ar ? 'محاور' : 'queries'}`)
   } catch {
-    updateLog(planLogId, 'error', ar ? 'خطة افتراضية' : 'Fallback plan')
+    updateLog(planLogId, 'error', ar ? 'خطة مباشرة' : 'Direct plan')
   }
+
+  const activeTopic = plan.resolvedTopic || topic
 
   // ---------------- PHASE 2: WAVE 1 MULTI-ENGINE DISCOVERY ----------------
   if (!signal?.aborted) {
@@ -278,7 +313,7 @@ export async function runDeepResearchAgent(options: {
         try {
           const read = await runCloudReadUrl(
             src.url,
-            `Extract concrete facts, statistics, dates, arguments, and technical findings directly relevant to: "${topic}". Be dense and accurate.`,
+            `Extract concrete facts, statistics, dates, arguments, and findings directly relevant to: "${activeTopic}". Be dense and accurate.`,
           )
           pagesRead += 1
           for (const extra of read.sources) registerSource(extra)
@@ -307,9 +342,10 @@ export async function runDeepResearchAgent(options: {
       try {
         const gapRes = await runCloudDeepResearchStep({
           stage: 'gap_check',
-          topic,
+          topic: activeTopic,
           language: ar ? 'ar' : 'en',
           depth,
+          conversationContext: conversationContext || undefined,
           context: evidenceNotes.join('\n\n').slice(0, 18_000),
         })
         const parsed = extractJsonObject(gapRes.text)
@@ -356,7 +392,7 @@ export async function runDeepResearchAgent(options: {
         const rId = pushLog(ar ? `قراءة مصدر تكميلي: ${hostOf(src.url)}` : `Reading verification source: ${hostOf(src.url)}`)
         readUrls.add(src.url)
         try {
-          const read = await runCloudReadUrl(src.url, `Verify claims, statistics, and counterarguments about: "${topic}".`)
+          const read = await runCloudReadUrl(src.url, `Verify claims, statistics, and counterarguments about: "${activeTopic}".`)
           pagesRead += 1
           if (read.content.trim()) {
             evidenceNotes.push(`### Verified Source [${src.title}](${src.url})\n${read.content.slice(0, 1800)}`)
@@ -405,9 +441,10 @@ export async function runDeepResearchAgent(options: {
   try {
     const synthRes = await runCloudDeepResearchStep({
       stage: 'synthesize',
-      topic,
+      topic: activeTopic,
       language: ar ? 'ar' : 'en',
       depth,
+      conversationContext: conversationContext || undefined,
       context: combinedEvidence,
     })
     report = synthRes.text
@@ -416,7 +453,7 @@ export async function runDeepResearchAgent(options: {
   } catch {
     updateLog(synthId, 'error')
     report = [
-      `# ${ar ? 'تقرير البحث العميق' : 'Deep Research Report'}: ${topic}`,
+      `# ${activeTopic}`,
       '',
       evidenceNotes.slice(0, 6).join('\n\n') || (ar ? 'تعذر إكمال التوليد السحابي — إليك المصادر التي تم جمعها:' : 'Synthesis temporarily unavailable — here are the collected sources:'),
       '',
@@ -425,18 +462,10 @@ export async function runDeepResearchAgent(options: {
   }
 
   const durationSeconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000))
-  const mins = Math.floor(durationSeconds / 60)
-  const secs = durationSeconds % 60
-  const durationBadge = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`
-
-  const metaFooter = ar
-    ? `\n\n---\n> 🔬 **ملخص جلسة البحث العميق**: المدة **${durationBadge}** · **${queriesRun}** استعلام بحث · **${allSources.length}** مصدر تم فحصه · **${pagesRead}** صفحة مقروءة بعمق · **${wavesCompleted}** موجات تحقق${stoppedEarly ? ' (تم التوليد مبكراً بناءً على طلبك)' : ''}.`
-    : `\n\n---\n> 🔬 **Deep Research Telemetry**: **${durationBadge}** · **${queriesRun}** search queries · **${allSources.length}** unique sources discovered · **${pagesRead}** full pages deeply read · **${wavesCompleted}** verification waves${stoppedEarly ? ' (synthesized early at your request)' : ''}.`
-
   publishResearchState(null)
 
   return {
-    report: `${report.trim()}${metaFooter}`,
+    report: report.trim(),
     sources: allSources.slice(0, 18),
     stats: {
       durationSeconds,
@@ -445,6 +474,8 @@ export async function runDeepResearchAgent(options: {
       pagesRead,
       wavesCompleted,
       depth,
+      resolvedTopic: activeTopic,
+      usedChatContext: Boolean(conversationContext),
       model: synthModel,
       stoppedEarly,
     },

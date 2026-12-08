@@ -14,8 +14,10 @@
  */
 
 import { normalizeArabic } from './aiNlu'
+import { runCloudExtractMemories } from './aiCloudActions'
 
 export type BrainItemKind = 'fact' | 'qa' | 'skill' | 'doc'
+export type BrainMemoryCategory = 'preference' | 'goal' | 'project' | 'style' | 'personal' | 'need'
 
 export interface AiBrainItem {
   id: string
@@ -25,6 +27,8 @@ export interface AiBrainItem {
   /** Trained answer, fact text, macro command string, or document chunk body. */
   content: string
   tags: string[]
+  category?: BrainMemoryCategory
+  autoLearned?: boolean
   createdAt: string
   hits: number
 }
@@ -107,20 +111,57 @@ function trigrams(text: string): Set<string> {
   return out
 }
 
-export function addBrainFact(fact: string, title?: string, tags: string[] = []): AiBrainItem {
-  const clean = fact.trim()
+function jaccardSimilarity(a: string, b: string): number {
+  const ta = new Set(tokenize(a))
+  const tb = new Set(tokenize(b))
+  if (ta.size === 0 || tb.size === 0) return 0
+  let inter = 0
+  ta.forEach((t) => { if (tb.has(t)) inter += 1 })
+  return inter / Math.max(1, ta.size + tb.size - inter)
+}
+
+export function addBrainFact(
+  fact: string,
+  title?: string,
+  tags: string[] = [],
+  opts?: { category?: BrainMemoryCategory; autoLearned?: boolean },
+): AiBrainItem {
+  const clean = fact.trim().replace(/\s+/g, ' ')
   if (!clean) throw new Error('Fact content is required.')
   const items = listBrainItems()
+  const normNew = normalizeArabic(clean).toLowerCase()
+  // Deduplicate / merge if a very similar fact already exists
+  const existingIdx = items.findIndex((i) => {
+    if (i.kind !== 'fact') return false
+    const normOld = normalizeArabic(i.content).toLowerCase()
+    return normOld === normNew
+      || (normOld.length >= 12 && (normOld.includes(normNew) || normNew.includes(normOld)))
+      || jaccardSimilarity(i.content, clean) >= 0.72
+  })
+  const mergedTags = Array.from(new Set([
+    ...tags,
+    ...(opts?.category ? [opts.category] : []),
+    ...(opts?.autoLearned ? ['auto-learned'] : []),
+  ]))
+  const existing = existingIdx >= 0 ? items[existingIdx] : null
+  const bestContent = existing && existing.content.length > clean.length && normalizeArabic(existing.content).toLowerCase().includes(normNew)
+    ? existing.content
+    : clean
   const item: AiBrainItem = {
-    id: `br_fact_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    id: existing ? existing.id : `br_fact_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     kind: 'fact',
-    title: (title?.trim() || clean.slice(0, 56)),
-    content: clean.slice(0, 1200),
-    tags,
+    title: (title?.trim() || bestContent.slice(0, 56)),
+    content: bestContent.slice(0, 1200),
+    tags: mergedTags,
+    category: opts?.category ?? (existing ? existing.category : undefined),
+    autoLearned: opts?.autoLearned ?? (existing ? existing.autoLearned : false),
     createdAt: new Date().toISOString(),
-    hits: 0,
+    hits: existing ? existing.hits : 0,
   }
-  saveBrainItems([item, ...items])
+  const next = existingIdx >= 0
+    ? items.map((x, idx) => (idx === existingIdx ? item : x))
+    : [item, ...items]
+  saveBrainItems(next)
   return item
 }
 
@@ -221,10 +262,156 @@ export function getBrainStats() {
   return {
     total: items.length,
     facts: items.filter((i) => i.kind === 'fact').length,
+    autoLearned: items.filter((i) => i.autoLearned || i.tags.includes('auto-learned')).length,
     qa: items.filter((i) => i.kind === 'qa').length,
     skills: items.filter((i) => i.kind === 'skill').length,
     docs: items.filter((i) => i.kind === 'doc').length,
   }
+}
+
+interface AutoLearnPattern {
+  regex: RegExp
+  category: BrainMemoryCategory
+  titleAr: string
+  titleEn: string
+}
+
+const AUTO_LEARN_PATTERNS: AutoLearnPattern[] = [
+  {
+    regex: /(?:اسمي|أنا اسمي|انا اسمي|my name is|call me)\s+([^\n.,،!؟?]{2,50})/i,
+    category: 'personal',
+    titleAr: 'الاسم الشخصي',
+    titleEn: 'User name',
+  },
+  {
+    regex: /(?:أنا|انا)\s+(?:شغال|بشتغل|مهندس|مطور|مطوّر|مبرمج|طالب|صاحب|مؤسس|مدير|دكتور|مصمم)\s+([^\n.!?؟]{4,140})/i,
+    category: 'personal',
+    titleAr: 'الدور والعمل',
+    titleEn: 'Role & background',
+  },
+  {
+    regex: /(?:i(?:'m| am)\s+(?:a|an)\s+|i work (?:as|on|at)\s+)([^\n.!?]{4,140})/i,
+    category: 'personal',
+    titleAr: 'الدور والعمل',
+    titleEn: 'Role & work',
+  },
+  {
+    regex: /(?:شركتي|مشروعي|تطبيقي|الستارت اب بتاعي|الشركة بتاعتي|my company|my startup|my project|my app)\s*(?:هي|هو|عن|اسمه|اسمها|بتشتغل|شغالة|is|focuses on)?\s*([^\n!?؟]{6,160})/i,
+    category: 'project',
+    titleAr: 'مشروعي / شركتي',
+    titleEn: 'Project / Company',
+  },
+  {
+    regex: /(?:هدفي|أهدافي|اهدافي|عايز أوصل|عايز اوصل|نفسي أكون|my goal is|i want to achieve|i'm aiming to)\s+([^\n!?؟]{6,160})/i,
+    category: 'goal',
+    titleAr: 'هدفي الشخصي',
+    titleEn: 'Personal goal',
+  },
+  {
+    regex: /(?:بحب|أحب|احب|بفضل|أفضل|افضل|كلمني بـ?|اتكلم معايا بـ?|رد عليا بـ?|i prefer|i like when you|please always respond|speak to me in)\s+([^\n!?؟]{6,150})/i,
+    category: 'style',
+    titleAr: 'أسلوب التواصل المفضل',
+    titleEn: 'Communication preference',
+  },
+  {
+    regex: /(?:بكره|مش بحب|ما بحبش|متعملش|ما تعملش|i hate|i dislike|don't ever|never give me)\s+([^\n!?؟]{6,150})/i,
+    category: 'preference',
+    titleAr: 'تفضيل / تجنّب',
+    titleEn: 'Dislike / Avoidance',
+  },
+  {
+    regex: /(?:بستخدم يوميا|بستخدم يومياً|روتيني|كل يوم بـ?|محتاج دايما|محتاج دايماً|every day i|my daily routine|i always need)\s+([^\n!?؟]{6,160})/i,
+    category: 'need',
+    titleAr: 'روتيني واحتياجاتي',
+    titleEn: 'Daily routine & needs',
+  },
+]
+
+const COMMAND_PREFIX_RE = /^(?:امسح|احذف|ضيف|اضف|أضف|اعمل|شغل|افتح|اقفل|اتصل|ابعت|ديب سيرش|بحث عميق|delete|add|create|open|call|send|deep research)\b/i
+
+/**
+ * Instant, zero-latency automatic learning from natural user statements in chat.
+ * Extracts durable identity, company/project, goals, communication style, preferences,
+ * and recurring needs without requiring the user to manually type "اتعلم إن...".
+ */
+export function autoLearnFromUserMessage(userText: string): AiBrainItem[] {
+  const clean = userText.trim().replace(/\s+/g, ' ')
+  if (clean.length < 12 || clean.length > 700) return []
+  // Skip pure questions or short imperative app commands
+  if (/^[?؟\s]*$/.test(clean) || (/[?؟]$/.test(clean) && clean.length < 65)) return []
+  if (COMMAND_PREFIX_RE.test(clean) && clean.length < 55) return []
+
+  const existingBefore = listBrainItems()
+  const existingNorms = new Set(existingBefore.map((i) => normalizeArabic(i.content).toLowerCase()))
+  const learned: AiBrainItem[] = []
+  const ar = /[\u0600-\u06FF]/.test(clean)
+
+  for (const pat of AUTO_LEARN_PATTERNS) {
+    const match = pat.regex.exec(clean)
+    if (!match) continue
+    const snippet = match[0].trim().replace(/[.,،!؟?]+$/, '')
+    if (snippet.length < 10) continue
+    const norm = normalizeArabic(snippet).toLowerCase()
+    if (existingNorms.has(norm)) continue
+    const alreadyCovered = existingBefore.some((i) => {
+      if (i.kind !== 'fact') return false
+      const oldNorm = normalizeArabic(i.content).toLowerCase()
+      return oldNorm === norm
+        || (oldNorm.length >= 10 && (oldNorm.includes(norm) || norm.includes(oldNorm)))
+        || jaccardSimilarity(i.content, snippet) >= 0.65
+    })
+    if (alreadyCovered) continue
+    const saved = addBrainFact(
+      snippet,
+      ar ? pat.titleAr : pat.titleEn,
+      ['auto-learned', pat.category],
+      { category: pat.category, autoLearned: true },
+    )
+    existingNorms.add(norm)
+    existingBefore.push(saved)
+    learned.push(saved)
+    if (learned.length >= 2) break
+  }
+
+  return learned
+}
+
+let cloudLearnCounter = 0
+
+/**
+ * Periodic background semantic memory extraction (runs quietly on every 3rd substantive
+ * user turn via the Cloud Edge Function to learn subtler habits, needs & preferences).
+ */
+export async function maybeRunBackgroundCloudAutoLearn(
+  recentUserMessages: string[],
+  onLearned?: (items: AiBrainItem[]) => void,
+): Promise<AiBrainItem[]> {
+  cloudLearnCounter += 1
+  if (cloudLearnCounter % 3 !== 0) return []
+  const substantive = recentUserMessages.map((m) => m.trim()).filter((m) => m.length >= 16).slice(-5)
+  if (substantive.length === 0) return []
+
+  const existingFacts = listBrainItems()
+    .filter((i) => i.kind === 'fact')
+    .slice(0, 20)
+    .map((i) => `- ${i.content}`)
+    .join('\n')
+
+  const candidates = await runCloudExtractMemories(substantive.join('\n'), existingFacts)
+  if (candidates.length === 0) return []
+
+  const before = listBrainItems()
+  const newlyAdded: AiBrainItem[] = []
+  for (const c of candidates) {
+    if (before.some((b) => b.kind === 'fact' && jaccardSimilarity(b.content, c.content) >= 0.7)) continue
+    const item = addBrainFact(c.content, c.title, ['auto-learned', c.category], {
+      category: c.category,
+      autoLearned: true,
+    })
+    newlyAdded.push(item)
+  }
+  if (newlyAdded.length > 0) onLearned?.(newlyAdded)
+  return newlyAdded
 }
 
 /**
@@ -318,19 +505,20 @@ export function searchAiBrain(query: string, limit = 5): Array<{ item: AiBrainIt
  * Builds a concise RAG context snippet of the user's top personal facts & query-relevant
  * trained memories/Q&As/documents to inject into EVERY LLM call.
  */
-export function buildTrainedMemoryContext(query: string, maxChars = 900): string {
+export function buildTrainedMemoryContext(query: string, maxChars = 1350): string {
   const all = listBrainItems()
   if (all.length === 0) return ''
 
   const lines: string[] = []
-  // Always include up to 4 core personal facts
-  const facts = all.filter((i) => i.kind === 'fact').slice(0, 4)
+  // Always include up to 8 core personal facts & auto-learned user needs/preferences
+  const facts = all.filter((i) => i.kind === 'fact').slice(0, 8)
   for (const f of facts) {
-    lines.push(`[User Fact] ${f.content}`)
+    const tag = f.category ? `User ${f.category}` : 'User Fact'
+    lines.push(`[${tag}] ${f.content}`)
   }
 
   // Add top query-relevant Q&As, Skills, and Document chunks via RAG
-  const hits = searchAiBrain(query, 4)
+  const hits = searchAiBrain(query, 5)
   const seen = new Set(facts.map((f) => f.id))
   for (const { item } of hits) {
     if (seen.has(item.id)) continue

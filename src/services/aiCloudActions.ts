@@ -286,6 +286,7 @@ export async function runCloudDeepResearchStep(options: {
   language: 'ar' | 'en'
   depth?: 'fast' | 'deep' | 'ultra'
   context?: string
+  conversationContext?: string
 }): Promise<DeepResearchStepResponse> {
   const res = await fetch(CLOUD_AI_ENDPOINT, {
     method: 'POST',
@@ -297,6 +298,7 @@ export async function runCloudDeepResearchStep(options: {
       language: options.language,
       depth: options.depth ?? 'deep',
       ...(options.context ? { context: options.context } : {}),
+      ...(options.conversationContext ? { conversationContext: options.conversationContext } : {}),
     }),
   })
   const json = await res.json().catch(() => ({})) as Partial<DeepResearchStepResponse>
@@ -309,5 +311,33 @@ export async function runCloudDeepResearchStep(options: {
     model: json.model,
     provider: json.provider,
     text: json.text,
+  }
+}
+
+export interface ExtractedMemoryCandidate {
+  title: string
+  content: string
+  category: 'preference' | 'goal' | 'project' | 'style' | 'personal' | 'need'
+}
+
+export async function runCloudExtractMemories(
+  transcript: string,
+  existingMemories = '',
+): Promise<ExtractedMemoryCandidate[]> {
+  try {
+    const res = await fetch(CLOUD_AI_ENDPOINT, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        action: 'extract_memories',
+        transcript: transcript.slice(0, 4800),
+        existingMemories: existingMemories.slice(0, 2200),
+      }),
+    })
+    if (!res.ok) return []
+    const json = await res.json().catch(() => ({})) as { ok?: boolean; items?: ExtractedMemoryCandidate[] }
+    return Array.isArray(json.items) ? json.items : []
+  } catch {
+    return []
   }
 }

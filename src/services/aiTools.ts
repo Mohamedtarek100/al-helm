@@ -71,24 +71,50 @@ import {
   listLivePatches,
   removeLivePatch,
 } from './appLivePatch'
-import { githubCommitFileEdit, githubListFiles, githubReadFile } from './githubCodeBridge'
+import {
+  githubCommitFileEdit,
+  githubCreatePullRequest,
+  githubListFiles,
+  githubPatchFile,
+  githubReadFile,
+  githubSearchCode,
+  loadGitHubBridgeConfig,
+} from './githubCodeBridge'
+import {
+  facebookListPosts,
+  facebookPublishPost,
+  getConnectedAppsSummary,
+  gmailListMessages,
+  gmailModifyMessage,
+  gmailReadMessage,
+  gmailSendMessage,
+  outlookListCalendar,
+  outlookListMessages,
+  outlookSendMessage,
+  whatsappCloudSendMessage,
+} from './connectedApps'
 import { addBrainFact, addBrainQa, addBrainSkill, searchAiBrain } from './aiMemory'
 import { getAdminOverview, sendAnnouncement } from './edge/admin'
 import { getAdminGateState } from './edge/adminGate'
 import {
   addDeviceCalendarEvent,
+  checkNotificationBridgeAccess,
   clearAppCacheStorage,
   composeDeviceEmail,
+  controlDeviceMediaPlayback,
   copyDeviceClipboard,
   dialPhoneNumber,
   formatBytesReadable,
   getDeviceStatusSnapshot,
+  getRecentAppNotifications,
   launchDeviceApp,
   listDeviceInstalledApps,
   openDeviceSettingsScreen,
   openEmailInbox,
   openExternalUrl,
   openMobileApp,
+  openNotificationBridgeSettings,
+  replyToAppNotification,
   searchDeviceContacts,
   sendDeviceSms,
   sendWhatsappMessage,
@@ -181,6 +207,15 @@ export interface PendingToolConfirmation {
   tool: string
   args: Record<string, unknown>
   description: string
+  /** Optional rich visual code diff preview shown for AI app-code edit approvals. */
+  codeDiff?: {
+    path: string
+    message: string
+    branch?: string
+    removed: string
+    added: string
+    openPr?: boolean
+  }
 }
 
 export type ToolExecOutcome =
@@ -212,8 +247,18 @@ export async function undoAiAction(undoId: string): Promise<{ ok: boolean; summa
   }
 }
 
-/** Tools that affect external repositories or broadcast to OTHER users still confirm unless explicitly confirmed. */
-const EXTERNAL_CONFIRM_TOOLS = new Set(['github_propose_code_edit', 'admin_send_announcement'])
+/** Tools that modify external repos, send real external messages/posts, or broadcast to other users ALWAYS require explicit user approval first. */
+const EXTERNAL_CONFIRM_TOOLS = new Set([
+  'github_propose_code_edit',
+  'github_patch_file',
+  'github_create_pr',
+  'admin_send_announcement',
+  'gmail_send_email',
+  'outlook_send_email',
+  'whatsapp_send_direct',
+  'facebook_publish_post',
+  'reply_mobile_notification',
+])
 
 export const AI_TOOL_DEFS: AgentToolDef[] = [
   {
@@ -1491,6 +1536,206 @@ export const AI_TOOL_DEFS: AgentToolDef[] = [
       required: ['title', 'nodes'],
     },
   },
+  {
+    name: 'github_search_code',
+    description: 'Search files and code symbols across the 4uLife GitHub repository (Mohamedtarek100/al-helm) to locate exact components, styles, or services before proposing a code edit.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Filename, component name, or code keyword to search for' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'github_patch_file',
+    description: 'Propose a targeted search-and-replace code edit on any source file in Mohamedtarek100/al-helm. Shows a visual red/green diff card and commits to a safe branch (and optionally opens a Pull Request) ONLY after the user approves.',
+    sensitive: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'File path in repo, e.g. src/pages/HomePage.tsx' },
+        find: { type: 'string', description: 'Exact existing code snippet to replace (read the file first!)' },
+        replace: { type: 'string', description: 'New replacement code snippet' },
+        message: { type: 'string', description: 'Clear commit message' },
+        branchName: { type: 'string', description: 'Optional branch name (defaults to ai-edit/...)' },
+        openPr: { type: 'boolean', description: 'Set true to automatically open a GitHub Pull Request after commit' },
+      },
+      required: ['path', 'find', 'replace', 'message'],
+    },
+  },
+  {
+    name: 'github_create_pr',
+    description: 'Open a real GitHub Pull Request from an ai-edit branch into the base branch after user approval.',
+    sensitive: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        headBranch: { type: 'string', description: 'Source branch name (e.g. ai-edit/...)' },
+        title: { type: 'string', description: 'Pull Request title' },
+        body: { type: 'string', description: 'Summary of the changes' },
+      },
+      required: ['headBranch', 'title'],
+    },
+  },
+  {
+    name: 'get_connected_apps_status',
+    description: 'Check live connection status of Gmail API, Outlook Graph API, WhatsApp Cloud API, Facebook Graph API, GitHub Code Bridge, and Android Live Notification Bridge.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'gmail_list_emails',
+    description: 'List or search real emails from the user’s connected Gmail inbox (returns sender, subject, date, snippet, unread status, and message id).',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional Gmail search query (e.g. is:unread, from:boss, invoice)' },
+        maxResults: { type: 'number', description: 'Max emails to return (1-20, default 8)' },
+      },
+    },
+  },
+  {
+    name: 'gmail_read_email',
+    description: 'Read the full text content of a specific Gmail message by id.',
+    parameters: {
+      type: 'object',
+      properties: {
+        messageId: { type: 'string', description: 'Gmail message ID from gmail_list_emails' },
+      },
+      required: ['messageId'],
+    },
+  },
+  {
+    name: 'gmail_send_email',
+    description: 'Send a real email directly from the user’s connected Gmail account (requires user confirmation).',
+    sensitive: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        to: { type: 'string', description: 'Recipient email address' },
+        subject: { type: 'string', description: 'Email subject' },
+        body: { type: 'string', description: 'Email body text' },
+      },
+      required: ['to', 'subject', 'body'],
+    },
+  },
+  {
+    name: 'gmail_manage_email',
+    description: 'Mark a Gmail message as read, archive it, or move it to trash.',
+    parameters: {
+      type: 'object',
+      properties: {
+        messageId: { type: 'string', description: 'Gmail message ID' },
+        action: { type: 'string', description: 'Action to perform', enum: ['mark_read', 'archive', 'trash'] },
+      },
+      required: ['messageId', 'action'],
+    },
+  },
+  {
+    name: 'outlook_list_emails',
+    description: 'List or search real emails from the user’s connected Outlook / Microsoft 365 inbox.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional search keyword' },
+        top: { type: 'number', description: 'Number of messages (1-20, default 8)' },
+      },
+    },
+  },
+  {
+    name: 'outlook_send_email',
+    description: 'Send a real email via the user’s connected Outlook / Microsoft Graph account (requires confirmation).',
+    sensitive: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        to: { type: 'string', description: 'Recipient email address' },
+        subject: { type: 'string', description: 'Email subject' },
+        body: { type: 'string', description: 'Email text body' },
+      },
+      required: ['to', 'subject', 'body'],
+    },
+  },
+  {
+    name: 'outlook_list_calendar',
+    description: 'Read upcoming calendar events from the user’s connected Outlook / Microsoft 365 calendar.',
+    parameters: {
+      type: 'object',
+      properties: {
+        top: { type: 'number', description: 'Max events to fetch (default 10)' },
+      },
+    },
+  },
+  {
+    name: 'whatsapp_send_direct',
+    description: 'Send a real direct WhatsApp message via connected Meta WhatsApp Cloud API (or open prefilled WhatsApp chat if Cloud API is not linked). Requires user confirmation.',
+    sensitive: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        phone: { type: 'string', description: 'Recipient phone number with country code (e.g. 2010...)' },
+        text: { type: 'string', description: 'Message text to send' },
+      },
+      required: ['phone', 'text'],
+    },
+  },
+  {
+    name: 'facebook_list_posts',
+    description: 'Read recent posts from the user’s connected Facebook Page or account.',
+    parameters: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', description: 'Number of posts (default 6)' },
+      },
+    },
+  },
+  {
+    name: 'facebook_publish_post',
+    description: 'Publish a real post to the user’s connected Facebook Page/feed via Meta Graph API (requires explicit user confirmation).',
+    sensitive: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        message: { type: 'string', description: 'Post text content to publish' },
+      },
+      required: ['message'],
+    },
+  },
+  {
+    name: 'read_mobile_notifications',
+    description: 'Read live incoming mobile notifications captured on Android (WhatsApp, WhatsApp Business, Facebook, Messenger, Gmail, Outlook, Telegram, SMS) via the official Android NotificationListener Bridge, including whether each message supports Direct Reply.',
+    parameters: {
+      type: 'object',
+      properties: {
+        app: { type: 'string', description: 'Optional filter: whatsapp, messenger, facebook, gmail, outlook, telegram, or all' },
+        limit: { type: 'number', description: 'Max notifications to return (default 12)' },
+      },
+    },
+  },
+  {
+    name: 'reply_mobile_notification',
+    description: 'Send a real Android Direct Reply (RemoteInput) directly to an incoming WhatsApp, Messenger, Telegram, or SMS notification using its key from read_mobile_notifications (requires user confirmation).',
+    sensitive: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', description: 'Notification key returned by read_mobile_notifications' },
+        message: { type: 'string', description: 'Reply text to send' },
+      },
+      required: ['key', 'message'],
+    },
+  },
+  {
+    name: 'control_media_playback',
+    description: 'Control active phone media playback on Android (play_pause, play, pause, next, previous).',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', description: 'Playback command', enum: ['play_pause', 'play', 'pause', 'next', 'previous'] },
+      },
+      required: ['action'],
+    },
+  },
 ]
 
 function findTaskByQuery(query: string) {
@@ -1591,6 +1836,7 @@ export async function executeAgentTool(
     confirmed?: boolean
     unrestricted?: boolean
     activeImageDataUrl?: string
+    conversationContext?: string
     signal?: AbortSignal
   } = {},
 ): Promise<ToolExecOutcome> {
@@ -1599,17 +1845,37 @@ export async function executeAgentTool(
   const isSensitive = Boolean(def?.sensitive) || (name === 'manage_notifications' && args.action === 'clear_all')
 
   // In Unrestricted Mode (default ON for user's own app), ALL user-owned in-app tools run instantly without nagging confirmation popups (backed by 1-tap Undo!).
-  // External repo pushes & multi-user admin broadcasts still confirm unless explicitly confirmed.
+  // External repo pushes, real external emails/WhatsApp/Facebook posts & admin broadcasts ALWAYS require explicit confirmation.
   const needsConfirm = isSensitive && !options.confirmed && (isExternalConfirm || !options.unrestricted)
 
   if (needsConfirm) {
+    let codeDiff: PendingToolConfirmation['codeDiff']
+    if (name === 'github_patch_file') {
+      codeDiff = {
+        path: String(args.path ?? ''),
+        message: String(args.message ?? 'ai(code): targeted patch'),
+        branch: typeof args.branchName === 'string' && args.branchName.trim() ? args.branchName.trim() : 'ai-edit/...',
+        removed: String(args.find ?? '').slice(0, 1200),
+        added: String(args.replace ?? '').slice(0, 1200),
+        openPr: Boolean(args.openPr),
+      }
+    } else if (name === 'github_propose_code_edit') {
+      codeDiff = {
+        path: String(args.path ?? ''),
+        message: String(args.message ?? 'ai(code): update source file'),
+        branch: typeof args.branchName === 'string' && args.branchName.trim() ? args.branchName.trim() : 'ai-edit/...',
+        removed: '',
+        added: String(args.content ?? '').slice(0, 1200),
+      }
+    }
     return {
       status: 'needs_confirmation',
       pending: {
         id: `cfm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         tool: name,
         args,
-        description: `${name}(${JSON.stringify(args)})`,
+        description: `${name}(${JSON.stringify(args).slice(0, 260)})`,
+        ...(codeDiff ? { codeDiff } : {}),
       },
     }
   }
@@ -1659,6 +1925,7 @@ async function executeAgentToolInternal(
     confirmed?: boolean
     unrestricted?: boolean
     activeImageDataUrl?: string
+    conversationContext?: string
     signal?: AbortSignal
   } = {},
 ): Promise<ToolExecOutcome> {
@@ -3712,7 +3979,13 @@ async function executeAgentToolInternal(
         if (!topic) throw new Error('Research topic is required.')
         const depth = (['fast', 'deep', 'ultra'].includes(String(args.depth)) ? String(args.depth) : 'deep') as DeepResearchDepth
         const lang = getState().settings.language === 'en' ? 'en' : 'ar'
-        const res = await runDeepResearchAgent({ topic, language: lang, depth, signal: options.signal })
+        const res = await runDeepResearchAgent({
+          topic,
+          language: lang,
+          depth,
+          conversationContext: options.conversationContext,
+          signal: options.signal,
+        })
         return {
           status: 'done',
           record: {
@@ -3721,6 +3994,295 @@ async function executeAgentToolInternal(
             summary: `Deep Research complete (${res.stats.durationSeconds}s · ${res.stats.queriesRun} queries · ${res.stats.pagesRead} pages read · ${res.stats.sourcesFound} sources)`,
             sources: res.sources,
             data: { report: res.report, stats: res.stats },
+          },
+        }
+      }
+
+      case 'github_search_code': {
+        const query = String(args.query ?? '').trim()
+        const found = await githubSearchCode(query)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Found ${found.matches.length} code match(es) for "${query}" in ${found.repo}`,
+            data: found,
+          },
+        }
+      }
+
+      case 'github_patch_file': {
+        const patched = await githubPatchFile({
+          path: String(args.path ?? ''),
+          find: String(args.find ?? ''),
+          replace: String(args.replace ?? ''),
+          message: String(args.message ?? 'ai(code): targeted patch'),
+          branchName: typeof args.branchName === 'string' ? args.branchName : undefined,
+          openPr: Boolean(args.openPr),
+        })
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Patched ${patched.path} on branch ${patched.branch} (${patched.commitSha.slice(0, 7)})${patched.prUrl ? ' & opened PR' : ''}`,
+            sources: [{ title: patched.prUrl ? `Pull Request: ${patched.path}` : `Commit Diff: ${patched.path}`, url: patched.prUrl || patched.compareUrl, source: 'GitHub' }],
+            data: patched,
+          },
+        }
+      }
+
+      case 'github_create_pr': {
+        const pr = await githubCreatePullRequest({
+          headBranch: String(args.headBranch ?? ''),
+          title: String(args.title ?? ''),
+          body: typeof args.body === 'string' ? args.body : undefined,
+        })
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Created GitHub PR #${pr.number}: ${pr.title}`,
+            sources: [{ title: `PR #${pr.number}: ${pr.title}`, url: pr.htmlUrl, source: 'GitHub' }],
+            data: pr,
+          },
+        }
+      }
+
+      case 'get_connected_apps_status': {
+        const apps = getConnectedAppsSummary()
+        const gh = loadGitHubBridgeConfig()
+        const notif = await checkNotificationBridgeAccess()
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Connected: Gmail=${apps.gmail ? 'ON' : 'OFF'}, Outlook=${apps.outlook ? 'ON' : 'OFF'}, WhatsApp Cloud=${apps.whatsappCloud ? 'ON' : 'OFF'}, Facebook=${apps.facebook ? 'ON' : 'OFF'}, Android Notification Bridge=${notif.granted ? 'ON' : 'OFF'}, GitHub Write=${gh.token ? 'ON' : 'READ-ONLY'}`,
+            data: { ...apps, githubWriteEnabled: Boolean(gh.token), githubRepo: `${gh.owner}/${gh.repo}`, androidNotificationBridge: notif },
+          },
+        }
+      }
+
+      case 'gmail_list_emails': {
+        const q = typeof args.query === 'string' ? args.query : ''
+        const max = Number(args.maxResults) || 8
+        const items = await gmailListMessages(q, max)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Fetched ${items.length} Gmail message(s)${q ? ` matching "${q}"` : ''}`,
+            data: items,
+          },
+        }
+      }
+
+      case 'gmail_read_email': {
+        const msg = await gmailReadMessage(String(args.messageId ?? ''))
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Read Gmail: "${msg.subject}" from ${msg.from}`,
+            data: msg,
+          },
+        }
+      }
+
+      case 'gmail_send_email': {
+        const sent = await gmailSendMessage({
+          to: String(args.to ?? ''),
+          subject: String(args.subject ?? ''),
+          body: String(args.body ?? ''),
+        })
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Sent Gmail to ${String(args.to ?? '')}: "${String(args.subject ?? '')}"`,
+            data: sent,
+          },
+        }
+      }
+
+      case 'gmail_manage_email': {
+        const act = (['mark_read', 'archive', 'trash'].includes(String(args.action)) ? String(args.action) : 'mark_read') as 'mark_read' | 'archive' | 'trash'
+        await gmailModifyMessage(String(args.messageId ?? ''), act)
+        return {
+          status: 'done',
+          record: { tool: name, ok: true, summary: `Gmail message updated (${act})` },
+        }
+      }
+
+      case 'outlook_list_emails': {
+        const q = typeof args.query === 'string' ? args.query : ''
+        const top = Number(args.top) || 8
+        const items = await outlookListMessages(q, top)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Fetched ${items.length} Outlook email(s)${q ? ` matching "${q}"` : ''}`,
+            data: items,
+          },
+        }
+      }
+
+      case 'outlook_send_email': {
+        await outlookSendMessage({
+          to: String(args.to ?? ''),
+          subject: String(args.subject ?? ''),
+          body: String(args.body ?? ''),
+        })
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Sent Outlook email to ${String(args.to ?? '')}: "${String(args.subject ?? '')}"`,
+          },
+        }
+      }
+
+      case 'outlook_list_calendar': {
+        const events = await outlookListCalendar(Number(args.top) || 10)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Loaded ${events.length} Outlook calendar event(s)`,
+            data: events,
+          },
+        }
+      }
+
+      case 'whatsapp_send_direct': {
+        const phone = String(args.phone ?? '').trim()
+        const text = String(args.text ?? '').trim()
+        const apps = getConnectedAppsSummary()
+        if (apps.whatsappCloud) {
+          const sent = await whatsappCloudSendMessage(phone, text)
+          return {
+            status: 'done',
+            record: {
+              tool: name,
+              ok: true,
+              summary: `Sent WhatsApp message directly to ${phone} via WhatsApp Cloud API`,
+              data: sent,
+            },
+          }
+        }
+        await sendWhatsappMessage(phone, text)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Opened WhatsApp chat to ${phone} with message ready (connect WhatsApp Cloud API in Connected Apps for silent direct send)`,
+          },
+        }
+      }
+
+      case 'facebook_list_posts': {
+        const posts = await facebookListPosts(Number(args.limit) || 6)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Loaded ${posts.length} Facebook post(s)`,
+            data: posts,
+          },
+        }
+      }
+
+      case 'facebook_publish_post': {
+        const res = await facebookPublishPost(String(args.message ?? ''))
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Published Facebook post (${res.postId})`,
+            data: res,
+          },
+        }
+      }
+
+      case 'read_mobile_notifications': {
+        const app = typeof args.app === 'string' ? args.app : ''
+        const limit = Number(args.limit) || 12
+        const res = await getRecentAppNotifications(app, limit)
+        if (!res.native) {
+          return {
+            status: 'done',
+            record: {
+              tool: name,
+              ok: false,
+              summary: 'Android Notification Bridge runs inside the 4uLife Android APK (connect Gmail/Outlook/WhatsApp/Facebook APIs in Connected Apps for Web).',
+              data: res,
+            },
+          }
+        }
+        if (!res.granted) {
+          await openNotificationBridgeSettings()
+          return {
+            status: 'done',
+            record: {
+              tool: name,
+              ok: false,
+              summary: 'Opened Android Notification Access settings — toggle 4uLife ON once so I can read & directly reply to WhatsApp, Messenger, Gmail & Outlook messages!',
+              data: res,
+            },
+          }
+        }
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: true,
+            summary: `Read ${res.notifications.length} recent mobile notification(s)${app ? ` (${app})` : ''}`,
+            data: res.notifications,
+          },
+        }
+      }
+
+      case 'reply_mobile_notification': {
+        const res = await replyToAppNotification(String(args.key ?? ''), String(args.message ?? ''))
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: res.ok,
+            summary: res.ok
+              ? 'Sent Direct Reply via Android Notification Bridge ✓'
+              : (res.error || 'Could not send Direct Reply'),
+            data: res,
+          },
+        }
+      }
+
+      case 'control_media_playback': {
+        const act = (['play_pause', 'play', 'pause', 'next', 'previous'].includes(String(args.action))
+          ? String(args.action)
+          : 'play_pause') as 'play_pause' | 'play' | 'pause' | 'next' | 'previous'
+        const res = await controlDeviceMediaPlayback(act)
+        return {
+          status: 'done',
+          record: {
+            tool: name,
+            ok: res.ok,
+            summary: res.native
+              ? `Media playback command sent (${act})`
+              : 'Media playback hardware controls run on the Android APK app.',
           },
         }
       }

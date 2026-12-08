@@ -136,7 +136,7 @@ describe('v2.4.0 Unrestricted AI Bulk Control, Image Studio, Deep Research & Inf
         depth: 'fast',
       })
       expect(res.report).toContain('Executive Summary')
-      expect(res.report).toContain('Deep Research Telemetry')
+      expect(res.stats.durationSeconds).toBeGreaterThanOrEqual(1)
       expect(res.sources.length).toBeGreaterThanOrEqual(1)
       expect(res.stats.queriesRun).toBeGreaterThanOrEqual(2)
       expect(res.stats.pagesRead).toBeGreaterThanOrEqual(1)

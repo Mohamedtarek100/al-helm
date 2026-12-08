@@ -243,11 +243,202 @@ export async function githubCommitFileEdit(options: {
   const commitUrl = putJson.commit?.html_url ?? `https://github.com/${cfg.owner}/${cfg.repo}/commit/${commitSha}`
   const compareUrl = `https://github.com/${cfg.owner}/${cfg.repo}/compare/${encodeURIComponent(cfg.branch)}...${encodeURIComponent(targetBranch)}?expand=1`
 
+  recordAiCodeCommit({
+    path: options.path,
+    branch: targetBranch,
+    message: options.message.trim() || `ai(code): update ${options.path}`,
+    commitSha,
+    commitUrl,
+    compareUrl,
+    at: new Date().toISOString(),
+  })
+
   return {
     branch: targetBranch,
     commitSha,
     commitUrl,
     compareUrl,
     path: options.path,
+  }
+}
+
+export interface AiCodeCommitRecord {
+  path: string
+  branch: string
+  message: string
+  commitSha: string
+  commitUrl: string
+  compareUrl: string
+  prUrl?: string
+  at: string
+}
+
+const COMMITS_KEY = 'alhelm.device.aiCodeCommits.v1'
+
+export function listAiCodeCommits(): AiCodeCommitRecord[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(COMMITS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? (parsed as AiCodeCommitRecord[]) : []
+  } catch {
+    return []
+  }
+}
+
+function recordAiCodeCommit(rec: AiCodeCommitRecord): void {
+  if (typeof window === 'undefined') return
+  try {
+    const prev = listAiCodeCommits().filter((c) => c.commitSha !== rec.commitSha)
+    window.localStorage.setItem(COMMITS_KEY, JSON.stringify([rec, ...prev].slice(0, 25)))
+  } catch { /* ignore */ }
+  listeners.forEach((fn) => fn())
+}
+
+export interface GitHubCodeSearchMatch {
+  path: string
+  name: string
+  htmlUrl: string
+  fragment?: string
+}
+
+export async function githubSearchCode(query: string): Promise<{ repo: string; matches: GitHubCodeSearchMatch[] }> {
+  const cfg = loadGitHubBridgeConfig()
+  const q = query.trim()
+  if (!q) throw new Error('Search query is required.')
+
+  const repoSlug = `${cfg.owner}/${cfg.repo}`
+  // Try GitHub Code Search API (works best when PAT is configured)
+  const searchUrl = `https://api.github.com/search/code?q=${encodeURIComponent(`${q} repo:${repoSlug}`)}&per_page=10`
+  try {
+    const res = await fetch(searchUrl, {
+      headers: {
+        ...buildHeaders(cfg.token),
+        Accept: 'application/vnd.github.text-match+json',
+      },
+    })
+    if (res.ok) {
+      const json = await res.json().catch(() => ({})) as {
+        items?: Array<{ name: string; path: string; html_url: string; text_matches?: Array<{ fragment?: string }> }>
+      }
+      const matches: GitHubCodeSearchMatch[] = (json.items ?? []).map((it) => ({
+        name: it.name,
+        path: it.path,
+        htmlUrl: it.html_url,
+        fragment: it.text_matches?.[0]?.fragment?.slice(0, 220),
+      }))
+      if (matches.length > 0) return { repo: repoSlug, matches }
+    }
+  } catch { /* fallback to git tree path search below */ }
+
+  // Zero-token fallback: search all file paths in the repo tree
+  const treeUrl = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/git/trees/${encodeURIComponent(cfg.branch)}?recursive=1`
+  const treeRes = await fetch(treeUrl, { headers: buildHeaders(cfg.token) })
+  if (!treeRes.ok) {
+    throw new Error(`GitHub search failed (${treeRes.status})`)
+  }
+  const treeJson = await treeRes.json().catch(() => ({})) as { tree?: Array<{ path: string; type: string }> }
+  const qLower = q.toLowerCase()
+  const terms = qLower.split(/\s+/).filter(Boolean)
+  const matches: GitHubCodeSearchMatch[] = (treeJson.tree ?? [])
+    .filter((entry) => entry.type === 'blob' && terms.every((t) => entry.path.toLowerCase().includes(t)))
+    .slice(0, 14)
+    .map((entry) => ({
+      name: entry.path.split('/').pop() || entry.path,
+      path: entry.path,
+      htmlUrl: `https://github.com/${repoSlug}/blob/${cfg.branch}/${entry.path}`,
+    }))
+  return { repo: repoSlug, matches }
+}
+
+export async function githubCreatePullRequest(options: {
+  headBranch: string
+  title: string
+  body?: string
+  baseBranch?: string
+}): Promise<{ number: number; htmlUrl: string; title: string }> {
+  const cfg = loadGitHubBridgeConfig()
+  if (!cfg.token) {
+    throw new Error('GitHub Personal Access Token required to create a Pull Request.')
+  }
+  const repoBase = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`
+  const res = await fetch(`${repoBase}/pulls`, {
+    method: 'POST',
+    headers: { ...buildHeaders(cfg.token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: options.title.trim() || `AI Code Update (${options.headBranch})`,
+      body: options.body?.trim() || 'Proposed & approved directly via 4uLife AI Code Control Studio.',
+      head: options.headBranch,
+      base: options.baseBranch?.trim() || cfg.branch,
+    }),
+  })
+  const json = await res.json().catch(() => ({})) as { number?: number; html_url?: string; title?: string; message?: string }
+  if (!res.ok || !json.html_url) {
+    throw new Error(json.message || `GitHub PR creation failed (${res.status})`)
+  }
+  return {
+    number: Number(json.number ?? 0),
+    htmlUrl: json.html_url,
+    title: json.title ?? options.title,
+  }
+}
+
+export async function githubPatchFile(options: {
+  path: string
+  find: string
+  replace: string
+  message: string
+  branchName?: string
+  replaceAll?: boolean
+  openPr?: boolean
+}): Promise<{
+  branch: string
+  commitSha: string
+  commitUrl: string
+  compareUrl: string
+  prUrl?: string
+  path: string
+  replacements: number
+}> {
+  if (!options.find) throw new Error('`find` snippet is required for targeted code patch.')
+  const current = await githubReadFile(options.path)
+  if (!current.content.includes(options.find)) {
+    throw new Error(`Could not find exact target block inside ${options.path}. Read the file first to copy exact lines.`)
+  }
+  let replacements = 0
+  let updatedContent = current.content
+  if (options.replaceAll) {
+    const parts = current.content.split(options.find)
+    replacements = parts.length - 1
+    updatedContent = parts.join(options.replace)
+  } else {
+    replacements = 1
+    updatedContent = current.content.replace(options.find, options.replace)
+  }
+
+  const committed = await githubCommitFileEdit({
+    path: options.path,
+    content: updatedContent,
+    message: options.message,
+    branchName: options.branchName,
+  })
+
+  let prUrl: string | undefined
+  if (options.openPr && committed.branch !== loadGitHubBridgeConfig().branch) {
+    try {
+      const pr = await githubCreatePullRequest({
+        headBranch: committed.branch,
+        title: options.message || `AI Patch: ${options.path}`,
+        body: `Targeted patch applied to \`${options.path}\` (${replacements} edit) via 4uLife AI Code Studio.`,
+      })
+      prUrl = pr.htmlUrl
+    } catch { /* keep commit even if PR already exists */ }
+  }
+
+  return {
+    ...committed,
+    prUrl,
+    replacements,
   }
 }

@@ -61,6 +61,7 @@ interface GatewayBody {
     | 'generate_image'
     | 'edit_image'
     | 'deep_research_step'
+    | 'extract_memories'
   query?: string
   deep?: boolean
   url?: string
@@ -76,7 +77,10 @@ interface GatewayBody {
   topic?: string
   language?: string
   context?: string
+  conversationContext?: string
   depth?: 'fast' | 'deep' | 'ultra'
+  transcript?: string
+  existingMemories?: string
 }
 
 const GEMINI_FAILOVER_MODELS = [
@@ -471,7 +475,7 @@ interface SearchResult {
   source: string
 }
 
-const UA = '4uLife-AI/2.4 (+https://mohamedtarek100.github.io/al-helm-app/)'
+const UA = '4uLife-AI/2.5 (+https://mohamedtarek100.github.io/al-helm-app/)'
 const LITE_TOOL_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-4-hydrogen']
 const RESEARCH_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']
 const NANO_BANANA_IMAGE_MODELS = ['gemini-nano-banana-2.1', 'gemini-3.1-flash-lite-image', 'gemini-3-pro-image']
@@ -686,25 +690,42 @@ async function callGeminiParts(
   return { ok: false, parts: [], status: lastStatus }
 }
 
+function detectQueryDomains(query: string): { isTech: boolean; isAcademic: boolean } {
+  const q = query.toLowerCase()
+  const isTech = /\b(code|coding|programming|software|react|typescript|javascript|python|java|c\+\+|rust|golang|sql|api|sdk|github|docker|kubernetes|linux|android|ios|capacitor|supabase|firebase|vite|next\.?js|node\.?js|database|algorithm|framework|library|bug|error|deploy|cloud|llm|ai model|machine learning|neural|deep learning|devops|security|encryption|oauth|graphql|rest)\b|(برمج|كود|تطبيق|بايثون|جافا|رياكت|تايب سكريبت|أندرويد|سيرفر|خوارزم|قاعدة بيانات|واجهة برمج|ذكاء اصطناعي|شبكات عصبية)/i.test(q)
+  const isAcademic = /\b(paper|study|research|journal|arxiv|clinical|trial|meta-analysis|theorem|physics|biology|chemistry|medicine|neuroscience|quantum|economics|statistics|benchmark|dataset|survey|citation|phd|thesis)\b|(دراسة علمية|بحث علمي|ورقة بحثية|إحصائيات|فيزياء|كيمياء|طب|اقتصاد|نظرية|تجربة سريرية)/i.test(q)
+  return { isTech, isAcademic }
+}
+
 async function handleWebSearch(query: string, deep: boolean): Promise<Response> {
   const q = query.trim().slice(0, 320)
   if (!q) return jsonRes({ ok: false, error: 'query is required' }, 400)
   const isArabic = /[\u0600-\u06FF]/.test(q)
   const geminiKey = Deno.env.get('GEMINI_API_KEY')?.trim()
+  const { isTech, isAcademic } = detectQueryDomains(q)
 
   const groundingPromise = geminiKey
     ? searchGeminiGoogleGrounding(geminiKey, q, isArabic)
     : Promise.resolve({ results: [] as SearchResult[], summary: '', model: '' })
 
-  const settled = await Promise.allSettled([
+  // Route search engines intelligently by domain so non-tech Arabic/business queries
+  // are NEVER polluted with random Stack Overflow or GitHub repos!
+  const tasks: Array<Promise<SearchResult[]>> = [
     searchWikipedia(q, isArabic ? 'ar' : 'en'),
     ...(isArabic ? [searchWikipedia(q, 'en')] : []),
-    searchStackOverflow(q),
-    searchGitHub(q),
-    searchHackerNews(q),
-    searchArxiv(q),
     searchDuckInstant(q),
-  ])
+  ]
+  const usedEngines: string[] = ['Wikipedia', 'DuckDuckGo']
+  if (isTech) {
+    tasks.push(searchStackOverflow(q), searchGitHub(q), searchHackerNews(q))
+    usedEngines.push('Stack Overflow', 'GitHub', 'Hacker News')
+  }
+  if (isAcademic) {
+    tasks.push(searchArxiv(q))
+    usedEngines.push('arXiv')
+  }
+
+  const settled = await Promise.allSettled(tasks)
   const grounding = await groundingPromise
 
   const seen = new Set<string>()
@@ -712,7 +733,14 @@ async function handleWebSearch(query: string, deep: boolean): Promise<Response> 
   for (const r of grounding.results) {
     if (!r.url || seen.has(r.url)) continue
     seen.add(r.url)
-    results.push(r)
+    let cleanDomain = 'Google Search'
+    try { cleanDomain = new URL(r.url).hostname.replace(/^www\./, '') } catch { /* ignore */ }
+    results.push({
+      title: r.title && r.title !== r.url ? r.title : cleanDomain,
+      url: r.url,
+      snippet: '',
+      source: cleanDomain,
+    })
   }
   for (const s of settled) {
     if (s.status !== 'fulfilled') continue
@@ -750,12 +778,7 @@ async function handleWebSearch(query: string, deep: boolean): Promise<Response> 
     ...(summary ? { summary, summaryModel } : {}),
     engines: [
       ...(grounding.results.length > 0 ? ['Google Search'] : []),
-      'Wikipedia',
-      'arXiv',
-      'Stack Overflow',
-      'GitHub',
-      'Hacker News',
-      'DuckDuckGo',
+      ...usedEngines,
     ],
   })
 }
@@ -1118,6 +1141,7 @@ async function handleDeepResearchStep(body: GatewayBody): Promise<Response> {
   const lang = body.language === 'en' ? 'English' : 'Arabic'
   const depth = body.depth || 'deep'
   const context = String(body.context ?? '').slice(0, 28_000)
+  const conversationContext = String(body.conversationContext ?? '').trim().slice(0, 6000)
   if (!topic) return jsonRes({ ok: false, error: 'topic is required' }, 400)
 
   const geminiKey = Deno.env.get('GEMINI_API_KEY')?.trim()
@@ -1127,52 +1151,67 @@ async function handleDeepResearchStep(body: GatewayBody): Promise<Response> {
     return handleWebSearch(topic, true)
   }
 
+  const convBlock = conversationContext
+    ? [
+        'RECENT CHAT CONVERSATION & USER CONTEXT (CRITICAL — READ CAREFULLY):',
+        conversationContext,
+        'IMPORTANT: If the user’s request uses pronouns or follow-up references like "this", "that topic", "my project", "الموضوع ده", "اللي اتكلمنا فيه", "مشروعي", "شركتي", resolve them accurately from the conversation above!',
+        '',
+      ].join('\n')
+    : ''
+
   let prompt = ''
   if (stage === 'plan') {
-    const targetQueries = depth === 'ultra' ? 7 : depth === 'deep' ? 5 : 3
+    const targetQueries = depth === 'ultra' ? 6 : depth === 'deep' ? 4 : 3
     prompt = [
-      'You are a Principal Deep Research Strategist.',
-      `Topic: "${topic}"`,
-      `Target Report Language: ${lang}. Research Depth: ${depth.toUpperCase()}.`,
-      `Design a rigorous multi-angle research plan with EXACTLY ${targetQueries} distinct, high-signal search queries (mix of English technical/academic queries and Arabic queries if relevant to Egypt/Arab world so we find the best primary sources).`,
-      'Return STRICTLY valid JSON (no markdown fences, no commentary):',
+      'You are the Deep Research Planner inside a flagship ChatGPT / Gemini Deep Research engine.',
+      convBlock,
+      `User's Deep Research Request: "${topic}"`,
+      `Target Report Language: ${lang}. Depth: ${depth.toUpperCase()}.`,
+      `1. First, resolve the EXACT concrete research topic by combining the user's message with the recent conversation context above (so "الموضوع ده" becomes the actual full topic they were discussing!).`,
+      `2. Design EXACTLY ${targetQueries} sharp, focused Google-style search queries (use clean natural keywords — NO unnecessary quotes or junk operators; mix English + Arabic queries only when useful for authoritative sources).`,
+      'Return STRICTLY valid JSON (no markdown fences, no extra text):',
       '{',
-      '  "objective": "1-sentence sharp research thesis/goal in target language",',
-      '  "subQuestions": ["Key question 1", "Key question 2", "Key question 3", "Key question 4"],',
-      '  "queries": ["targeted search query 1", "targeted search query 2", "..."],',
-      '  "sections": ["Executive Summary", "Core Analysis", "Comparisons & Data", "Risks & Counterpoints", "Action Plan"]',
+      '  "resolvedTopic": "Clear, standalone concrete title of what we are researching in the target language",',
+      '  "objective": "1 crisp sentence explaining what this report will answer specifically for the user",',
+      '  "subQuestions": ["Focused sub-question 1", "Focused sub-question 2", "Focused sub-question 3"],',
+      '  "queries": ["clean search query 1", "clean search query 2", "..."],',
+      '  "sections": ["Section 1", "Section 2", "Section 3", "Section 4"]',
       '}',
     ].join('\n')
   } else if (stage === 'gap_check') {
     prompt = [
       'You are a Senior Research Fact-Checker & Gap Analyst.',
-      `Research Topic: "${topic}"`,
+      convBlock,
+      `Resolved Research Topic: "${topic}"`,
       `Target Language: ${lang}.`,
-      'Review the gathered evidence below. Identify missing statistics, unverified claims, contradictions across sources, and 3-4 sharp follow-up search queries to close every remaining gap.',
+      'Review the gathered evidence below against the user’s conversation & research objective. Identify missing facts, dates, pricing/metrics, or unanswered user sub-questions, and produce 2-3 surgical follow-up Google search queries.',
       'Return STRICTLY valid JSON (no markdown fences):',
       '{',
-      '  "coverageScore": 72,',
-      '  "gaps": ["Missing metric or viewpoint 1", "Gap 2"],',
-      '  "contradictions": ["Any conflict noticed between sources, or empty array"],',
-      '  "followUpQueries": ["specific verification query 1", "specific verification query 2", "specific verification query 3"]',
+      '  "coverageScore": 78,',
+      '  "gaps": ["Missing angle or number"],',
+      '  "contradictions": ["Any conflict between sources, or empty array"],',
+      '  "followUpQueries": ["surgical verification query 1", "surgical verification query 2"]',
       '}',
       '',
       'GATHERED EVIDENCE SO FAR:',
       context,
     ].join('\n')
   } else {
-    // stage === 'synthesize'
+    // stage === 'synthesize' — authentic ChatGPT / Gemini Deep Research editorial caliber
     prompt = [
-      'You are an Executive Research Analyst writing a flagship Deep Research Report (Gemini Deep Research / McKinsey / Perplexity Pro caliber).',
-      `Research Topic: "${topic}"`,
-      `Write the ENTIRE report in fluent, authoritative, crystal-clear ${lang} (keep proper technical terms in English when helpful).`,
-      'Formatting & Rigor Rules:',
-      '1. Start with a bold Executive Summary + 4-6 Key Findings bullets backed by real numbers/dates from the sources.',
-      '2. Organize into rich Markdown sections (`##` and `###`) with clear analysis, concrete examples, and at least one Markdown comparison/data table when comparing options, timelines, or metrics.',
-      '3. If the evidence contains clean numeric metrics (4-8 comparable data points), include ONE fenced ```chart JSON block like `{"type":"bar","title":"...","unit":"%","data":[{"label":"A","value":42}]}`.',
-      '4. Include a dedicated "Contradictions, Limitations & Confidence" section noting any source disagreements or gaps transparently.',
-      '5. Cite verified sources inline using clickable Markdown links `[Source Title](https://...)` from the evidence below. NEVER invent fake URLs or fabricated statistics.',
-      '6. End with concrete, prioritized Actionable Takeaways.',
+      'You are writing a flagship, publication-grade Deep Research report (identical in clarity, polish, and editorial discipline to ChatGPT Deep Research and Gemini Deep Research).',
+      convBlock,
+      `Resolved Research Topic: "${topic}"`,
+      `Write the ENTIRE report in natural, fluent, authoritative ${lang} (keep industry/technical terms in English where standard).`,
+      '',
+      'EDITORIAL EXCELLENCE RULES:',
+      '1. Open with a crisp `# Title` reflecting the exact researched subject, followed immediately by a sharp 3–4 sentence **Executive Summary** tailored directly to what the user was discussing in chat (zero generic filler like "في هذا التقرير سنتناول...").',
+      '2. Structure into logical, scannable `##` sections that directly answer every sub-question from the user’s conversation. Use concise paragraphs, bold key figures/takeaways, and at least ONE clean Markdown table whenever comparing options, tools, timelines, costs, or specs.',
+      '3. Cite ONLY verified URLs from the SOURCES CATALOGUE below using clean inline Markdown links `[Domain or Source Name](https://...)` seamlessly inside sentences — NEVER invent fake URLs, NEVER dump raw ugly URLs, and NEVER append a robotic telemetry/session-stats footer.',
+      '4. Only include a fenced ```chart JSON block (`{"type":"bar","title":"...","unit":"%","data":[{"label":"A","value":42}]}`) if the verified evidence contains 3+ real comparable numeric metrics.',
+      '5. If sources disagree or data is uncertain/evolving, note it calmly in a short bulleted "ملاحظات وحدود البيانات / Caveats" section.',
+      '6. Conclude with a crisp, directly actionable **"الخطوات العملية المقترحة / Recommended Next Steps"** tailored to the user’s specific goal from the chat.',
       '',
       'VERIFIED MULTI-WAVE RESEARCH EVIDENCE & SOURCES:',
       context,
@@ -1206,6 +1245,66 @@ async function handleDeepResearchStep(body: GatewayBody): Promise<Response> {
   return jsonRes({ ok: false, error: 'Research synthesis engine unavailable' }, 502)
 }
 
+async function handleExtractMemories(body: GatewayBody): Promise<Response> {
+  const transcript = String(body.transcript ?? '').trim().slice(0, 5000)
+  const existing = String(body.existingMemories ?? '').trim().slice(0, 2500)
+  if (!transcript) return jsonRes({ ok: true, items: [] })
+
+  const geminiKey = Deno.env.get('GEMINI_API_KEY')?.trim()
+  const groqKey = Deno.env.get('GROQ_API_KEY')?.trim()
+
+  const prompt = [
+    'You are a silent personal-memory extractor for a user’s private AI assistant (like ChatGPT Memory).',
+    'Inspect the recent user messages below and extract ONLY durable, genuinely useful facts about the user:',
+    '- Identity/role/company/projects ("works on 4uLife app", "runs a tech company")',
+    '- Communication & UX preferences ("prefers Egyptian Arabic", "likes concise direct replies", "wants ChatGPT-style mobile UI")',
+    '- Ongoing goals, habits, workflows, or recurring needs ("uses Gmail, Outlook, WhatsApp, Facebook daily")',
+    'DO NOT extract one-off temporary requests, greetings, or anything already covered in EXISTING MEMORIES.',
+    'Return STRICTLY valid JSON (max 3 concise items; return {"items":[]} if nothing durable is new):',
+    '{"items":[{"title":"Short 3-6 word label","content":"Concise fact in the user’s language","category":"preference|goal|project|style|personal|need"}]}',
+    '',
+    existing ? `EXISTING MEMORIES (do not duplicate):\n${existing}\n` : '',
+    `RECENT USER MESSAGES:\n${transcript}`,
+  ].join('\n')
+
+  let rawText = ''
+  if (geminiKey) {
+    const out = await callGeminiParts(geminiKey, LITE_TOOL_MODELS, {
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    })
+    if (out.ok) rawText = out.parts.map((p) => String(p.text ?? '')).join('\n').trim()
+  } else if (groqKey) {
+    const out = await callGroqWithFailover(groqKey, [{ role: 'user', content: prompt }], undefined)
+    if (out.ok) {
+      const rec = out.data as { choices?: Array<{ message?: { content?: string } }> }
+      rawText = String(rec.choices?.[0]?.message?.content ?? '').trim()
+    }
+  }
+
+  try {
+    const cleaned = rawText.replace(/^```(?:json)?\s*|\s*```$/gi, '').trim()
+    const start = cleaned.indexOf('{')
+    const end = cleaned.lastIndexOf('}')
+    if (start >= 0 && end > start) {
+      const parsed = JSON.parse(cleaned.slice(start, end + 1)) as { items?: Array<{ title?: string; content?: string; category?: string }> }
+      const items = Array.isArray(parsed.items)
+        ? parsed.items
+            .filter((x) => typeof x?.content === 'string' && x.content.trim().length >= 6)
+            .slice(0, 3)
+            .map((x) => ({
+              title: String(x.title || x.content).trim().slice(0, 60),
+              content: String(x.content).trim().slice(0, 260),
+              category: ['preference', 'goal', 'project', 'style', 'personal', 'need'].includes(String(x.category))
+                ? String(x.category)
+                : 'personal',
+            }))
+        : []
+      return jsonRes({ ok: true, items })
+    }
+  } catch { /* ignore malformed JSON */ }
+  return jsonRes({ ok: true, items: [] })
+}
+
 Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS })
@@ -1237,6 +1336,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         'generate_image',
         'edit_image',
         'deep_research',
+        'extract_memories',
       ],
     })
   }
@@ -1268,6 +1368,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
   if (body.action === 'deep_research_step') {
     return handleDeepResearchStep(body)
+  }
+  if (body.action === 'extract_memories') {
+    return handleExtractMemories(body)
   }
 
   if (providers.length === 0) {

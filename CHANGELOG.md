@@ -5,6 +5,17 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
+## 2.5.0 — versionCode 31
+
+### Authentic ChatGPT Mobile UI, Context-Aware Deep Research, Continuous Auto-Learning Brain, AI App Code Control Studio & Real Gmail/Outlook/WhatsApp/Facebook + Android Notification Bridge
+- **True Context-Aware Deep Research (`supabase/functions/ai-chat`, `deepResearch.ts`, `aiAgent.ts`):** Deep Research now reads the full recent conversation history + your learned personal profile + active app state so follow-up references ("الموضوع ده", "مشروعي", "اللي اتكلمنا فيه") resolve cleanly before planning searches. Upgraded search engine routing so non-tech/Arabic/business topics lead with Google Search Grounding + Wikipedia + DuckDuckGo instead of polluting results with unrelated GitHub/Stack Overflow links. Replaced raw telemetry footers with a sleek collapsible ChatGPT-style `"بحث عميق · N مصدر · mm:ss ▾"` header pill and publication-grade editorial reports.
+- **Authentic ChatGPT Mobile Chat UI (`AiAgentDrawer.tsx`, `workspace-cs.css`):** Redesigned into a full-bleed edge-to-edge ChatGPT mobile interface: minimal 3-part header (`☰` slide-over menu · clean `4uLife AI ▾` model selector · `✎` new chat & `×` close), clean centered welcome screen with compact pills, borderless full-width assistant reading typography, subtle icon-only message actions (fixing the duplicate follow-up chips bug), and a sleek floating bottom capsule composer with a circular **`+`** action sheet (`Deep Research`, `Images`, `Web Search`, `Photos`, `Files/PDF`, `Code Control Studio`, `Connected Apps`).
+- **Real AI App-Code Self-Control & Visual Diff Approval Studio (`githubCodeBridge.ts`, `CodeControlModal.tsx`, `aiTools.ts`):** Added `github_search_code`, targeted `github_patch_file` (search-and-replace without truncating files), and `github_create_pr` — EVERY code edit shows a real GitHub-style **Red/Green Visual Diff Card** and executes ONLY upon explicit user approval, plus an in-app **Code Control Studio** for GitHub PAT setup, AI commit/PR history, and 1-tap Live CSS/Widget rollback.
+- **Continuous Automatic Self-Learning AI Brain (`aiMemory.ts`, `aiConfig.ts`, `AiTrainingPanel.tsx`, `supabase/functions/ai-chat`):** Enabled `autoLearnEnabled` (default ON) — automatically extracts and deduplicates durable user identity, company/project context, goals, communication style preferences, and recurring needs from every chat turn (instant local extraction + periodic background cloud extraction), surfaces a subtle ChatGPT-style `"🧠 تم تحديث الذاكرة"` pill with 1-tap Manage/Forget, and injects your evolving profile into every chat & Deep Research turn.
+- **Real Connected Accounts Hub & Official Android Notification Bridge (`connectedApps.ts`, `ConnectedAppsModal.tsx`, `NotificationBridgeService.java`, `DeviceBridgePlugin.java`, `MobileHubPanel.tsx`):** Added **17 new tools** (119 total AI tools) for real **Gmail REST API** (`list/read/send/manage`), **Outlook Microsoft Graph API** (`list/send/calendar`), **WhatsApp Business Cloud API**, **Facebook Graph API** (`list/publish`), **Android Media Playback control**, AND an official Android **`NotificationListenerService` + `RemoteInput` Direct Reply** bridge so when the user enables Notification Access on Android APK, 4uLife AI can genuinely read incoming WhatsApp, WhatsApp Business, Messenger, Facebook, Gmail, and Outlook notifications and send direct replies on command.
+
+---
+
 ## 2.4.1 — versionCode 30
 
 ### Smart Whiteboard Add-Task Fix & Edge-to-Edge Mobile UI Overhaul

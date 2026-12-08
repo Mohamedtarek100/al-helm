@@ -60,6 +60,17 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- Official Notification Listener Bridge for WhatsApp / Messenger / Gmail / Outlook live read & direct reply -->
+        <service
+            android:name=".NotificationBridgeService"
+            android:label="@string/app_name"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".AlarmRingReceiver"
             android:exported="false" />
@@ -147,6 +158,13 @@
             <data android:scheme="geo" />
         </intent>
         <package android:name="com.google.android.gm" />
+        <package android:name="com.microsoft.office.outlook" />
         <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <package android:name="com.facebook.katana" />
+        <package android:name="com.facebook.lite" />
+        <package android:name="com.facebook.orca" />
+        <package android:name="com.facebook.mlite" />
+        <package android:name="org.telegram.messenger" />
     </queries>
 </manifest>

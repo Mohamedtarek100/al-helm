@@ -17,6 +17,7 @@ import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Environment;
 import android.os.StatFs;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
@@ -26,6 +27,7 @@ import android.provider.ContactsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Base64;
+import android.view.KeyEvent;
 
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
@@ -602,12 +604,31 @@ public class DeviceBridgePlugin extends Plugin {
                 case "gmail":
                 case "email":
                 case "mail":
-                    intent = new Intent(Intent.ACTION_MAIN);
-                    intent.addCategory(Intent.CATEGORY_APP_EMAIL);
+                    intent = ctx.getPackageManager().getLaunchIntentForPackage("com.google.android.gm");
+                    if (intent == null) {
+                        intent = new Intent(Intent.ACTION_MAIN);
+                        intent.addCategory(Intent.CATEGORY_APP_EMAIL);
+                    }
+                    break;
+                case "outlook":
+                    intent = ctx.getPackageManager().getLaunchIntentForPackage("com.microsoft.office.outlook");
+                    if (intent == null) intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://outlook.live.com/mail/"));
                     break;
                 case "whatsapp":
                     intent = ctx.getPackageManager().getLaunchIntentForPackage("com.whatsapp");
+                    if (intent == null) intent = ctx.getPackageManager().getLaunchIntentForPackage("com.whatsapp.w4b");
                     if (intent == null) intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/"));
+                    break;
+                case "facebook":
+                case "fb":
+                    intent = ctx.getPackageManager().getLaunchIntentForPackage("com.facebook.katana");
+                    if (intent == null) intent = ctx.getPackageManager().getLaunchIntentForPackage("com.facebook.lite");
+                    if (intent == null) intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.facebook.com"));
+                    break;
+                case "messenger":
+                    intent = ctx.getPackageManager().getLaunchIntentForPackage("com.facebook.orca");
+                    if (intent == null) intent = ctx.getPackageManager().getLaunchIntentForPackage("com.facebook.mlite");
+                    if (intent == null) intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.messenger.com"));
                     break;
                 case "maps":
                     intent = new Intent(Intent.ACTION_VIEW, Uri.parse(
@@ -676,6 +697,10 @@ public class DeviceBridgePlugin extends Plugin {
             case "notifications":
                 intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
                 intent.putExtra(Settings.EXTRA_APP_PACKAGE, ctx.getPackageName());
+                break;
+            case "notification_listener":
+            case "notification_access":
+                intent = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
                 break;
             case "app":
             case "permissions":
@@ -815,6 +840,107 @@ public class DeviceBridgePlugin extends Plugin {
             call.resolve(out);
         } catch (Exception e) {
             call.reject("Failed to open PDF natively: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void checkNotificationAccess(PluginCall call) {
+        boolean granted = NotificationBridgeService.isAccessGranted(getContext());
+        JSObject out = new JSObject();
+        out.put("ok", true);
+        out.put("granted", granted);
+        call.resolve(out);
+    }
+
+    @PluginMethod
+    public void openNotificationAccessSettings(PluginCall call) {
+        try {
+            Intent intent = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            call.resolve(out);
+        } catch (Exception e) {
+            call.reject("Unable to open Notification Access settings: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void getRecentNotifications(PluginCall call) {
+        boolean granted = NotificationBridgeService.isAccessGranted(getContext());
+        String appFilter = call.getString("app", "");
+        int limit = call.getInt("limit", 15);
+        JSObject out = new JSObject();
+        out.put("ok", true);
+        out.put("granted", granted);
+        out.put("notifications", NotificationBridgeService.getRecentAsJson(appFilter, limit));
+        call.resolve(out);
+    }
+
+    @PluginMethod
+    public void replyToNotification(PluginCall call) {
+        String key = call.getString("key", "").trim();
+        String message = call.getString("message", "").trim();
+        if (!NotificationBridgeService.isAccessGranted(getContext())) {
+            JSObject out = new JSObject();
+            out.put("ok", false);
+            out.put("permissionRequired", "notification_access");
+            out.put("error", "Notification Access is not enabled yet.");
+            call.resolve(out);
+            return;
+        }
+        try {
+            NotificationBridgeService.sendDirectReply(getContext(), key, message);
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            out.put("key", key);
+            call.resolve(out);
+        } catch (Exception e) {
+            JSObject out = new JSObject();
+            out.put("ok", false);
+            out.put("error", e.getMessage());
+            call.resolve(out);
+        }
+    }
+
+    @PluginMethod
+    public void controlMediaPlayback(PluginCall call) {
+        String action = call.getString("action", "play_pause").toLowerCase(Locale.US).trim();
+        int keyCode;
+        switch (action) {
+            case "next":
+                keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
+                break;
+            case "previous":
+            case "prev":
+                keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+                break;
+            case "pause":
+                keyCode = KeyEvent.KEYCODE_MEDIA_PAUSE;
+                break;
+            case "play":
+                keyCode = KeyEvent.KEYCODE_MEDIA_PLAY;
+                break;
+            default:
+                keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+                break;
+        }
+        try {
+            AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) {
+                call.reject("AudioManager unavailable.");
+                return;
+            }
+            long now = SystemClock.uptimeMillis();
+            am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+            am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            out.put("action", action);
+            call.resolve(out);
+        } catch (Exception e) {
+            call.reject("Unable to control media playback: " + e.getMessage());
         }
     }
 

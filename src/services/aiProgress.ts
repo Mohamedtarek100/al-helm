@@ -107,6 +107,23 @@ export function describeToolCall(tool: string, args: Record<string, unknown>, ar
     edit_image: [`Editing image: “${q}”`, `بيعدّل الصورة: «${q}»`],
     deep_research: [`Running multi-wave Deep Research on “${q}”`, `بيجري بحثاً عميقاً متعدد المراحل عن «${q}»`],
     create_whiteboard_diagram: [`Building Smart Whiteboard “${q}”`, `بيبني سبورة ذكية «${q}»`],
+    github_search_code: [`Searching app codebase for “${q}”`, `بيبحث في كود التطبيق عن «${q}»`],
+    github_patch_file: ['Preparing visual code diff for approval', 'بيجهّز تعديل الكود والـ Diff لموافقتك'],
+    github_create_pr: ['Preparing GitHub Pull Request', 'بيجهّز Pull Request على GitHub'],
+    get_connected_apps_status: ['Checking connected accounts', 'بيفحص الحسابات المربوطة'],
+    gmail_list_emails: ['Reading Gmail inbox', 'بيقرأ رسائل Gmail'],
+    gmail_read_email: ['Reading full Gmail message', 'بيفتح رسالة Gmail'],
+    gmail_send_email: ['Preparing Gmail email', 'بيجهّز إرسال إيميل عبر Gmail'],
+    gmail_manage_email: ['Organizing Gmail message', 'بينظّم رسالة Gmail'],
+    outlook_list_emails: ['Reading Outlook inbox', 'بيقرأ رسائل Outlook'],
+    outlook_send_email: ['Preparing Outlook email', 'بيجهّز إرسال إيميل عبر Outlook'],
+    outlook_list_calendar: ['Reading Outlook calendar', 'بيقرأ تقويم Outlook'],
+    whatsapp_send_direct: ['Preparing WhatsApp message', 'بيجهّز إرسال رسالة واتساب'],
+    facebook_list_posts: ['Reading Facebook posts', 'بيقرأ منشورات فيسبوك'],
+    facebook_publish_post: ['Preparing Facebook post', 'بيجهّز نشر بوست على فيسبوك'],
+    read_mobile_notifications: ['Reading live mobile notifications', 'بيقرأ إشعارات ورسائل الموبايل'],
+    reply_mobile_notification: ['Sending Android Direct Reply', 'بيبعت رد مباشر عبر الموبايل'],
+    control_media_playback: ['Controlling phone media playback', 'بيتحكم في تشغيل الوسائط'],
   }
   const entry = map[tool]
   if (entry) return ar ? entry[1] : entry[0]
