@@ -207,8 +207,6 @@ describe('v2.5.0 Context-Aware Deep Research, Auto-Learn Brain, Code Control & C
       'whatsapp_send_direct',
       'facebook_list_posts',
       'facebook_publish_post',
-      'read_mobile_notifications',
-      'reply_mobile_notification',
       'control_media_playback',
     ]) {
       expect(names.has(expected)).toBe(true)

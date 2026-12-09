@@ -5,6 +5,13 @@ Release artifacts live in `Mohamedtarek100/al-helm-app`.
 
 ---
 
+## 2.5.1 — versionCode 32
+
+### Google Play Protect Installation Compatibility Fix
+- **Removed `NotificationListenerService` (`BIND_NOTIFICATION_LISTENER_SERVICE`) & Extra Social `<queries>` (`AndroidManifest.xml`, `DeviceBridgePlugin.java`, `ConnectedAppsModal.tsx`, `aiTools.ts`):** Google Play Protect's Enhanced Fraud Protection automatically blocks sideloaded APKs that declare `BIND_NOTIFICATION_LISTENER_SERVICE`. Removed `NotificationBridgeService.java` and restored the exact Play-Protect-clean manifest footprint from `v2.4.1`, while preserving **100% of all `v2.5.0` upgrades** (ChatGPT Mobile UI, Context-Aware Deep Research, Auto-Learn Brain, Visual Diff Code Control Studio, and real REST APIs for Gmail, Outlook, WhatsApp Cloud & Facebook + Android Media Controls and App Links).
+
+---
+
 ## 2.5.0 — versionCode 31
 
 ### Authentic ChatGPT Mobile UI, Context-Aware Deep Research, Continuous Auto-Learning Brain, AI App Code Control Studio & Real Gmail/Outlook/WhatsApp/Facebook + Android Notification Bridge

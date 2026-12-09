@@ -121,8 +121,6 @@ export function describeToolCall(tool: string, args: Record<string, unknown>, ar
     whatsapp_send_direct: ['Preparing WhatsApp message', 'بيجهّز إرسال رسالة واتساب'],
     facebook_list_posts: ['Reading Facebook posts', 'بيقرأ منشورات فيسبوك'],
     facebook_publish_post: ['Preparing Facebook post', 'بيجهّز نشر بوست على فيسبوك'],
-    read_mobile_notifications: ['Reading live mobile notifications', 'بيقرأ إشعارات ورسائل الموبايل'],
-    reply_mobile_notification: ['Sending Android Direct Reply', 'بيبعت رد مباشر عبر الموبايل'],
     control_media_playback: ['Controlling phone media playback', 'بيتحكم في تشغيل الوسائط'],
   }
   const entry = map[tool]

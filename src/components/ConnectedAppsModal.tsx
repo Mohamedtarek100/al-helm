@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from './Button'
-import { CloseIcon, ExternalLinkIcon, MailIcon, RefreshIcon, SmartphoneIcon, ZapBoltIcon } from './icons'
+import { CloseIcon, ExternalLinkIcon, MailIcon, SmartphoneIcon, ZapBoltIcon } from './icons'
 import {
   getConnectedAppsSummary,
   gmailListMessages,
@@ -10,14 +10,9 @@ import {
   subscribeConnectedApps,
   type ConnectedAppsConfig,
 } from '../services/connectedApps'
-import {
-  checkNotificationBridgeAccess,
-  getRecentAppNotifications,
-  openNotificationBridgeSettings,
-  type MobileNotificationEntry,
-} from '../services/deviceBridge'
+import { openMobileApp } from '../services/deviceBridge'
 
-type HubTab = 'mobile' | 'gmail' | 'outlook' | 'whatsapp' | 'facebook'
+type HubTab = 'gmail' | 'outlook' | 'whatsapp' | 'facebook' | 'quick'
 
 export function ConnectedAppsModal({
   open,
@@ -30,41 +25,16 @@ export function ConnectedAppsModal({
   onClose: () => void
   onRunPrompt: (prompt: string) => void
 }) {
-  const [tab, setTab] = useState<HubTab>('mobile')
+  const [tab, setTab] = useState<HubTab>('gmail')
   const [cfg, setCfg] = useState<ConnectedAppsConfig>(loadConnectedAppsConfig)
   const [summary, setSummary] = useState(getConnectedAppsSummary)
-  const [notifAccess, setNotifAccess] = useState<{ granted: boolean; native: boolean }>({ granted: false, native: false })
-  const [liveNotices, setLiveNotices] = useState<MobileNotificationEntry[]>([])
   const [statusMsg, setStatusMsg] = useState('')
   const [testing, setTesting] = useState(false)
-
-  const refreshMobileBridge = useCallback(async () => {
-    const acc = await checkNotificationBridgeAccess()
-    setNotifAccess(acc)
-    if (acc.granted) {
-      const rec = await getRecentAppNotifications('', 12)
-      setLiveNotices(rec.notifications)
-    }
-  }, [])
 
   useEffect(() => subscribeConnectedApps(() => {
     setCfg(loadConnectedAppsConfig())
     setSummary(getConnectedAppsSummary())
   }), [])
-
-  useEffect(() => {
-    if (!open) return
-    let active = true
-    void checkNotificationBridgeAccess().then(async (acc) => {
-      if (!active) return
-      setNotifAccess(acc)
-      if (acc.granted) {
-        const rec = await getRecentAppNotifications('', 12)
-        if (active) setLiveNotices(rec.notifications)
-      }
-    })
-    return () => { active = false }
-  }, [open])
 
   if (!open) return null
 
@@ -109,11 +79,11 @@ export function ConnectedAppsModal({
           <div className="row" style={{ gap: 8 }}>
             <SmartphoneIcon size={18} style={{ color: 'var(--clay)' }} />
             <div>
-              <strong className="t-sm">{en ? 'Connected Accounts & Mobile Bridge' : 'ربط Gmail و Outlook و WhatsApp و Facebook'}</strong>
+              <strong className="t-sm">{en ? 'Connected Accounts & App Control' : 'ربط Gmail و Outlook و WhatsApp و Facebook'}</strong>
               <p className="t-xs t-muted">
                 {en
-                  ? 'Real API + Android Direct-Reply control. Tokens stay strictly local on your device.'
-                  : 'تحكم فعلي عبر API الرسمية + جسر إشعارات أندرويد والرد المباشر (كل التوكنات محلية على جهازك فقط).'}
+                  ? 'Real official REST APIs (Play Protect safe). Tokens stay strictly local on your device.'
+                  : 'تحكم فعلي عبر APIs الرسمية (آمن 100% مع Google Play Protect). كل التوكنات محلية على جهازك فقط.'}
               </p>
             </div>
           </div>
@@ -124,11 +94,11 @@ export function ConnectedAppsModal({
 
         <div className="ai-modal-tabs">
           {([
-            { id: 'mobile', label: en ? 'Mobile Live' : 'إشعارات الموبايل', on: notifAccess.granted },
             { id: 'gmail', label: 'Gmail', on: summary.gmail },
             { id: 'outlook', label: 'Outlook', on: summary.outlook },
-            { id: 'whatsapp', label: 'WhatsApp', on: summary.whatsappCloud || notifAccess.granted },
-            { id: 'facebook', label: 'Facebook', on: summary.facebook || notifAccess.granted },
+            { id: 'whatsapp', label: 'WhatsApp', on: summary.whatsappCloud },
+            { id: 'facebook', label: 'Facebook', on: summary.facebook },
+            { id: 'quick', label: en ? 'Mobile Apps' : 'تطبيقات الموبايل', on: true },
           ] as Array<{ id: HubTab; label: string; on: boolean }>).map((t) => (
             <button
               key={t.id}
@@ -146,82 +116,6 @@ export function ConnectedAppsModal({
           {statusMsg && (
             <div className="ai-info-banner" style={{ marginBottom: 10 }}>
               <span className="t-xs" style={{ fontWeight: 700 }}>{statusMsg}</span>
-            </div>
-          )}
-
-          {tab === 'mobile' && (
-            <div className="ai-form-stack">
-              <div className="ai-info-banner">
-                <span className="t-xs">
-                  {notifAccess.granted
-                    ? (en
-                        ? 'Android Notification Bridge is ACTIVE ✓ — 4uLife AI can read incoming WhatsApp, Messenger, Facebook, Gmail & Outlook messages and send real Direct Replies!'
-                        : 'جسر إشعارات أندرويد مفعّل ✓ — الـ AI يقدر يقرأ رسائل واتساب وماسنجر وفيسبوك وجيميل وأوت لوك الواردة ويرد عليها رداً مباشراً!')
-                    : notifAccess.native
-                      ? (en
-                          ? 'Enable Android Notification Access once for 4uLife so AI can genuinely read & directly reply to WhatsApp, Messenger, Gmail & Outlook messages on your phone!'
-                          : 'فعّل «إذن الوصول للإشعارات» لـ 4uLife مرة واحدة من إعدادات أندرويد عشان الـ AI يقدر يقرأ رسائل واتساب وماسنجر وفيسبوك وجيميل وأوت لوك ويرد عليها مباشرة!')
-                      : (en
-                          ? 'Android Live Notification Bridge & Direct Reply run natively inside the Android APK. On Web/Desktop, connect Gmail, Outlook, WhatsApp Cloud & Facebook APIs in the tabs above!'
-                          : 'قراءة إشعارات الموبايل والرد المباشر على واتساب وماسنجر تعمل فعلياً داخل تطبيق الأندرويد APK. وعلى الويب تقدر تربط Gmail و Outlook و WhatsApp و Facebook من التبويبات فوق!')}
-                </span>
-              </div>
-
-              <div className="row row--wrap" style={{ gap: 8 }}>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => {
-                    void openNotificationBridgeSettings().then((r) => {
-                      if (!r.native) flash(en ? 'Open this on the 4uLife Android APK to enable Notification Access.' : 'افتح الإعداد ده من تطبيق 4uLife على أندرويد لتفعيل الوصول للإشعارات.')
-                    })
-                  }}
-                >
-                  {en ? 'Enable Android Notification Access' : 'تفعيل إذن قراءة الإشعارات والرد المباشر'}
-                </Button>
-                <Button size="sm" variant="secondary" leadingIcon={<RefreshIcon size={13} />} onClick={() => { void refreshMobileBridge() }}>
-                  {en ? 'Refresh' : 'تحديث'}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  leadingIcon={<ZapBoltIcon size={13} />}
-                  onClick={() => {
-                    onClose()
-                    onRunPrompt(en ? 'Check my latest WhatsApp, Messenger, Gmail & Outlook notifications and summarize what needs a reply' : 'راجع أحدث رسائل وإشعارات واتساب وماسنجر وجيميل وأوت لوك على موبايلي ولخّصلي اللي محتاج رد')
-                  }}
-                >
-                  {en ? 'Ask AI to Summarize' : 'خلّي الـ AI يلخّص ويرد'}
-                </Button>
-              </div>
-
-              {liveNotices.length > 0 && (
-                <div className="ai-section-block">
-                  <strong className="t-xs">{en ? `Recent Mobile Messages (${liveNotices.length})` : `أحدث رسائل الموبايل (${liveNotices.length})`}</strong>
-                  <div className="ai-list-stack">
-                    {liveNotices.slice(0, 6).map((n) => (
-                      <div key={n.key} className="ai-list-row">
-                        <div style={{ minWidth: 0 }}>
-                          <div className="t-xs" style={{ fontWeight: 700 }}>{n.app} · {n.sender}</div>
-                          <div className="t-xs t-muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{n.text}</div>
-                        </div>
-                        {n.canReply && (
-                          <button
-                            type="button"
-                            className="ai-quick-chip"
-                            onClick={() => {
-                              onClose()
-                              onRunPrompt(en ? `Reply to ${n.sender} on ${n.app} (key: ${n.key}): ` : `رد على ${n.sender} على ${n.app} (المفتاح ${n.key}) برسالة مناسبة على كلامه: «${n.text.slice(0, 120)}»`)
-                            }}
-                          >
-                            {en ? 'AI Reply' : 'رد بالـ AI'}
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
@@ -272,6 +166,14 @@ export function ConnectedAppsModal({
                   </Button>
                 </div>
               </div>
+              {summary.gmail && (
+                <div className="row row--wrap" style={{ gap: 6 }}>
+                  <button type="button" className="ai-quick-chip" onClick={() => { onClose(); onRunPrompt(en ? 'Summarize my latest unread Gmail emails' : 'لخّصلي آخر إيميلات Gmail غير المقروءة') }}>
+                    <ZapBoltIcon size={12} />
+                    <span>{en ? 'Summarize Unread Gmail' : 'تلخيص إيميلات Gmail'}</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -330,8 +232,8 @@ export function ConnectedAppsModal({
               <div className="ai-info-banner">
                 <span className="t-xs">
                   {en
-                    ? 'Two real ways to control WhatsApp: (1) Android Notification Bridge for personal WhatsApp read + direct reply on APK, OR (2) Meta WhatsApp Cloud API below for direct automated sending!'
-                    : 'طريقتين فعليتين للتحكم في واتساب: (1) جسر إشعارات أندرويد للواتساب الشخصي (قراءة + رد مباشر)، أو (2) ربط WhatsApp Cloud API تحت لإرسال رسائل مباشرة بدون فتح الشاشة!'}
+                    ? 'Connect Meta WhatsApp Business Cloud API below for direct automated sending — or ask AI anytime to open any WhatsApp chat with a contact & pre-filled message!'
+                    : 'اربط WhatsApp Business Cloud API تحت عشان الـ AI يبعت رسائل واتساب مباشرة، أو اطلب من الـ AI في أي وقت يجهّز ويفتحلك محادثة واتساب لأي رقم/اسم من جهات اتصالك!'}
                 </span>
               </div>
               <label className="ai-field">
@@ -370,8 +272,8 @@ export function ConnectedAppsModal({
               <div className="ai-info-banner">
                 <span className="t-xs">
                   {en
-                    ? 'Connect Meta Graph API to read posts & publish approved Facebook posts, plus enable Android Notification Access to read & direct-reply to Messenger chats!'
-                    : 'اربط Meta Graph API لقراءة المنشورات ونشر بوستات فيسبوك بموافقتك، مع جسر أندرويد لقراءة رسائل ماسنجر والرد المباشر عليها!'}
+                    ? 'Connect Meta Graph API to read posts and publish approved Facebook posts directly from 4uLife AI.'
+                    : 'اربط Meta Graph API لقراءة المنشورات ونشر بوستات فيسبوك بموافقتك مباشرة من 4uLife AI.'}
                 </span>
               </div>
               <div className="ai-two-col">
@@ -412,6 +314,31 @@ export function ConnectedAppsModal({
                 <Button size="sm" variant="primary" onClick={() => handleSave({ facebook: cfg.facebook })}>
                   {en ? 'Save Facebook' : 'حفظ Facebook'}
                 </Button>
+              </div>
+            </div>
+          )}
+
+          {tab === 'quick' && (
+            <div className="ai-form-stack">
+              <div className="ai-info-banner">
+                <span className="t-xs">
+                  {en
+                    ? 'Instant launch & hardware control (Play Protect verified — zero background notification-spying permissions). Screenshot or paste any WhatsApp/Messenger/Email chat into AI for instant summary & reply!'
+                    : 'تشغيل فوري وتحكم في الموبايل (متوافق 100% مع Google Play Protect بدون أذونات مراقبة إشعارات مرفوضة). وتقدر تبعت سكرين شوت لأي محادثة واتساب أو ماسنجر أو إيميل والـ AI يلخّصهالك ويكتبلك الرد فوراً!'}
+                </span>
+              </div>
+              <div className="ai-chip-wrap">
+                {(['gmail', 'outlook', 'whatsapp', 'facebook', 'messenger'] as const).map((app) => (
+                  <button
+                    key={app}
+                    type="button"
+                    className="ai-quick-chip"
+                    onClick={() => { void openMobileApp(app) }}
+                  >
+                    <ExternalLinkIcon size={12} />
+                    <span>{app.charAt(0).toUpperCase() + app.slice(1)}</span>
+                  </button>
+                ))}
               </div>
             </div>
           )}

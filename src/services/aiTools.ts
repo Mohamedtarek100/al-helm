@@ -98,7 +98,6 @@ import { getAdminOverview, sendAnnouncement } from './edge/admin'
 import { getAdminGateState } from './edge/adminGate'
 import {
   addDeviceCalendarEvent,
-  checkNotificationBridgeAccess,
   clearAppCacheStorage,
   composeDeviceEmail,
   controlDeviceMediaPlayback,
@@ -106,15 +105,12 @@ import {
   dialPhoneNumber,
   formatBytesReadable,
   getDeviceStatusSnapshot,
-  getRecentAppNotifications,
   launchDeviceApp,
   listDeviceInstalledApps,
   openDeviceSettingsScreen,
   openEmailInbox,
   openExternalUrl,
   openMobileApp,
-  openNotificationBridgeSettings,
-  replyToAppNotification,
   searchDeviceContacts,
   sendDeviceSms,
   sendWhatsappMessage,
@@ -257,7 +253,6 @@ const EXTERNAL_CONFIRM_TOOLS = new Set([
   'outlook_send_email',
   'whatsapp_send_direct',
   'facebook_publish_post',
-  'reply_mobile_notification',
 ])
 
 export const AI_TOOL_DEFS: AgentToolDef[] = [
@@ -1580,7 +1575,7 @@ export const AI_TOOL_DEFS: AgentToolDef[] = [
   },
   {
     name: 'get_connected_apps_status',
-    description: 'Check live connection status of Gmail API, Outlook Graph API, WhatsApp Cloud API, Facebook Graph API, GitHub Code Bridge, and Android Live Notification Bridge.',
+    description: 'Check live connection status of Gmail API, Outlook Graph API, WhatsApp Cloud API, Facebook Graph API, and GitHub Code Bridge.',
     parameters: { type: 'object', properties: {} },
   },
   {
@@ -1699,30 +1694,6 @@ export const AI_TOOL_DEFS: AgentToolDef[] = [
         message: { type: 'string', description: 'Post text content to publish' },
       },
       required: ['message'],
-    },
-  },
-  {
-    name: 'read_mobile_notifications',
-    description: 'Read live incoming mobile notifications captured on Android (WhatsApp, WhatsApp Business, Facebook, Messenger, Gmail, Outlook, Telegram, SMS) via the official Android NotificationListener Bridge, including whether each message supports Direct Reply.',
-    parameters: {
-      type: 'object',
-      properties: {
-        app: { type: 'string', description: 'Optional filter: whatsapp, messenger, facebook, gmail, outlook, telegram, or all' },
-        limit: { type: 'number', description: 'Max notifications to return (default 12)' },
-      },
-    },
-  },
-  {
-    name: 'reply_mobile_notification',
-    description: 'Send a real Android Direct Reply (RemoteInput) directly to an incoming WhatsApp, Messenger, Telegram, or SMS notification using its key from read_mobile_notifications (requires user confirmation).',
-    sensitive: true,
-    parameters: {
-      type: 'object',
-      properties: {
-        key: { type: 'string', description: 'Notification key returned by read_mobile_notifications' },
-        message: { type: 'string', description: 'Reply text to send' },
-      },
-      required: ['key', 'message'],
     },
   },
   {
@@ -4054,14 +4025,13 @@ async function executeAgentToolInternal(
       case 'get_connected_apps_status': {
         const apps = getConnectedAppsSummary()
         const gh = loadGitHubBridgeConfig()
-        const notif = await checkNotificationBridgeAccess()
         return {
           status: 'done',
           record: {
             tool: name,
             ok: true,
-            summary: `Connected: Gmail=${apps.gmail ? 'ON' : 'OFF'}, Outlook=${apps.outlook ? 'ON' : 'OFF'}, WhatsApp Cloud=${apps.whatsappCloud ? 'ON' : 'OFF'}, Facebook=${apps.facebook ? 'ON' : 'OFF'}, Android Notification Bridge=${notif.granted ? 'ON' : 'OFF'}, GitHub Write=${gh.token ? 'ON' : 'READ-ONLY'}`,
-            data: { ...apps, githubWriteEnabled: Boolean(gh.token), githubRepo: `${gh.owner}/${gh.repo}`, androidNotificationBridge: notif },
+            summary: `Connected: Gmail=${apps.gmail ? 'ON' : 'OFF'}, Outlook=${apps.outlook ? 'ON' : 'OFF'}, WhatsApp Cloud=${apps.whatsappCloud ? 'ON' : 'OFF'}, Facebook=${apps.facebook ? 'ON' : 'OFF'}, GitHub Write=${gh.token ? 'ON' : 'READ-ONLY'}`,
+            data: { ...apps, githubWriteEnabled: Boolean(gh.token), githubRepo: `${gh.owner}/${gh.repo}` },
           },
         }
       }
@@ -4212,59 +4182,6 @@ async function executeAgentToolInternal(
             tool: name,
             ok: true,
             summary: `Published Facebook post (${res.postId})`,
-            data: res,
-          },
-        }
-      }
-
-      case 'read_mobile_notifications': {
-        const app = typeof args.app === 'string' ? args.app : ''
-        const limit = Number(args.limit) || 12
-        const res = await getRecentAppNotifications(app, limit)
-        if (!res.native) {
-          return {
-            status: 'done',
-            record: {
-              tool: name,
-              ok: false,
-              summary: 'Android Notification Bridge runs inside the 4uLife Android APK (connect Gmail/Outlook/WhatsApp/Facebook APIs in Connected Apps for Web).',
-              data: res,
-            },
-          }
-        }
-        if (!res.granted) {
-          await openNotificationBridgeSettings()
-          return {
-            status: 'done',
-            record: {
-              tool: name,
-              ok: false,
-              summary: 'Opened Android Notification Access settings — toggle 4uLife ON once so I can read & directly reply to WhatsApp, Messenger, Gmail & Outlook messages!',
-              data: res,
-            },
-          }
-        }
-        return {
-          status: 'done',
-          record: {
-            tool: name,
-            ok: true,
-            summary: `Read ${res.notifications.length} recent mobile notification(s)${app ? ` (${app})` : ''}`,
-            data: res.notifications,
-          },
-        }
-      }
-
-      case 'reply_mobile_notification': {
-        const res = await replyToAppNotification(String(args.key ?? ''), String(args.message ?? ''))
-        return {
-          status: 'done',
-          record: {
-            tool: name,
-            ok: res.ok,
-            summary: res.ok
-              ? 'Sent Direct Reply via Android Notification Bridge ✓'
-              : (res.error || 'Could not send Direct Reply'),
             data: res,
           },
         }

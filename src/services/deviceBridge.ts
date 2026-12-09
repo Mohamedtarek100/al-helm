@@ -40,16 +40,6 @@ export interface InstalledAppInfo {
   packageName: string
 }
 
-export interface MobileNotificationEntry {
-  key: string
-  app: string
-  packageName: string
-  sender: string
-  text: string
-  timestamp: number
-  canReply: boolean
-}
-
 interface DeviceBridgeNative {
   checkMobilePermissions(): Promise<{ contacts: string; phone: string }>
   requestMobilePermissions(opts: { permission: 'contacts' | 'phone' | 'all' }): Promise<{ contacts: string; phone: string }>
@@ -75,10 +65,6 @@ interface DeviceBridgeNative {
   getDeviceStatus(): Promise<Omit<DeviceStatusSnapshot, 'online'>>
   clearAppCache(): Promise<{ ok: boolean; freedBytes: number; remainingCacheBytes: number }>
   openPdfBase64(opts: { filename: string; base64: string; share?: boolean }): Promise<{ ok: boolean; path?: string }>
-  checkNotificationAccess(): Promise<{ ok: boolean; granted: boolean }>
-  openNotificationAccessSettings(): Promise<{ ok: boolean }>
-  getRecentNotifications(opts: { app?: string; limit?: number }): Promise<{ ok: boolean; granted: boolean; notifications: MobileNotificationEntry[] }>
-  replyToNotification(opts: { key: string; message: string }): Promise<{ ok: boolean; key?: string; permissionRequired?: string; error?: string }>
   controlMediaPlayback(opts: { action: string }): Promise<{ ok: boolean; action: string }>
 }
 
@@ -260,73 +246,13 @@ export async function openMobileApp(app: string, query = ''): Promise<{ ok: bool
 }
 
 export async function openDeviceSettingsScreen(
-  section: 'storage' | 'notifications' | 'notification_access' | 'app' | 'wifi' | 'bluetooth' | 'display' | 'battery' | 'general' = 'general',
+  section: 'storage' | 'notifications' | 'app' | 'wifi' | 'bluetooth' | 'display' | 'battery' | 'general' = 'general',
 ): Promise<{ ok: boolean; native: boolean }> {
   if (isAndroidNative()) {
     await NativeBridge.openDeviceSettings({ section })
     return { ok: true, native: true }
   }
   return { ok: false, native: false }
-}
-
-export async function checkNotificationBridgeAccess(): Promise<{ granted: boolean; native: boolean }> {
-  if (!isAndroidNative()) return { granted: false, native: false }
-  try {
-    const res = await NativeBridge.checkNotificationAccess()
-    return { granted: Boolean(res.granted), native: true }
-  } catch {
-    return { granted: false, native: true }
-  }
-}
-
-export async function openNotificationBridgeSettings(): Promise<{ ok: boolean; native: boolean }> {
-  if (!isAndroidNative()) return { ok: false, native: false }
-  try {
-    await NativeBridge.openNotificationAccessSettings()
-    return { ok: true, native: true }
-  } catch {
-    return { ok: false, native: true }
-  }
-}
-
-export async function getRecentAppNotifications(
-  app = '',
-  limit = 15,
-): Promise<{ ok: boolean; granted: boolean; native: boolean; notifications: MobileNotificationEntry[] }> {
-  if (!isAndroidNative()) {
-    return { ok: false, granted: false, native: false, notifications: [] }
-  }
-  try {
-    const res = await NativeBridge.getRecentNotifications({ app, limit })
-    return {
-      ok: Boolean(res.ok),
-      granted: Boolean(res.granted),
-      native: true,
-      notifications: Array.isArray(res.notifications) ? res.notifications : [],
-    }
-  } catch {
-    return { ok: false, granted: false, native: true, notifications: [] }
-  }
-}
-
-export async function replyToAppNotification(
-  key: string,
-  message: string,
-): Promise<{ ok: boolean; native: boolean; permissionRequired?: string; error?: string }> {
-  if (!isAndroidNative()) {
-    return { ok: false, native: false, error: 'Direct Notification Reply requires the Android APK app.' }
-  }
-  try {
-    const res = await NativeBridge.replyToNotification({ key, message })
-    return {
-      ok: Boolean(res.ok),
-      native: true,
-      permissionRequired: res.permissionRequired,
-      error: res.error,
-    }
-  } catch (err) {
-    return { ok: false, native: true, error: err instanceof Error ? err.message : 'Reply failed' }
-  }
 }
 
 export async function controlDeviceMediaPlayback(

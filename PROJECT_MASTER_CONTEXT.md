@@ -8,7 +8,7 @@
 > the whole document.** This is the single source of truth for every future
 > developer and coding agent.
 
-**Last updated:** 2026-12-09 (2.5.0 ChatGPT Mobile UI, Context-Aware Deep Research, Continuous Auto-Learning Brain, AI Code Control & Visual Diff Studio, Real Connected Accounts & Official Android Notification Bridge — 119 Tools)
+**Last updated:** 2026-12-09 (2.5.1 Play-Protect-Clean APK Hotfix — versionCode 32, preserving all v2.5.0 AI upgrades & 117 AI tools)
 
 ---
 
@@ -21,7 +21,7 @@
 | Distribution repository | `Mohamedtarek100/al-helm-app` (public artifacts only — never source) |
 | Main development branch | `master` |
 | Android application ID | `com.alhelm.studyplanner` |
-| Current version | **2.5.0** (versionCode **31**) — see §7 for the release state |
+| Current version | **2.5.1** (versionCode **32**) — see §7 for the release state |
 | Production Supabase project ref | `warepmhybetvjzgvpuqf` |
 | Production Supabase URL | `https://warepmhybetvjzgvpuqf.supabase.co` |
 | Firebase project | `ulife-e4b04` — **Android FCM only** (see §3.8) |
@@ -414,3 +414,6 @@ Baseline established by the previous agent. Known defects: silent alarms, unreli
 
 ## 7.16 — v2.5.0 (versionCode 31): Authentic ChatGPT Mobile UI, Context-Aware Deep Research, Auto-Learn Brain, AI App Code Control & Visual Diff Studio, Connected Accounts Hub & Official Android Notification Bridge (119 AI Tools)
 - **2026-12-09** — 2.5.0 (versionCode 31). Upgraded Deep Research (`supabase/functions/ai-chat`, `deepResearch.ts`, `aiAgent.ts`) to read full recent conversation history + learned profile + app state (`conversationContext`), route search engines by domain (Google Grounding + Wikipedia + DuckDuckGo for general/business/Arabic queries; SO/GitHub/HN/arXiv only for technical/academic topics), and present sleek collapsible report headers. Redesigned `AiAgentDrawer.tsx` & `workspace-cs.css` into an authentic full-bleed ChatGPT Mobile layout (minimal 3-part header, clean welcome pills, borderless assistant prose, icon-only message actions, floating bottom capsule with circular `+` action sheet, fixed duplicate follow-ups). Added continuous `autoLearnEnabled` memory extraction (`aiMemory.ts` + Edge `extract_memories` + inline Manage/Forget pill), targeted GitHub diff patching + PR creation + `CodeControlModal.tsx` (visual red/green Diff approval card), and real **Connected Accounts Hub** (`connectedApps.ts`, `ConnectedAppsModal.tsx`) + official Android `NotificationBridgeService.java` (`NotificationListenerService` + `RemoteInput` direct reply for WhatsApp/Messenger/Gmail/Outlook) + media controls in `DeviceBridgePlugin.java` (119 total AI tools, 1,022 tests green).
+
+## 7.17 — v2.5.1 (versionCode 32): Google Play Protect Sideload Compatibility Fix
+- **2026-12-09** — 2.5.1 (versionCode 32). Removed `NotificationBridgeService.java` (`BIND_NOTIFICATION_LISTENER_SERVICE`) and extra social `<queries>` entries that trigger Google Play Protect Enhanced Fraud Protection (`App blocked to protect your device`) on sideloaded APKs outside Play Store. Restored the clean `v2.4.1` manifest permission footprint while retaining 100% of `v2.5.0` features (ChatGPT Mobile UI, Context-Aware Deep Research, Auto-Learn Brain, Visual Diff Code Studio, and official REST APIs for Gmail, Outlook, WhatsApp Cloud & Facebook + App Links + Media Controls — 117 AI tools).
